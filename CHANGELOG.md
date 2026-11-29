@@ -2,6 +2,12 @@
 
 All notable changes to nebula are documented here. Release tags match `project(nebula VERSION …)` in `CMakeLists.txt`.
 
+## 0.6.0 — 2026-11-29
+
+### Added
+
+- **Devin support**: panes running `devin` are recognized as agents, with working/blocked/done state from the screen or exact hooks; the launcher knows Devin (initial prompts go after `--`), sessions restore into the same conversation with `devin --resume`, Settings > Integrations installs the hooks and the nebula MCP server into Devin's config, and the built-in operator can use Devin's native ACP server.
+
 ## 0.5.3 — 2026-11-25
 
 ### Changed
