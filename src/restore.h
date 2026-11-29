@@ -20,10 +20,10 @@ QString posixQuote(const QString &arg);   // 'single quotes' only where needed
 // `session` the agent's conversation id when known (from its hooks or its own arguments).
 Plan plan(const QString &agent, const QStringList &args, const QString &session, const Quote &quote = posixQuote);
 
-// The conversation id an agent was started with (claude --resume X, codex resume X, opencode --session X).
+// The conversation id an agent was started with (claude/devin --resume X, codex resume X, opencode --session X).
 QString sessionFromArgs(const QString &agent, const QStringList &args);
 
-// The conversation id in the JSON an agent hands its hooks: Claude Code's session_id, Codex's thread-id,
+// The conversation id in the JSON an agent hands its hooks: Claude Code's/Devin's session_id, Codex's thread-id,
 // opencode's sessionID. Empty when there is none or the payload is not JSON.
 QString sessionFromPayload(const QByteArray &json);
 

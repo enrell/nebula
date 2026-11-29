@@ -6,7 +6,7 @@
 namespace AgentDetect {
 
 QString identify(const QStringList &args, const QString &comm) {
-    static const QStringList known = {"claude", "opencode", "codex", "gemini", "aider", "amp", "pi", "droid", "goose",
+    static const QStringList known = {"claude", "opencode", "codex", "gemini", "devin", "aider", "amp", "pi", "droid", "goose",
                                       "crush", "agy", "hermes", "qwen", "kimi", "cursor-agent", "copilot"};
     // "claude.exe", "claude.cmd" and "cli.js" style names: the program without its extension
     const auto bare = [](QString n) {
@@ -45,6 +45,9 @@ const Profile &profile(const QString &agent) {
                    {"would you like to run", "yes, proceed", "press enter to confirm", "allow command", "approve this"}}},
         {"gemini", {{"esc to cancel", "(esc to cancel"},
                     {"allow once", "waiting for user confirmation", "apply this change?", "allow execution"}}},
+        {"devin", {{"esc twice to interrupt", "starting session", "sending your message"},
+                   {"devin needs input", "tool approval pending", "question pending", "network permission pending",
+                    "yes, implement plan", "approve once", "do you trust the authors"}}},
         {"aider", {{}, {}}},
     };
     static const Profile generic;

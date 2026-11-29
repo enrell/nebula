@@ -33,7 +33,7 @@ QString oneLine(const QJsonObject &o) {
 }
 
 // claude and codex do not speak ACP, so nebula talks to them natively ("native:*" commands, see nativeagents.cpp): no
-// adapter package and no npm. opencode and gemini have ACP built in. `aliases` are older saved commands (the npx
+// adapter package and no npm. devin, opencode and gemini have ACP built in. `aliases` are older saved commands (the npx
 // adapters) that now map to the native driver, so existing settings keep working.
 struct Cand { QString label, cmd; QStringList needs; QStringList aliases; };
 const Cand kCandidates[] = {
@@ -41,6 +41,7 @@ const Cand kCandidates[] = {
      {"npx -y @agentclientprotocol/codex-acp", "codex-acp"}},
     {"Claude Code (subscription sign-in)", "native:claude", {"claude"},
      {"npx -y @agentclientprotocol/claude-agent-acp", "npx -y @zed-industries/claude-code-acp", "claude-agent-acp", "claude-code-acp"}},
+    {"Devin (account sign-in)", "devin acp --process-model=in-process", {"devin"}, {}},
     {"opencode", "opencode acp", {"opencode"}, {}},
     {"Gemini (Google sign-in)", "gemini --acp", {"gemini"}, {}},
 };
@@ -404,7 +405,7 @@ void Operator::beginAgent() {
         });
     }
     m_sessionCmd = cmd;
-    if (cmd.isEmpty()) { finish({}, "no ACP agent found - install codex/claude/gemini or set a command in Settings > Operator"); return; }
+    if (cmd.isEmpty()) { finish({}, "no ACP agent found - install codex/claude/devin/gemini or set a command in Settings > Operator"); return; }
     setStage(Stage::Spawn);
     const QStringList parts = QProcess::splitCommand(cmd);
     if (parts.isEmpty()) { finish({}, "invalid operator agent command"); return; }

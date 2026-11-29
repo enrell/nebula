@@ -4,6 +4,9 @@ set -euo pipefail
 BIN=$(realpath "${1:-./build/nebula}")
 HERE=$(cd "$(dirname "$0")" && pwd)
 export HOME=$(mktemp -d)
+# keep shells started inside panes out of the real user configuration too: fish/mise otherwise reorder PATH
+# ahead of the fake agent CLIs below
+export XDG_CONFIG_HOME=$HOME/.config XDG_DATA_HOME=$HOME/.local/share XDG_STATE_HOME=$HOME/.local/state
 unset WAYLAND_DISPLAY DISPLAY
 export QT_FORCE_STDERR_LOGGING=1  # Qt logs to journald when stderr is not a tty
 export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QPA_PLATFORMTHEME= GDK_BACKEND= NEBULA_SECRETS=file
@@ -23,6 +26,13 @@ trap cleanup EXIT
 # fake `claude` / `codex` CLIs so the native operator drivers can be exercised without network or accounts
 mkdir -p "$HOME/fakebin"
 for k in claude codex; do printf '#!/bin/sh\nexec python3 "%s/fake_native.py" %s "$@" 2>>"%s/fake_%s.err"\n' "$HERE" "$k" "$HOME" "$k" > "$HOME/fakebin/$k"; chmod +x "$HOME/fakebin/$k"; done
+cat > "$HOME/fakebin/devin" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$@" > "$HOME/devin.args"
+printf 'devin ready\n'
+exec sh
+EOF
+chmod +x "$HOME/fakebin/devin"
 export PATH="$HOME/fakebin:$PATH"
 
 python3 "$HERE/fake_llm.py" "$LOG" "$PORT" & FAKE=$!
@@ -69,6 +79,17 @@ echo "$W" | grep -q '"/[^"]*/repo-feat-y"' || fail "worktree from a worktree sho
 { ctl agent.launch agent=shell cwd=/nonexistent 2>&1 || true; } | grep -q "does not exist" || fail "bad cwd should error"
 { ctl agent.launch agent=shell profile=nope 2>&1 || true; } | grep -q "unknown profile" || fail "unknown profile should error"
 ctl agent.presets | grep -q claude || fail "presets"
+# devin's prompt is not a positional argument: it has to go after `--`, or it is parsed as a desktop path
+D=$(ctl agent.launch agent=devin prompt="fix flaky tests" where=tab)
+echo "$D" | grep -q '"ok": *true' || fail "devin launch failed: $D"
+DP=$(echo "$D" | python3 -c 'import json,sys;print(json.load(sys.stdin)["pane"])')
+for _ in $(seq 40); do [ -f "$HOME/devin.args" ] && break; sleep 0.1; done
+[ -f "$HOME/devin.args" ] || fail "devin preset did not launch in pane $DP: $(ctl pane.read pane="$DP" scrollback=true 2>&1 | tail -c 500)"
+python3 - "$HOME" <<'PY'
+import sys
+args = open(f"{sys.argv[1]}/devin.args").read().splitlines()
+assert args == ["--", "fix flaky tests"], args
+PY
 echo "launcher: ok"
 
 # ---- keybindings edited through the API: keys.conf keeps comments and other lines, holds only overrides
@@ -93,11 +114,13 @@ grep -qx '# mine' "$CONF" || fail "comment lost"
 echo "keybindings: ok"
 
 # ---- integrations (throw-away HOME)
-mkdir -p "$HOME/.claude" "$HOME/.codex" "$HOME/.gemini" "$HOME/.config/opencode"
+mkdir -p "$HOME/.claude" "$HOME/.codex" "$HOME/.gemini" "$HOME/.config/opencode" "$HOME/.config/devin"
 echo '{"theme":"dark","hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo mine"}]}]}}' > "$HOME/.claude/settings.json"
 echo '{"model":"x"}' > "$HOME/.gemini/settings.json"
 printf 'model = "gpt"\n\n[tui]\nfoo = 1\n' > "$HOME/.codex/config.toml"
-for a in claude opencode codex; do ctl integration.install agent=$a kind=hooks; done
+echo '{"agent":{"model":"x"}}' > "$HOME/.config/devin/config.json"
+echo '{"mcpServers":{"mine":{"command":"x"}}}' > "$HOME/.config/devin/mcp_config.json"
+for a in claude opencode codex devin; do ctl integration.install agent=$a kind=hooks; done
 ctl integration.install agent=claude kind=hooks   # idempotent
 python3 - "$HOME" <<'PY'
 import json, sys
@@ -108,6 +131,11 @@ stop = s["hooks"]["Stop"]
 assert any("echo mine" in x["hooks"][0]["command"] for x in stop), "user hook lost"
 assert sum("pane.report_state" in x["hooks"][0]["command"] for x in stop) == 1, "duplicate hook"
 assert set(s["hooks"]) == {"UserPromptSubmit", "PreToolUse", "Notification", "Stop", "SessionEnd"}
+d = json.load(open(f"{h}/.config/devin/config.json"))
+assert d["agent"]["model"] == "x", "devin settings clobbered"
+assert set(d["hooks"]) == {"UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest", "Stop", "SessionEnd"}
+perm = d["hooks"]["PermissionRequest"]
+assert len(perm) == 1 and "state=blocked" in perm[0]["hooks"][0]["command"], perm
 PY
 grep -q '^notify = \[' "$HOME/.codex/config.toml" || fail "codex notify missing"
 [ "$(head -1 "$HOME/.codex/config.toml")" != "" ] && sed -n '/^notify/,$p' "$HOME/.codex/config.toml" | grep -q '^\[tui\]' || fail "codex notify must precede tables"
@@ -116,23 +144,30 @@ grep -q '^notify = \[' "$HOME/.codex/config.toml" || fail "codex notify missing"
 CMD=$(python3 -c "import json,os;print([x for x in json.load(open(os.environ['HOME']+'/.claude/settings.json'))['hooks']['Stop'] if 'report_state' in x['hooks'][0]['command']][0]['hooks'][0]['command'])")
 env -u NEBULA_PANE bash -c "$CMD" || fail "hook must succeed outside nebula"
 ctl pane.send_text pane="$P" text="$(python3 -c "import json,os;print([x for x in json.load(open(os.environ['HOME']+'/.claude/settings.json'))['hooks']['Stop'] if 'report_state' in x['hooks'][0]['command']][0]['hooks'][0]['command'])")" enter=true
-for a in opencode gemini codex; do ctl integration.install agent=$a kind=mcp; done
+for a in opencode gemini codex devin; do ctl integration.install agent=$a kind=mcp; done
 python3 - "$HOME" <<'PY'
 import json, sys
 h = sys.argv[1]
 assert "nebula" in json.load(open(f"{h}/.config/opencode/opencode.json"))["mcp"]
 g = json.load(open(f"{h}/.gemini/settings.json")); assert g["model"] == "x" and "nebula" in g["mcpServers"]
+d = json.load(open(f"{h}/.config/devin/mcp_config.json"))
+assert "nebula" in d["mcpServers"] and "mine" in d["mcpServers"], d
 PY
 grep -q '\[mcp_servers.nebula\]' "$HOME/.codex/config.toml" || fail "codex mcp"
 ctl integration.list | grep -q '"mcp": true' || fail "integration.list"
-for a in claude opencode codex; do ctl integration.remove agent=$a kind=hooks; done
-for a in opencode gemini codex; do ctl integration.remove agent=$a kind=mcp; done
+ctl integration.list | python3 -c "import json,sys; rows=json.load(sys.stdin); d=[i for i in rows if i['id']=='devin'][0]; assert d['hooks'] is True and d['mcp'] is True, d" || fail "devin integration.list"
+for a in claude opencode codex devin; do ctl integration.remove agent=$a kind=hooks; done
+for a in opencode gemini codex devin; do ctl integration.remove agent=$a kind=mcp; done
 python3 - "$HOME" <<'PY'
 import json, sys
 h = sys.argv[1]
 s = json.load(open(f"{h}/.claude/settings.json"))
 assert s["hooks"]["Stop"][0]["hooks"][0]["command"] == "echo mine" and len(s["hooks"]) == 1, s
 assert "mcpServers" not in json.load(open(f"{h}/.gemini/settings.json"))
+d = json.load(open(f"{h}/.config/devin/config.json"))
+assert d["agent"]["model"] == "x" and "hooks" not in d, d
+m = json.load(open(f"{h}/.config/devin/mcp_config.json"))
+assert "nebula" not in m["mcpServers"] and "mine" in m["mcpServers"], m
 PY
 ! grep -q 'nebula\|report_state' "$HOME/.codex/config.toml" || fail "codex config not restored"
 echo "integrations: ok"

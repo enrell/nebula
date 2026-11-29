@@ -21,9 +21,17 @@ int main() {
     CHECK_EQ(plan("codex", {"codex", "--yolo", "write tests"}, "019a-thread").command, "codex resume 019a-thread --yolo");
     CHECK_EQ(plan("codex", {"codex", "-m", "gpt-5"}, "").command, "codex resume --last -m gpt-5");
     CHECK_EQ(plan("codex", {"codex", "resume", "t-9"}, "").command, "codex resume t-9");
+    CHECK_EQ(plan("devin", {"devin", "--permission-mode", "dangerous", "--", "fix", "the", "bug"}, "d-1").command,
+             "devin --permission-mode dangerous --resume d-1");
+    CHECK_EQ(plan("devin", {"devin", "--model=opus", "--export", "log.json"}, "").command, "devin --model=opus --export log.json --continue");
+    CHECK_EQ(plan("devin", {"devin", "--resume", "old", "--print"}, "new").command, "devin --resume new");
+    CHECK_EQ(plan("devin", {"devin", "--export", "--", "prompt"}, "").command, "devin --export --continue");
+    CHECK_EQ(plan("devin", {"devin", "--process-model", "in-process", "--verbosity", "2"}, "d-2").command,
+             "devin --process-model in-process --verbosity 2 --resume d-2");
 
     CHECK_EQ(sessionFromArgs("claude", {"claude", "--session-id=x-1"}), "x-1");
     CHECK_EQ(sessionFromArgs("opencode", {"opencode", "-s", "ses_9"}), "ses_9");
+    CHECK_EQ(sessionFromArgs("devin", {"devin", "--resume", "d-1"}), "d-1");
     CHECK_EQ(sessionFromArgs("codex", {"codex", "resume", "--last"}), "");
 
     CHECK_EQ(sessionFromPayload(R"({"session_id":"5f1e-ab","hook_event_name":"Stop"})"), "5f1e-ab");

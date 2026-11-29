@@ -13,6 +13,8 @@ int main() {
     // Windows: executables carry an extension, paths use backslashes, npm installs run through node
     CHECK_EQ(identify({"C:\\Users\\me\\.local\\bin\\claude.exe"}, "claude"), "claude");
     CHECK_EQ(identify({"codex.exe"}, "codex"), "codex");
+    CHECK_EQ(identify({"/usr/bin/devin"}, "devin"), "devin");
+    CHECK_EQ(identify({"devin.exe", "--permission-mode", "dangerous"}, "devin"), "devin");
     CHECK_EQ(identify({"node.exe", "C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\cli.js"}, "node"), "claude");
     CHECK_EQ(identify({"node.exe", "C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\@openai\\codex\\bin\\codex.js"}, "node"), "codex");
     CHECK_EQ(identify({"C:\\Program Files\\PowerShell\\7\\pwsh.exe", "-NoLogo"}, "pwsh"), "");
@@ -27,6 +29,11 @@ int main() {
     CHECK_EQ(classify({"opencode", "Permission required\nAllow once  Allow always  Reject", "", false, true}), "blocked");
     CHECK_EQ(classify({"codex", "Working (3s • esc to interrupt)", "", false, true}), "working");
     CHECK_EQ(classify({"codex", "Would you like to run the following command?\n1. Yes, proceed", "", false, true}), "blocked");
+    CHECK_EQ(classify({"devin", "Thinking · 6m 20s (esc twice to interrupt)", "", false, true}), "working");
+    CHECK_EQ(classify({"devin", "Starting session…", "", false, true}), "working");
+    CHECK_EQ(classify({"devin", "Devin needs input\n(Approve once)\nNo", "", false, true}), "blocked");
+    CHECK_EQ(classify({"devin", "✱ Do you trust the authors of this directory?\n❯ 1 Yes, trust", "", false, true}), "blocked");
+    CHECK_EQ(classify({"devin", "❯ Ask Devin to build features, fix bugs, or work on your code", "devin", false, true}), "idle");
     CHECK_EQ(classify({"aider", "Apply changes? (Y)es/(N)o [Yes]:", "", false, true}), "blocked");
     CHECK_EQ(classify({"aider", "Continue? [y/n]", "", false, true}), "blocked");
     CHECK_EQ(classify({"aider", "> ", "", true, false}), "working");

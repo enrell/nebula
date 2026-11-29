@@ -2,7 +2,7 @@
 
 <p align="center">
   <b>All your terminal AI agents, side by side, and one that runs them for you.</b><br>
-  A native workspace for Claude Code, Codex, opencode, Gemini and any other CLI agent, on Linux and Windows.
+  A native workspace for Claude Code, Codex, opencode, Gemini, Devin and any other CLI agent, on Linux and Windows.
 </p>
 
 <p align="center">

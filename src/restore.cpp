@@ -39,10 +39,13 @@ const QSet<QString> &valued(const QString &agent) {
     static const QSet<QString> codex = {"-m", "--model", "-c", "--config", "-p", "--profile", "-s", "--sandbox",
         "-a", "--ask-for-approval", "-C", "--cd", "--add-dir", "-i", "--image", "--enable", "--disable"};
     static const QSet<QString> opencode = {"-m", "--model", "--agent", "--port", "--hostname", "--prompt", "--log-level"};
+    static const QSet<QString> devin = {"--model", "--permission-mode", "--prompt-file", "--config", "--export", "--process-model",
+        "--verbosity", "--refusal-fallback", "--respect-workspace-trust"};
     static const QSet<QString> none;
     if (agent == "claude") return claude;
     if (agent == "codex") return codex;
     if (agent == "opencode") return opencode;
+    if (agent == "devin") return devin;
     return none;
 }
 
@@ -57,8 +60,9 @@ QStringList keepFlags(const QString &agent, const QStringList &args, const QSet<
         if (dropValued.contains(name)) { if (!a.contains('=') && i + 1 < args.size()) ++i; continue; }
         if (drop.contains(a)) continue;
         if (!a.startsWith('-')) continue;   // a positional: the initial prompt or a subcommand
+        if (a == "--") continue;   // the separator only belonged to that dropped positional prompt
         out << a;
-        if (!a.contains('=') && v.contains(a) && i + 1 < args.size()) out << args[++i];
+        if (!a.contains('=') && v.contains(a) && i + 1 < args.size() && args[i + 1] != "--") out << args[++i];
     }
     return out;
 }
@@ -83,6 +87,7 @@ QString sessionFromArgs(const QString &agent, const QStringList &args) {
         return {};
     };
     if (agent == "claude") return valueOf({"--resume", "-r", "--session-id"});
+    if (agent == "devin") return valueOf({"--resume", "-r"});
     if (agent == "opencode") return valueOf({"--session", "-s"});
     if (agent == "codex") {
         const int r = int(a.indexOf("resume"));
@@ -132,6 +137,12 @@ Plan plan(const QString &agent, const QStringList &args, const QString &session,
     if (agent == "claude") {
         QStringList cmd{"claude"};
         cmd << keepFlags(agent, a, {"-c", "--continue", "-p", "--print"}, {"--resume", "-r", "--session-id"});
+        cmd << (sid.isEmpty() ? QStringList{"--continue"} : QStringList{"--resume", sid});
+        return {join(cmd, quote), true};
+    }
+    if (agent == "devin") {
+        QStringList cmd{"devin"};
+        cmd << keepFlags(agent, a, {"-c", "--continue", "-p", "--print"}, {"--resume", "-r"});
         cmd << (sid.isEmpty() ? QStringList{"--continue"} : QStringList{"--resume", sid});
         return {join(cmd, quote), true};
     }

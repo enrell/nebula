@@ -14,7 +14,7 @@
 namespace {
 
 const char *kMarker = "pane.report_state";
-const QStringList kAgents = {"claude", "opencode", "codex", "gemini"};
+const QStringList kAgents = {"claude", "opencode", "codex", "gemini", "devin"};
 
 QString home() { return QDir::homePath(); }
 QString bin() { return Paths::selfExe(); }
@@ -136,9 +136,20 @@ QString opencodeConfig() {
 }
 QString codexConfig() { return home() + "/.codex/config.toml"; }
 QString geminiSettings() { return home() + "/.gemini/settings.json"; }
+QString devinConfigDir() {
+#ifdef Q_OS_WIN
+    return QDir::fromNativeSeparators(qEnvironmentVariable("APPDATA", QDir::homePath() + "/AppData/Roaming")) + "/devin";
+#else
+    return home() + "/.config/devin";
+#endif
+}
+QString devinSettings() { return devinConfigDir() + "/config.json"; }
+QString devinMcpConfig() { return devinConfigDir() + "/mcp_config.json"; }
 
 const QList<QPair<QString, QString>> kClaudeEvents = {{"UserPromptSubmit", "working"}, {"PreToolUse", "working"}, {"Notification", "blocked"},
                                                        {"Stop", "idle"}, {"SessionEnd", ""}};
+const QList<QPair<QString, QString>> kDevinEvents = {{"UserPromptSubmit", "working"}, {"PreToolUse", "working"}, {"PostToolUse", "working"}, {"PermissionRequest", "blocked"},
+                                                     {"Stop", "idle"}, {"SessionEnd", ""}};
 
 bool isOurs(const QJsonValue &entry) {
     for (const QJsonValue &h : entry.toObject()["hooks"].toArray())
@@ -164,6 +175,13 @@ bool hooksInstalled(const QString &agent) {
     }
     if (agent == "opencode") return readText(opencodePlugin(), &t) && t.contains("managed by nebula");
     if (agent == "codex") return readText(codexConfig(), &t) && t.contains(QRegularExpression(QString("^notify\\s*=.*%1").arg(kMarker), QRegularExpression::MultilineOption));
+    if (agent == "devin") {
+        QJsonObject o;
+        if (!loadJson(devinSettings(), &o)) return false;
+        for (const QJsonValue &e : o["hooks"].toObject()["PermissionRequest"].toArray())
+            if (isOurs(e)) return true;
+        return false;
+    }
     return false;
 }
 
@@ -176,12 +194,42 @@ bool mcpInstalled(const QString &agent) {
     }
     if (agent == "opencode") return loadJson(opencodeConfig(), &o) && o["mcp"].toObject().contains("nebula");
     if (agent == "gemini") return loadJson(geminiSettings(), &o) && o["mcpServers"].toObject().contains("nebula");
+    if (agent == "devin") return loadJson(devinMcpConfig(), &o) && o["mcpServers"].toObject().contains("nebula");
     if (agent == "codex") return readText(codexConfig(), &t) && t.contains("[mcp_servers.nebula]");
     return false;
 }
 
 QString jsonPathError(const QString &p) { return p + " is not valid JSON or JSONC; fix it, or edit it by hand (see README)"; }
 QString commentsError(const QString &p) { return p + " has comments, which rewriting it would lose; add the entry by hand (see README)"; }
+
+QString installJsonHooks(const QString &path, const QList<QPair<QString, QString>> &events) {
+    QJsonObject o;
+    bool comments = false;
+    if (!loadJson(path, &o, &comments)) return jsonPathError(path);
+    if (comments) return commentsError(path);
+    QJsonObject hooks = o["hooks"].toObject();
+    for (const auto &ev : events) {
+        QJsonArray arr = withoutOurs(hooks[ev.first].toArray());
+        arr << QJsonObject{{"hooks", QJsonArray{QJsonObject{{"type", "command"}, {"command", reportCmd(ev.second)}}}}};
+        hooks[ev.first] = arr;
+    }
+    o["hooks"] = hooks;
+    return saveJson(path, o) ? QString() : "cannot write " + path;
+}
+
+QString removeJsonHooks(const QString &path) {
+    QJsonObject o;
+    bool comments = false;
+    if (!loadJson(path, &o, &comments)) return jsonPathError(path);
+    if (comments) return commentsError(path);
+    QJsonObject hooks = o["hooks"].toObject();
+    for (const QString &k : hooks.keys()) {
+        const QJsonArray arr = withoutOurs(hooks[k].toArray());
+        if (arr.isEmpty()) hooks.remove(k); else hooks[k] = arr;
+    }
+    if (hooks.isEmpty()) o.remove("hooks"); else o["hooks"] = hooks;
+    return saveJson(path, o) ? QString() : "cannot write " + path;
+}
 
 } // namespace
 
@@ -203,18 +251,9 @@ QString Integrations::install(const QString &agent, const QString &kind) {
     QString err;
     if (kind == "hooks") {
         if (agent == "claude") {
-            QJsonObject o;
-            bool comments = false;
-            if (!loadJson(claudeSettings(), &o, &comments)) return jsonPathError(claudeSettings());
-            if (comments) return commentsError(claudeSettings());
-            QJsonObject hooks = o["hooks"].toObject();
-            for (const auto &ev : kClaudeEvents) {
-                QJsonArray arr = withoutOurs(hooks[ev.first].toArray());
-                arr << QJsonObject{{"hooks", QJsonArray{QJsonObject{{"type", "command"}, {"command", reportCmd(ev.second)}}}}};
-                hooks[ev.first] = arr;
-            }
-            o["hooks"] = hooks;
-            if (!saveJson(claudeSettings(), o)) err = "cannot write " + claudeSettings();
+            err = installJsonHooks(claudeSettings(), kClaudeEvents);
+        } else if (agent == "devin") {
+            err = installJsonHooks(devinSettings(), kDevinEvents);
         } else if (agent == "opencode") {
             const QString js = R"(// managed by nebula - reports agent state to the nebula sidebar
 import { spawn } from "node:child_process"
@@ -264,8 +303,8 @@ export const NebulaPlugin = async () => ({
             QProcess p;
             p.start(Platform::program("claude"), {"mcp", "add", "--scope", "user", "nebula", "--", bin(), "mcp"});
             if (!p.waitForFinished(20000) || p.exitCode() != 0) err = "`claude mcp add` failed: " + QString::fromUtf8(p.readAllStandardError()).trimmed();
-        } else if (agent == "opencode" || agent == "gemini") {
-            const QString path = agent == "opencode" ? opencodeConfig() : geminiSettings();
+        } else if (agent == "opencode" || agent == "gemini" || agent == "devin") {
+            const QString path = agent == "opencode" ? opencodeConfig() : agent == "gemini" ? geminiSettings() : devinMcpConfig();
             QJsonObject o;
             bool comments = false;
             if (!loadJson(path, &o, &comments)) return jsonPathError(path);
@@ -299,17 +338,9 @@ QString Integrations::remove(const QString &agent, const QString &kind) {
     QString err;
     if (kind == "hooks") {
         if (agent == "claude") {
-            QJsonObject o;
-            bool comments = false;
-            if (!loadJson(claudeSettings(), &o, &comments)) return jsonPathError(claudeSettings());
-            if (comments) return commentsError(claudeSettings());
-            QJsonObject hooks = o["hooks"].toObject();
-            for (const QString &k : hooks.keys()) {
-                const QJsonArray arr = withoutOurs(hooks[k].toArray());
-                if (arr.isEmpty()) hooks.remove(k); else hooks[k] = arr;
-            }
-            if (hooks.isEmpty()) o.remove("hooks"); else o["hooks"] = hooks;
-            if (!saveJson(claudeSettings(), o)) err = "cannot write " + claudeSettings();
+            err = removeJsonHooks(claudeSettings());
+        } else if (agent == "devin") {
+            err = removeJsonHooks(devinSettings());
         } else if (agent == "opencode") {
             QFile::remove(opencodePlugin());
         } else if (agent == "codex") {
@@ -324,8 +355,8 @@ QString Integrations::remove(const QString &agent, const QString &kind) {
             QProcess p;
             p.start(Platform::program("claude"), {"mcp", "remove", "--scope", "user", "nebula"});
             p.waitForFinished(20000);
-        } else if (agent == "opencode" || agent == "gemini") {
-            const QString path = agent == "opencode" ? opencodeConfig() : geminiSettings();
+        } else if (agent == "opencode" || agent == "gemini" || agent == "devin") {
+            const QString path = agent == "opencode" ? opencodeConfig() : agent == "gemini" ? geminiSettings() : devinMcpConfig();
             QJsonObject o;
             bool comments = false;
             if (!loadJson(path, &o, &comments)) return jsonPathError(path);

@@ -34,6 +34,7 @@ QList<Launcher::Preset> Launcher::allPresets() const {
         {"codex", "Codex", "codex", "--model", "arg"},
         {"opencode", "opencode", "opencode", "--model", "type"},
         {"gemini", "Gemini CLI", "gemini", "--model", "type"},
+        {"devin", "Devin", "devin", "--model", "ddash"},
         {"agy", "Antigravity (agy)", "agy", "--model", "flag:-i"},
         {"aider", "aider", "aider", "--model", "type"},
         {"shell", "Plain shell", "", "", "type"},
@@ -137,6 +138,7 @@ QVariantMap Launcher::launch(const QVariantMap &o) {
     if (!prompt.isEmpty()) {
         if (pre.command.isEmpty() || pre.promptMode == "type") queuePrompt(pane, prompt);
         else if (pre.promptMode.startsWith("flag:")) cmd += " " + pre.promptMode.mid(5) + " " + shq(prompt);   // e.g. agy -i 'prompt'
+        else if (pre.promptMode == "ddash") cmd += " -- " + shq(prompt);   // devin: prompt words live after --
         else cmd += " " + shq(prompt);
     }
     if (!cmd.isEmpty()) {

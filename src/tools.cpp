@@ -148,7 +148,7 @@ const QList<Spec> &all() {
              schema({{"pane", num("pane id")}, {"keys", arr("key names")}}, {"pane", "keys"}),
              [](const QJsonObject &a, const Api &api) { api("pane.send_keys", {{"pane", a["pane"]}, {"keys", a["keys"]}}); return QString("sent"); }, true),
         make("launch_agent",
-             "Start a coding agent in a new pane. agent is a preset (claude, codex, opencode, gemini, aider, shell). Optionally run it in a fresh git worktree so parallel agents don't collide, "
+             "Start a coding agent in a new pane. agent is a preset (claude, codex, opencode, gemini, devin, aider, shell). Optionally run it in a fresh git worktree so parallel agents don't collide, "
              "pick a credential profile and model, and give it an initial prompt. Returns the new pane id. The agent runs asynchronously.",
              schema({{"agent", str("preset id")}, {"prompt", str("initial prompt")}, {"cwd", str("directory, defaults to the focused pane's")}, {"profile", str("credential profile name")},
                      {"model", str("model name for the agent CLI")}, {"worktree", boolean("create a git worktree + branch")}, {"branch", str("branch name for the worktree")},
