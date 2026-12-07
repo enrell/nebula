@@ -5,7 +5,6 @@
 #include "launcher.h"
 #include "llm.h"
 #include "mcp.h"
-#include "operator.h"
 #include "profiles.h"
 #include "paths.h"
 #include "settings.h"
@@ -129,8 +128,6 @@ int main(int argc, char *argv[]) {
     Workspace workspace(&theme);
     Launcher launcher(&workspace);
     ApiServer api(&workspace, &launcher);
-    Operator op(&api);
-    api.setOperator(&op);
     if (!api.listen(Paths::socket())) std::fprintf(stderr, "nebula: warning: cannot listen on %s\n", qPrintable(Paths::socket()));
 
     ViewWeb::Provider viewWeb;   // before the engine: QML bindings use it until the engine is gone
@@ -143,7 +140,6 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("llm", &llm);
     engine.rootContext()->setContextProperty("integrations", &integrations);
     engine.rootContext()->setContextProperty("launcher", &launcher);
-    engine.rootContext()->setContextProperty("operatorAgent", &op);
     engine.rootContext()->setContextProperty("viewWeb", &viewWeb);
     engine.rootContext()->setContextProperty("files", &files);
     // Dev mode: NEBULA_QML_DIR=/path/to/qml loads the UI from disk and reloads it whenever a .qml file changes,

@@ -87,7 +87,7 @@ void addCaller(QJsonObject &params) {
     if (!params.contains("cwd")) params["cwd"] = QDir::currentPath();
 }
 
-// view_snapshot: the agent sees the view as the user does, as an image. MCP only (the operator reads text).
+// view_snapshot: the agent sees the view as the user does, as an image. The result is an image block.
 Spec viewSnapshot() {
     Spec s = make("view_snapshot",
                   "A picture of a view as the user sees it (PNG), to check that charts, molecules and layouts look right. "

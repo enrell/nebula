@@ -20,7 +20,6 @@ Use text=@- to read a value from stdin. Set NEBULA_SOCKET to talk to another ins
 
 methods:
   window.show | window.screenshot [path=PNG] | window.resize width=N height=N
-  operator.ask prompt=STR [approve=all|none]   (the built-in ACP operator; none = reject every permission request)
   settings.get | settings.set key=NAME value=V
   keys.list | keys.add action=NAME keys=Ctrl+Alt+K | keys.remove action=NAME keys=KEYS | keys.reset [action=NAME]
   ping | status | action.run action=<name>
@@ -115,11 +114,9 @@ int runCtl(const QStringList &args) {
         return 1;
     }
     sock.write(QJsonDocument(QJsonObject{{"id", 1}, {"method", method}, {"params", params}}).toJson(QJsonDocument::Compact) + '\n');
-    // async methods can legitimately take a while: the operator spins up an ACP agent + a model turn,
-    // llm.ask/profile.test wait on a provider round-trip.
+    // async methods can legitimately take a while: llm.ask/profile.test wait on a provider round-trip.
     int timeout = 30000;
-    if (method == "operator.ask") timeout = 600000;
-    else if (method == "llm.ask" || method == "profile.test") timeout = 120000;
+    if (method == "llm.ask" || method == "profile.test") timeout = 120000;
     QByteArray buf;
     bool gotResponse = false;
     while (sock.state() == QLocalSocket::ConnectedState || sock.bytesAvailable()) {

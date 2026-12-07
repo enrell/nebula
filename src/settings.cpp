@@ -89,9 +89,6 @@ void Settings::resetAll() {
     m_aiProfile.clear();
     m_aiModel.clear();
     m_aiSummaries = false;
-    m_operatorAgent.clear();
-    m_operatorModel.clear();
-    m_operatorApproveAll = true;
     m_viewPlacement = "modal";
     m_restorePrograms = "run";
     emit changed();

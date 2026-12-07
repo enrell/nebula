@@ -136,9 +136,6 @@ Window {
         ]
         if (url) items.push({ label: "Open link", run: () => view.openUrl(url) })
         items.push({ separator: true },
-            { label: "Ask operator about selection…", enabled: hasSel, run: () => app.showOverlay("operator", { context: view.selectedText() }) },
-            { label: "Operator…", hint: "Ctrl+Shift+I", run: () => app.runAction("operator") },
-            { separator: true },
             { label: "Split right", hint: "Ctrl+Shift+D", run: () => app.runAction("split-right") },
             { label: "Split down", hint: "Ctrl+Shift+E", run: () => app.runAction("split-down") },
             { label: zoomed ? "Unzoom pane" : "Zoom pane", hint: "Ctrl+Shift+Z", run: () => app.runAction("zoom-pane") },
@@ -205,7 +202,6 @@ Window {
     }
 
     Loader { anchors.fill: parent; z: 15; active: app.overlay === "launcher"; source: "LauncherDialog.qml" }
-    Loader { anchors.fill: parent; z: 15; active: app.overlay === "operator"; source: "OperatorPanel.qml" }
     Loader { anchors.fill: parent; z: 15; active: app.overlay === "broadcast"; source: "BroadcastDialog.qml" }
     Loader { anchors.fill: parent; z: 16; active: app.overlay === "onboarding"; source: "OnboardingWizard.qml" }
     Loader { anchors.fill: parent; z: 15; active: app.overlay === "quickopen"; source: "QuickOpen.qml"; onLoaded: item.forceActiveFocus() }

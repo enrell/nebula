@@ -42,7 +42,6 @@ Every test and screenshot script runs headless in a throw-away `HOME` and never 
 | `src/host.*`, `src/hostclient.*` | the pty host daemon that keeps shells alive across GUI restarts |
 | `src/workspace.*` | spaces, tabs, the split layout, keybindings, the modal view stack |
 | `src/apiserver.*`, `src/cli.cpp`, `src/tools.cpp`, `src/mcp.cpp` | automation API, `nebula ctl`, MCP tools for agents |
-| `src/operator.*`, `src/nativeagents.*`, `src/acp.*` | the built-in operator agent |
 | `src/views/` | view panes: checker host, file sandbox, `nebula-view://` scheme |
 | `renderer/` | view components: schemas and checks (`src/components`), page renderer (`src/page`), tests |
 | `qml/` | the UI |

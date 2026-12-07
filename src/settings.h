@@ -21,9 +21,6 @@ class Settings : public QObject {
     Q_PROPERTY(QString aiProfile MEMBER m_aiProfile NOTIFY changed)
     Q_PROPERTY(QString aiModel MEMBER m_aiModel NOTIFY changed)
     Q_PROPERTY(bool aiSummaries MEMBER m_aiSummaries NOTIFY changed)
-    Q_PROPERTY(QString operatorAgent MEMBER m_operatorAgent NOTIFY changed)
-    Q_PROPERTY(QString operatorModel MEMBER m_operatorModel NOTIFY changed)
-    Q_PROPERTY(bool operatorApproveAll MEMBER m_operatorApproveAll NOTIFY changed)
     Q_PROPERTY(bool onboarded MEMBER m_onboarded NOTIFY changed)
     Q_PROPERTY(QString viewPlacement MEMBER m_viewPlacement NOTIFY changed)
     Q_PROPERTY(QString restorePrograms MEMBER m_restorePrograms NOTIFY changed)
@@ -44,9 +41,6 @@ public:
     QString aiProfile() const { return m_aiProfile; }
     QString aiModel() const { return m_aiModel; }
     bool aiSummaries() const { return m_aiSummaries; }
-    QString operatorAgent() const { return m_operatorAgent; }
-    QString operatorModel() const { return m_operatorModel; }
-    bool operatorApproveAll() const { return m_operatorApproveAll; }
     QString viewPlacement() const { return m_viewPlacement; }
     static const QStringList &viewPlacements() { static const QStringList p{"modal", "right", "down", "tab"}; return p; }
     // After a reboot (or Kill all & quit), what a pane's program comes back as: "run" starts agents and known
@@ -85,9 +79,6 @@ private:
     int m_explorerWidth = 260;
     QString m_aiProfile, m_aiModel;
     bool m_aiSummaries = false;
-    QString m_operatorAgent;        // ACP agent command line; empty = auto-detect
-    QString m_operatorModel;        // model id passed to the agent via session/set_config_option; empty = agent default
-    bool m_operatorApproveAll = true;   // yolo: the operator never asks before running its tools
     bool m_onboarded = false;       // first-run wizard finished or skipped (kept across resetAll)
     QString m_viewPlacement = "modal";   // where agent views open by default: modal | right | down | tab
     QString m_restorePrograms = "run";

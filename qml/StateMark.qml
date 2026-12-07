@@ -1,7 +1,7 @@
 import QtQuick
 
-// An agent's state as a mark that reads without color: working spins (the braille spinner terminal programs use,
-// like the operator's), blocked pulses until you look, done is a check, idle a hollow ring. Only working and
+// An agent's state as a mark that reads without color: working spins (the braille spinner terminal programs use),
+// blocked pulses until you look, done is a check, idle a hollow ring. Only working and
 // blocked move, so motion always means "something is happening" or "you are needed".
 Item {
     id: root

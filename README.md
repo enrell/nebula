@@ -21,9 +21,7 @@
 
 ## Ask once, and nebula runs the agents
 
-<p align="center"><img src="docs/media/operator.gif" alt="the operator (real Claude Code) is asked to launch two claude agents side by side in worktrees; one fixes a flaky test and stops at a permission prompt to commit, Ctrl+Shift+A jumps to it, and both finish" width="900"></p>
-
-Run any CLI agent in spaces, tabs and splits. nebula knows which agent is **working**, **blocked** on a prompt or **done**, and `Ctrl+Shift+A` takes you to the one that needs you. Tell the built-in **operator** what you want in plain words: it launches agents, each in its own git worktree, prompts them and answers their permission prompts. It works with your Claude Code or ChatGPT subscription, so no API key is needed.
+Run any CLI agent in spaces, tabs and splits. nebula knows which agent is **working**, **blocked** on a prompt or **done**, and `Ctrl+Shift+A` takes you to the one that needs you. Launch them from the built-in launcher, each in its own git worktree, and let an MCP-connected agent delegate to and supervise the others. It works with your Claude Code or ChatGPT subscription, so no API key is needed.
 
 ## Results you can see, not scroll
 
@@ -59,7 +57,7 @@ Portable builds, arm64 and building from source are covered in [docs/install.md]
 ## Quick start
 
 1. Run `nebula`. A short setup wizard finds your agents and offers to install the status hooks.
-2. `Ctrl+Shift+L` launches an agent, `Ctrl+Shift+I` opens the operator, and `Ctrl+Shift+?` shows every key.
+2. `Ctrl+Shift+L` launches an agent, and `Ctrl+Shift+?` shows every key.
 3. Close the window whenever you like: everything is still there next time.
 
 ## Documentation
@@ -67,7 +65,7 @@ Portable builds, arm64 and building from source are covered in [docs/install.md]
 | Guide | Covers |
 |---|---|
 | [Using nebula](docs/usage.md) | keys, mouse, sessions, settings, files |
-| [Agents](docs/agents.md) | launcher, profiles, status hooks, MCP server, the operator |
+| [Agents](docs/agents.md) | launcher, profiles, status hooks, MCP server |
 | [Views](docs/views.md) | every component, the checker, export and snapshots |
 | [Automation](docs/automation.md) | the socket API and `nebula ctl` |
 | [Contributing](CONTRIBUTING.md) | building, testing, what a good pull request looks like |

@@ -3,7 +3,7 @@ import QtQuick
 FocusScope {
     id: root
     readonly property int fs: Math.round(theme.fontSize * 1.33)
-    readonly property var steps: ["Welcome", "Look & feel", "Your agents", "API keys", "Integrations", "Operator", "All set"]
+    readonly property var steps: ["Welcome", "Look & feel", "Your agents", "API keys", "Integrations", "All set"]
     property int step: 0
     property string keyMsg: ""
     property bool keyOk: true
@@ -94,7 +94,6 @@ FocusScope {
                 Item { width: 1; height: 4 }
                 Line { icon: "▦"; title: "Spaces, tabs and panes"; text: "One space per project, split panes for each agent or shell." }
                 Line { icon: "●"; title: "Live agent status"; text: "The sidebar shows which agents are working, blocked or done, and notifies you." }
-                Line { icon: "◎"; title: "An operator that runs nebula for you"; text: "Ask it to launch agents, answer their prompts and reorganize your layout." }
                 Line { icon: "↻"; title: "Sessions survive"; text: "Close the window and your shells and agents keep running." }
             }
 
@@ -204,37 +203,9 @@ FocusScope {
                 P { visible: root.intErr !== ""; width: parent.width; text: root.intErr; color: theme.red }
             }
 
-            // 5 operator
+            // 5 done
             Column {
                 visible: root.step === 5
-                width: parent.width; spacing: 10
-                H1 { width: parent.width; text: "Operator" }
-                P { width: parent.width; text: "The operator (Ctrl+Shift+I) is an agent that operates nebula itself. It reuses the login of an agent CLI you already have, so no extra setup is needed." }
-                Card {
-                    width: parent.width
-                    accent: operatorAgent.available
-                    Column {
-                        width: parent.width; spacing: 4
-                        Text {
-                            text: operatorAgent.available ? "Ready: " + operatorAgent.agentName : "No compatible agent detected"
-                            color: operatorAgent.available ? theme.green : theme.yellow; font.bold: true
-                            font.family: theme.fontFamily; font.pixelSize: root.fs
-                        }
-                        P { width: parent.width; text: operatorAgent.available ? "Try: “launch claude and codex on the flaky test, each in a worktree”." : "Install Codex, Claude Code or Gemini CLI, or set a custom ACP command in Settings › Agents & AI." }
-                    }
-                }
-                Flow {
-                    width: parent.width; spacing: 8
-                    Repeater {
-                        model: operatorAgent.agentPresets()
-                        delegate: Badge { required property var modelData; text: modelData.label + (modelData.available ? "" : " ✕"); tone: modelData.available ? theme.green : theme.muted }
-                    }
-                }
-            }
-
-            // 6 done
-            Column {
-                visible: root.step === 6
                 width: parent.width; spacing: 12
                 H1 { width: parent.width; text: "You're all set" }
                 P { width: parent.width; text: "A few shortcuts to get going. Press Ctrl+Shift+? anytime for the full list." }
@@ -244,7 +215,6 @@ FocusScope {
                         { d: "Launch an agent", k: "Ctrl+Shift+L" },
                         { d: "Split right / down", k: "Ctrl+Shift+D" },
                         { d: "Jump to agent that needs you", k: "Ctrl+Shift+A" },
-                        { d: "Operator", k: "Ctrl+Shift+I" },
                         { d: "Settings", k: "Ctrl+," }
                     ]
                     delegate: Item {

@@ -194,13 +194,6 @@ Rectangle {
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
         height: 48
         Rectangle { anchors { left: parent.left; right: parent.right; top: parent.top } height: 1; color: theme.border }
-        // agents launch from the "+" in the agents header; the footer's primary action is the operator
-        Button {
-            x: 10; anchors.verticalCenter: parent.verticalCenter
-            visible: !killArm.running
-            icon: "operator"; label: "Operator"; primary: true
-            onClicked: app.runAction("operator")
-        }
         // two-step kill: the first click arms it, a second within 3s terminates every pane and quits
         Button {
             x: 10; anchors.verticalCenter: parent.verticalCenter

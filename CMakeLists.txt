@@ -79,7 +79,7 @@ qt_add_qml_module(nebula
     src/paths.h
     src/secrets.h src/secrets.cpp src/profiles.h src/profiles.cpp src/llm.h src/llm.cpp
     src/integrations.h src/integrations.cpp src/launcher.h src/launcher.cpp src/mcp.h src/mcp.cpp
-    src/tools.h src/tools.cpp src/operator.h src/operator.cpp src/acp.h src/acp.cpp src/nativeagents.h src/nativeagents.cpp
+    src/tools.h src/tools.cpp
     src/ptyprocess.h ${NEBULA_PLATFORM_SOURCES}
     src/platform.h src/platform.cpp src/procinfo.h src/procinfo.cpp
     src/hostproto.h src/host.h src/host.cpp src/hostclient.h src/hostclient.cpp
@@ -101,7 +101,6 @@ qt_add_qml_module(nebula
     qml/Choice.qml
     qml/Dialog.qml
     qml/LauncherDialog.qml
-    qml/OperatorPanel.qml
     qml/BroadcastDialog.qml
     qml/Sidebar.qml
     qml/TabBar.qml

@@ -7,7 +7,7 @@ LOG = sys.argv[1]
 PORT = int(sys.argv[2])
 
 def plan(body):
-    """Scripted operator: calls a tool chosen by the latest user prompt; answers once the last message is a tool result."""
+    """Scripted model: calls a tool chosen by the latest user prompt; answers once the last message is a tool result."""
     if "tools" not in body and "system_instruction" not in body:
         # Code Assist wraps the real request under "request"
         body = body.get("request", {})

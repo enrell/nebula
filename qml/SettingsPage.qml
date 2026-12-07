@@ -14,7 +14,7 @@ FocusScope {
         { title: "General", hint: "Look and behavior" },
         { title: "Terminal", hint: "Shell, scrollback, links" },
         { title: "Providers", hint: "API keys for your agents" },
-        { title: "Agents & AI", hint: "Operator and summaries" },
+        { title: "Agents & AI", hint: "Summaries" },
         { title: "Integrations", hint: "Hooks and MCP" },
         { title: "Keybindings", hint: "Shortcuts" },
         { title: "Session & About", hint: "Persistence, reset" }
@@ -346,45 +346,7 @@ FocusScope {
                 id: pAgents
                 visible: root.page === 3
                 width: parent.width
-                PageTitle { title: "Agents & AI"; subtitle: "The operator is an agent that runs nebula for you. Summaries are an optional one-line recap of finished agents." }
-                Group { title: "Operator" }
-                Card {
-                    width: parent.width
-                    Row {
-                        spacing: 12
-                        Text { text: "◎"; color: theme.accent; font.pixelSize: root.fs * 2 }
-                        Sub {
-                            width: parent.parent.width - 50
-                            text: "Press Ctrl+Shift+I and tell it what you need: it launches and prompts your coding agents, answers their permission prompts, reads their output and reorganizes panes. It talks ACP to a real agent CLI, so it uses whatever login that CLI already has."
-                        }
-                    }
-                }
-                Item { width: 1; height: 6 }
-                SettingRow {
-                    label: "Agent"
-                    description: "Empty auto-detects. Installed: " + (operatorAgent.agentPresets().filter(p => p.available).map(p => p.label).join(", ") || "none found")
-                    Choice {
-                        width: 240
-                        model: ["auto-detect"].concat(operatorAgent.agentPresets().map(p => p.label + (p.available ? "" : " (missing)")))
-                        index: 0
-                        onPicked: (i) => { const c = i > 0 ? operatorAgent.agentPresets()[i - 1].command : ""; opCmdField.setText(c); settings.operatorAgent = c }
-                    }
-                }
-                SettingRow {
-                    label: "Custom command"
-                    description: "Any ACP-compatible command. Overrides the choice above"
-                    Field { id: opCmdField; width: 300; text: settings.operatorAgent; placeholder: "auto"; onAccepted: (t) => settings.operatorAgent = t.trim() }
-                }
-                SettingRow {
-                    label: "Model"
-                    description: "Empty uses the agent's default model"
-                    Field { width: 200; text: settings.operatorModel; placeholder: "agent default"; onAccepted: (t) => settings.operatorModel = t.trim() }
-                }
-                SettingRow {
-                    label: "Auto-approve tool calls (yolo)"
-                    description: "On by default: the operator never asks before running its tools (launch, prompt, close panes…). Turn off to get an Allow/Deny prompt for each call."
-                    Toggle { checked: settings.operatorApproveAll; onToggled: (v) => settings.operatorApproveAll = v }
-                }
+                PageTitle { title: "Agents & AI"; subtitle: "Summaries are an optional one-line recap of finished agents." }
                 Group { title: "Summaries" }
                 SettingRow {
                     label: "Summarize finished agents"

@@ -5,7 +5,6 @@
 
 class Workspace;
 class Launcher;
-class Operator;
 class QLocalSocket;
 class TerminalSession;
 class ViewPane;
@@ -20,8 +19,7 @@ public:
     ApiServer(Workspace *ws, Launcher *launcher, QObject *parent = nullptr);
     ~ApiServer() override;
     bool listen(const QString &path);
-    void setOperator(Operator *op) { m_operator = op; }
-    // In-process access to the automation API (throws on error); used by the built-in operator.
+    // In-process access to the automation API (throws on error).
     QJsonValue invoke(const QString &method, const QJsonObject &params) { return call(method, params, nullptr); }
     QString path() const { return m_server.fullServerName(); }
 
@@ -44,7 +42,6 @@ private:
 
     Workspace *m_ws;
     Launcher *m_launcher;
-    Operator *m_operator = nullptr;
     QLocalServer m_server;
     QHash<QLocalSocket *, Client> m_clients;
 };

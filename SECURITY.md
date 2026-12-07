@@ -31,11 +31,10 @@ is and is not a vulnerability follows from that:
   `\\.\pipe\nebula-<user>`, restricted to your account): anyone who can
   connect can read and type into every pane. It lives in your per-user runtime
   directory; a way for another local user to reach it is a vulnerability.
-- **MCP server** (`nebula mcp`) and **operator**: expose the same terminal
-  control to agents. Only install the MCP server in agents you trust. Operator
-  tool calls are auto-approved by default and can be switched to per-call
-  approval in the chat header. Pane text is passed to agents as untrusted
-  data, but prompt injection through terminal output is an inherent risk.
+- **MCP server** (`nebula mcp`): exposes the terminal control to agents.
+  Only install the MCP server in agents you trust. Pane text is passed to
+  agents as untrusted data, but prompt injection through terminal output is
+  an inherent risk.
 - **API keys** are stored in the system keyring (Secret Service; the Credential
   Manager on Windows) and only fall back to `~/.config/nebula/secrets.json`
   (mode 0600; `%APPDATA%\nebula\secrets.json` on Windows). They are never written

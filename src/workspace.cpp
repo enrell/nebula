@@ -1206,7 +1206,7 @@ const ActionInfo kActions[] = {
     {"new-space", "New space"}, {"rename-space", "Rename space"}, {"kill-session", "Kill all panes and quit (restored next start)"}, {"discard-session", "Kill all panes, forget the session and quit"}, {"close-space", "Close space"}, {"next-space", "Next space"}, {"prev-space", "Previous space"},
     {"goto-space", "Go to space N"},
     {"next-attention", "Jump to agent that needs attention"},
-    {"toggle-sidebar", "Show / hide sidebar"}, {"open-settings", "Open settings"}, {"launch-agent", "Launch an agent"}, {"operator", "Open the operator (AI that runs nebula for you)"}, {"broadcast", "Send a prompt to several agents"}, {"toggle-help", "Show / hide this help"}, {"setup-wizard", "Open the setup wizard"},
+    {"toggle-sidebar", "Show / hide sidebar"}, {"open-settings", "Open settings"}, {"launch-agent", "Launch an agent"}, {"broadcast", "Send a prompt to several agents"}, {"toggle-help", "Show / hide this help"}, {"setup-wizard", "Open the setup wizard"},
     {"quick-open", "Open a file (quick open)"}, {"toggle-explorer", "Show / hide the file explorer"},
     {"font-larger", "Increase font size"}, {"font-smaller", "Decrease font size"}, {"font-reset", "Reset font size"},
 };
@@ -1223,7 +1223,7 @@ const char *const kDefaults[][2] = {
     {"Ctrl+Alt+1", "goto-space:1"}, {"Ctrl+Alt+2", "goto-space:2"}, {"Ctrl+Alt+3", "goto-space:3"}, {"Ctrl+Alt+4", "goto-space:4"},
     {"Ctrl+Alt+5", "goto-space:5"}, {"Ctrl+Alt+6", "goto-space:6"}, {"Ctrl+Alt+7", "goto-space:7"}, {"Ctrl+Alt+8", "goto-space:8"},
     {"Ctrl+Alt+9", "goto-space:9"},
-    {"Ctrl+Shift+A", "next-attention"}, {"Ctrl+Shift+B", "toggle-sidebar"}, {"Ctrl+,", "open-settings"}, {"Ctrl+Shift+L", "launch-agent"}, {"Ctrl+Shift+I", "operator"}, {"Ctrl+Shift+M", "broadcast"}, {"Ctrl+Shift+?", "toggle-help"},
+    {"Ctrl+Shift+A", "next-attention"}, {"Ctrl+Shift+B", "toggle-sidebar"}, {"Ctrl+,", "open-settings"}, {"Ctrl+Shift+L", "launch-agent"}, {"Ctrl+Shift+M", "broadcast"}, {"Ctrl+Shift+?", "toggle-help"},
     {"Ctrl+Shift+P", "quick-open"}, {"Ctrl+E", "toggle-explorer"},
     {"Ctrl++", "font-larger"}, {"Ctrl+=", "font-larger"}, {"Ctrl+-", "font-smaller"}, {"Ctrl+0", "font-reset"},
 };
@@ -1456,7 +1456,6 @@ bool Workspace::runAction(const QString &spec) {
     const int ns = int(m_spaces.size());
     if (name == "toggle-sidebar") { m_sidebar = !m_sidebar; emit viewChanged(); return true; }
     if (name == "launch-agent") { showOverlay("launcher"); return true; }
-    if (name == "operator") { showOverlay("operator"); return true; }
     if (name == "broadcast") { showOverlay("broadcast"); return true; }
     if (name == "open-settings") { setSettingsVisible(!m_settings); return true; }
     if (name == "setup-wizard") { showOverlay("onboarding"); return true; }

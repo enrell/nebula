@@ -2,6 +2,12 @@
 
 All notable changes to nebula are documented here. Release tags match `project(nebula VERSION …)` in `CMakeLists.txt`.
 
+## Unreleased
+
+### Removed
+
+- **The built-in operator**: the agent that ran nebula for you (`Ctrl+Shift+I`) is gone, with its ACP/native drivers (`src/operator.*`, `src/nativeagents.*`, `src/acp.*`), the operator chat panel, its settings (`operatorAgent`, `operatorModel`, `operatorApproveAll`), the wizard step and `nebula ctl operator.ask`. External agents keep the same control through the `nebula mcp` server and the automation socket.
+
 ## 0.6.0 — 2026-11-29
 
 ### Added

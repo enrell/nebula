@@ -5,7 +5,7 @@
 #include <QString>
 #include <functional>
 
-// The tool surface shared by the MCP bridge (used by external agents) and the built-in operator.
+// The tool surface of the MCP bridge (used by external agents).
 // Every tool is a thin wrapper over the nebula automation API, reached through an injected `Api` callable.
 namespace Tools {
 
@@ -17,8 +17,8 @@ struct Spec {
     QString name, description;
     QJsonObject schema;
     bool mutating = false;      // changes the workspace or talks to a pane
-    bool destructive = false;   // needs explicit user approval in the operator
-    bool mcpOnly = false;       // blocking / environment-specific, not offered to the operator
+    bool destructive = false;   // destructive: needs explicit approval before running
+    bool mcpOnly = false;       // blocking / environment-specific, not offered to every client
     std::function<QString(const QJsonObject &args, const Api &api)> run;
     // MCP content blocks (e.g. an image) for tools whose result is not only text; the MCP bridge prefers it to run
     std::function<QJsonArray(const QJsonObject &args, const Api &api)> content;

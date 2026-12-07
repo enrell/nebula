@@ -65,13 +65,6 @@ Canvas {
             ctx.moveTo(m + 2, h / 2); ctx.lineTo(w - m - 2, h / 2)
             ctx.moveTo(m + 3, h / 2 + 2.5); ctx.lineTo(w - m - 3, h / 2 + 2.5)
             break
-        case "operator": {
-            const cx = w / 2, cy = h / 2, r = w * 0.4, i = w * 0.11
-            ctx.moveTo(cx, cy - r); ctx.lineTo(cx + i, cy - i); ctx.lineTo(cx + r, cy); ctx.lineTo(cx + i, cy + i)
-            ctx.lineTo(cx, cy + r); ctx.lineTo(cx - i, cy + i); ctx.lineTo(cx - r, cy); ctx.lineTo(cx - i, cy - i)
-            ctx.closePath()
-            break
-        }
         case "popout":
             ctx.moveTo(w / 2 - 1, m); ctx.lineTo(m, m); ctx.lineTo(m, h - m); ctx.lineTo(w - m, h - m); ctx.lineTo(w - m, h / 2 + 1)
             ctx.moveTo(w / 2 + 1, m); ctx.lineTo(w - m, m); ctx.lineTo(w - m, h / 2 - 1)

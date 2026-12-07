@@ -3,7 +3,6 @@
 #include "integrations.h"
 #include "launcher.h"
 #include "llm.h"
-#include "operator.h"
 #include "profiles.h"
 #include "settings.h"
 #include "terminalsession.h"
@@ -120,7 +119,7 @@ QJsonObject ApiServer::handle(const QJsonObject &req, QLocalSocket *sock) {
     QJsonObject resp;
     if (req.contains("id")) resp["id"] = req["id"];
     const QString m = req["method"].toString();
-    if (m == "llm.ask" || m == "profile.test" || m == "operator.ask") {
+    if (m == "llm.ask" || m == "profile.test") {
         startAsync(req, sock);
         return {{"__deferred", true}};
     }
@@ -148,24 +147,6 @@ QJsonObject ApiServer::handle(const QJsonObject &req, QLocalSocket *sock) {
 void ApiServer::startAsync(const QJsonObject &req, QLocalSocket *sock) {
     const QJsonObject p = req["params"].toObject();
     const QString m = req["method"].toString();
-    if (m == "operator.ask") {
-        const QString a = p["approve"].toString("none");
-        const int oid = m_operator->ask(p["prompt"].toString(), a == "all" ? Operator::ApproveAll : Operator::DenyAll);
-        QPointer<QLocalSocket> guard(sock);
-        const QJsonValue rid = req["id"];
-        auto conn = std::make_shared<QMetaObject::Connection>();
-        *conn = connect(m_operator, &Operator::finished, this, [guard, rid, oid, conn](int id, const QString &text, const QString &error) {
-            if (id != oid) return;
-            QObject::disconnect(*conn);
-            if (!guard) return;
-            QJsonObject r;
-            if (!rid.isUndefined()) r["id"] = rid;
-            r["ok"] = error.isEmpty();
-            if (error.isEmpty()) r["result"] = text; else r["error"] = error;
-            guard->write(QJsonDocument(r).toJson(QJsonDocument::Compact) + '\n');
-        });
-        return;
-    }
     QVariantMap opts{{"profile", p["profile"].toString()}, {"model", p["model"].toString()}};
     int id;
     if (m == "profile.test") {
@@ -552,7 +533,7 @@ QJsonValue ApiServer::call(const QString &method, const QJsonObject &p, QLocalSo
         t->closePane(id);
         return true;
     }
-    if (method == "view.show") {   // in-process callers (the operator) get the checker report without waiting for the page
+    if (method == "view.show") {   // in-process callers get the checker report without waiting for the page
         ViewPane *v = nullptr;
         return showView(p, &v);
     }

@@ -2,10 +2,8 @@
 """Scripted stand-ins for tests/media.sh, so the README GIFs need no accounts, network or personal data.
 
   media_standin.py claude|codex [prompt]   a coding agent in a pane: prints like one, reports its state to nebula
-  media_standin.py claude -p ...           the operator (Claude Code's stream-json protocol), driving the real
-                                           `nebula mcp` server it is given, like tests/fake_native.py
 """
-import json, os, subprocess, sys, time
+import os, subprocess, sys, time
 
 KIND = sys.argv[1]
 ARGS = sys.argv[2:]
@@ -56,69 +54,4 @@ def agent():
     time.sleep(3600)
 
 
-# ---- the operator: Claude Code stream-json on stdin/stdout, tools through the real nebula MCP server
-
-def send(o):
-    sys.stdout.write(json.dumps(o) + "\n")
-    sys.stdout.flush()
-
-
-def operator():
-    cfg = json.loads(ARGS[ARGS.index("--mcp-config") + 1])["mcpServers"]["nebula"]
-    env = dict(os.environ, **cfg.get("env", {}))
-    mcp = subprocess.Popen([cfg["command"]] + cfg.get("args", []), stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
-
-    def rpc(method, params, rid):
-        mcp.stdin.write(json.dumps({"jsonrpc": "2.0", "id": rid, "method": method, "params": params}) + "\n")
-        mcp.stdin.flush()
-        while True:
-            r = json.loads(mcp.stdout.readline())
-            if r.get("id") == rid:
-                return r
-
-    rpc("initialize", {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "standin", "version": "0"}}, 0)
-    mcp.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
-    mcp.stdin.flush()
-    msg = [0]
-
-    def stream(text):
-        msg[0] += 1
-        mid = f"m{msg[0]}"
-        send({"type": "stream_event", "event": {"type": "message_start", "message": {"id": mid}}})
-        for word in text.split(" "):
-            send({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": word + " "}}})
-            time.sleep(0.05)
-        send({"type": "assistant", "message": {"id": mid, "content": [{"type": "text", "text": text}]}})
-
-    def tool(name, args):
-        msg[0] += 1
-        tid = f"t{msg[0]}"
-        send({"type": "assistant", "message": {"id": f"m{msg[0]}", "content": [{"type": "tool_use", "id": tid, "name": "mcp__nebula__" + name, "input": args}]}})
-        r = rpc("tools/call", {"name": name, "arguments": args}, msg[0] + 100)
-        text = r.get("result", {}).get("content", [{}])[0].get("text", "")
-        send({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tid, "content": text}]}})
-        time.sleep(0.6)
-        return text
-
-    while True:
-        line = sys.stdin.readline()
-        if not line:
-            return
-        m = json.loads(line)
-        if m["type"] == "control_request":
-            body = {"models": [{"value": "default", "displayName": "Default", "description": "recommended"}]} if m["request"]["subtype"] == "initialize" else {}
-            send({"type": "control_response", "response": {"subtype": "success", "request_id": m["request_id"], "response": body}})
-        elif m["type"] == "user":
-            stream("On it: one agent each, in separate git worktrees so their edits can't collide.")
-            task, repo = "fix the flaky auth test", os.getcwd()   # both worktrees branch off the project, not off each other
-            tool("launch_agent", {"agent": "claude", "prompt": task, "cwd": repo, "worktree": True, "branch": "fix/auth-claude", "where": "split-right"})
-            tool("launch_agent", {"agent": "codex", "prompt": task, "cwd": repo, "worktree": True, "branch": "fix/auth-codex", "where": "split-down"})
-            stream("Both are running: claude on fix/auth-claude, codex on fix/auth-codex. "
-                   "Their status is in the sidebar; I'll flag whichever one needs you.")
-            send({"type": "result", "subtype": "success", "is_error": False, "result": "launched"})
-
-
-if KIND == "claude" and "--input-format" in ARGS:
-    operator()
-else:
-    agent()
+agent()

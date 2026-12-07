@@ -4,16 +4,13 @@ Everyday use: keys, mouse, sessions, settings and files. Back to the [README](..
 
 ![nebula: Claude Code and another agent side by side, with live status in the sidebar](screenshots/main.png)
 
-| Operator chat | Settings |
-|---|---|
-| ![operator](screenshots/operator.png) | ![settings](screenshots/settings.png) |
+![settings](screenshots/settings.png)
 
 ## Getting started
 
 1. Run `nebula`. On first launch a short **setup wizard** picks your font size, detects the agent CLIs on your machine, optionally saves an API key, and offers to install the state hooks. Reopen it any time from Settings > *Setup wizard*.
 2. Press `Ctrl+Shift+L` to launch an agent (claude, codex, opencode, devin, ...), optionally in its own git worktree. Its status shows up in the sidebar and the status bar; `Ctrl+Shift+A` jumps to whichever agent needs you.
-3. Press `Ctrl+Shift+I` to open the operator chat and ask for things like *"launch claude and codex on the flaky test, each in a worktree"*.
-4. Close the window whenever you like: shells and agents keep running and are reattached next time.
+3. Close the window whenever you like: shells and agents keep running and are reattached next time.
 
 ## Keybindings
 
@@ -29,7 +26,6 @@ No prefix key; `Ctrl+Shift+?` shows them in the app.
 | `Ctrl+Shift+PgUp/PgDn`, `Ctrl+Alt+1-9` | prev/next space, jump |
 | `Ctrl+Shift+A` | jump to the agent that is blocked / done |
 | `Ctrl+Shift+L` / `Ctrl+Shift+M` | launch an agent / broadcast a prompt |
-| `Ctrl+Shift+I` | operator (built-in AI that runs nebula) |
 | `Ctrl+Shift+O` | show / hide agent views (the modal) |
 | `Ctrl+Shift+B` / `Ctrl+,` | toggle sidebar / settings |
 | `Ctrl++` `Ctrl+-` `Ctrl+0` / `Ctrl+wheel` | font size |
@@ -41,7 +37,7 @@ All `Ctrl+Shift+…` combos are unused by terminal programs, so nothing is stole
     Alt+Left = focus-left
     Ctrl+Shift+Q = none
 
-Actions: split-right split-down close-pane zoom-pane focus-left/right/up/down new-tab close-tab next-tab prev-tab goto-tab:N new-space rename-space close-space next-space prev-space goto-space:N next-attention toggle-views toggle-sidebar open-settings launch-agent operator broadcast toggle-help font-larger font-smaller font-reset.
+Actions: split-right split-down close-pane zoom-pane focus-left/right/up/down new-tab close-tab next-tab prev-tab goto-tab:N new-space rename-space close-space next-space prev-space goto-space:N next-attention toggle-views toggle-sidebar open-settings launch-agent broadcast toggle-help font-larger font-smaller font-reset.
 
 ## Explorer
 
@@ -101,7 +97,6 @@ On Windows, `~/.config/nebula` is `%APPDATA%\nebula` and `~/.local/state/nebula`
 | `~/.config/nebula/agents.conf` | Extra launcher agents, one `name = command` per line (`mytool = mytool --fast`) |
 | `~/.config/nebula/secrets.json` | API keys, only when no system keyring is available (mode 0600); on Windows the Credential Manager is used |
 | `~/.local/state/nebula/session.json` | Layout of spaces, tabs and splits |
-| `~/.local/state/nebula/operator-history.json` | Operator chat history (display only) |
 | `~/.local/state/nebula/views/` | Inline content of open views |
 | `$XDG_RUNTIME_DIR/nebula.sock` | Automation socket (`NEBULA_SOCKET` overrides; `NEBULA_STATE_DIR` moves the state dir); on Windows the named pipe `\\.\pipe\nebula-<user>` |
 
