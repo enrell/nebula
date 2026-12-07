@@ -27,7 +27,7 @@ $SUDO apt-get install -y -qq --no-install-recommends build-essential cmake ninja
   libtool-bin python3-pip libgl-dev libegl-dev libxkbcommon-dev libxkbcommon-x11-0 libfontconfig1-dev libfreetype6 \
   libwayland-dev libwayland-egl1 libdbus-1-3 libglib2.0-0 \
   libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 \
-  libxcb-xkb1 libxcb-xinerama0 libxcb-xinput0 \
+  libxcb-xkb1 libxcb-xinerama0 libxcb-xinput0 libxi6 \
   libnss3 libxcomposite1 libxdamage1 libxrandr2 libxtst6 libxkbfile1 libxshmfence1 libdrm2 libgbm1 \
   $(pick libasound2t64 libasound2) $(pick libevent-2.1-7t64 libevent-2.1-7) $(pick libminizip1t64 libminizip1) libopus0 >/dev/null
 
