@@ -138,9 +138,50 @@ install: build
     cmake --install {{build_dir}} --prefix {{prefix}}
 
 uninstall:
-    rm -f {{prefix}}/bin/nebula {{prefix}}/share/applications/nebula.desktop {{prefix}}/share/icons/hicolor/scalable/apps/nebula.svg
+    rm -f {{prefix}}/bin/nebula {{prefix}}/bin/nebula-fx {{prefix}}/share/applications/nebula.desktop {{prefix}}/share/icons/hicolor/scalable/apps/nebula.svg {{prefix}}/share/mime/packages/nebula-neb.xml
     rm -rf {{prefix}}/share/licenses/nebula
+
+# Build this checkout and install it on your desktop: nebula and nebula-fx on PATH, the app launcher entry and the
+# .neb file type. On Arch it builds a pacman package in build-pkg/ (pacman offers the missing build deps) and installs
+# it, so pacman owns every file; elsewhere it installs into PREFIX. Asks for sudo only to install. Arguments go to
+# makepkg: `just system-install --nocheck` skips the tests.
+[doc("Build this checkout and install it on your desktop (Arch: as a pacman package); arguments go to makepkg")]
+system-install *ARGS:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    root={{quote(justfile_directory())}}
+    if command -v makepkg >/dev/null && command -v pacman >/dev/null; then
+      out="$root/build-pkg"
+      mkdir -p "$out"
+      # makepkg writes the version into the PKGBUILD it builds, so it builds a copy
+      cp "$root/packaging/arch/PKGBUILD" "$out/PKGBUILD"
+      cd "$out"
+      NEBULA_SRC="$root" BUILDDIR="$out" PKGDEST="$out" makepkg --syncdeps --install --force {{ARGS}}
+    else
+      just -f "$root/Justfile" build
+      sudo cmake --install "$root/{{build_dir}}" --prefix {{quote(prefix)}}
+      if command -v update-mime-database >/dev/null; then sudo update-mime-database {{quote(prefix / "share/mime")}}; fi
+    fi
+    # install.sh's copy in ~/.local comes first on PATH and in the app launcher
+    lib="$HOME/.local/lib/nebula" link="$HOME/.local/bin/nebula"
+    if [ "$(readlink "$link" 2>/dev/null)" = "$lib/bin/nebula" ]; then
+      if [ -e "$lib" ]; then
+        echo "nebula: the copy install.sh put in $lib still runs instead of this one; remove it with: sh $root/install.sh --uninstall"
+      else
+        # its files are gone: drop the link and launcher entry left pointing at them
+        NEBULA_PREFIX="$HOME/.local" sh "$root/install.sh" --uninstall >/dev/null
+        echo "nebula: removed the broken launcher entry and link left by install.sh in ~/.local"
+      fi
+    fi
+    echo "nebula: installed; open it from the app launcher or run nebula ($(command -v nebula || echo "not on your PATH"))"
+
+# Remove what system-install installed
+system-uninstall:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if command -v pacman >/dev/null && pacman -Q nebula >/dev/null 2>&1; then sudo pacman -R nebula
+    else sudo {{quote(just_executable())}} -f {{quote(justfile())}} prefix={{quote(prefix)}} uninstall; fi
 
 # Remove build directories
 clean:
-    rm -rf {{build_dir}} {{dev_dir}}
+    rm -rf {{build_dir}} {{dev_dir}} build-pkg

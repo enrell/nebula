@@ -36,6 +36,8 @@ Things that differ from Linux:
     sudo pacman -S qt6-base qt6-declarative qt6-wayland qt6-webengine qt6-webchannel libvterm cmake ninja   # or your distro's equivalents
     just build && sudo just install
 
+Or, as yourself, `just system-install`: it builds the checkout and installs nebula and `nebula-fx` with the launcher entry and the `.neb` type, asking for sudo only to install. On Arch it builds a pacman package in `build-pkg/` (pacman offers the build dependencies that are missing, and the tests run unless you add `--nocheck`), so `just system-uninstall` or `sudo pacman -R nebula` removes it; elsewhere it installs into `PREFIX` (`/usr/local`). It also removes a launcher entry and link that `install.sh` left in `~/.local` after its files were deleted, and tells you when a working `install.sh` copy would still run first.
+
 **Only the investigation command line** (`nebula-fx`: cases, evidence and the investigation tools, and the MCP server's forensic tools, with no window), on a machine without Qt Quick, WebEngine or libvterm. It needs Qt >= 6.5 with Core, Network and Qml, and CMake; without Ninja, CMake's default generator works:
 
     cmake -S . -B build-core -DCMAKE_BUILD_TYPE=Release -DNEBULA_CORE_ONLY=ON

@@ -25,7 +25,7 @@ Receitas do `Justfile` (`just` lista todas):
 - `just renderer`: `npm ci && npm test` em `renderer/` (regera `renderer/dist`).
 - `just lint` (qmllint) e `just fmt` (clang-format em `src/` e `tests/`).
 - `just shot`, `just screenshots`, `just media`: capturas headless.
-- `just pkg`, `just release-local`, `just install`: empacotar e instalar.
+- `just pkg`, `just release-local`, `just install`, `just system-install`: empacotar e instalar.
 
 ## Estrutura
 
@@ -45,5 +45,5 @@ Receitas do `Justfile` (`just` lista todas):
 - Uma fonte de verdade: componentes de view são definidos uma vez em `renderer/src/components`.
 - Commits: assunto curto no imperativo com a área na frente (`Views: …`, `Terminal: …`) e corpo dizendo o porquê. Um propósito por PR; mudança visível precisa de imagens geradas por `just screenshots` ou `just media`. Siga `.github/pull_request_template.md`.
 - Para testar use `just dev`, `just dctl` e os scripts de teste (HOME descartável). `just run`, `just ctl` e `just events` falam com a instância real, onde podem estar sessões do Ênrell.
-- `just install`, `just pkg` e `just release-local` instalam ou usam docker; só com pedido.
+- `just install`, `just system-install`, `just pkg` e `just release-local` instalam ou usam docker; só com pedido.
 - Código, docs e commits do projeto são em inglês.

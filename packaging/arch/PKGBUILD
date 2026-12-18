@@ -20,7 +20,8 @@ optdepends=('libsecret: store API keys in the system keyring (secret-tool)'
 conflicts=(nebula-bin nebula-git)
 options=(!debug)
 
-_root="$(realpath "$startdir/../..")"
+# the checkout to build: NEBULA_SRC (`just system-install` builds from a copy of this file), else the one this file is in
+_root="$(realpath "${NEBULA_SRC:-$startdir/../..}")"
 
 pkgver() {
   cd "$_root"

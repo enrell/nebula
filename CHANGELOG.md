@@ -81,6 +81,7 @@ All notable changes to nebula are documented here. Release tags match `project(n
   - The MCP server attributes a call to the opencode session it names (`_meta`), never to the server's environment.
 - **Automation**: `pane.find agent_session=`; `agent_session` and `process` in `pane.get` and `pane.list`; `build` in `status`; `whoami` reports the harness and session.
 - **`agent.launch env=...`**: environment variables for one agent's process. Names are checked, and values with control characters are refused before anything is launched.
+- **`just system-install`**: builds the checkout and installs it on your desktop, as a pacman package on Arch (`just system-uninstall` removes it) and into `PREFIX` elsewhere. It clears a launcher entry and link that `install.sh` left in `~/.local` after its files were deleted. `just uninstall` also removes `nebula-fx` and the `.neb` type.
 
 ### Changed
 

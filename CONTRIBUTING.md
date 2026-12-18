@@ -11,6 +11,7 @@ You need Qt >= 6.5 (Quick, WebEngine, WebChannel), libvterm >= 0.3, CMake and Ni
 | Recipe | What |
 |---|---|
 | `just build` / `just run` / `just install` | release build / build and run / install |
+| `just system-install` / `just system-uninstall` | build the checkout and install it on your desktop (on Arch as a pacman package) / remove it |
 | `just dev` | debug build, isolated instance (own socket and state); QML reloads from disk on save |
 | `just watch` | rebuild and restart the dev instance when C++ changes |
 | `just test` | C++ unit tests (including the view checker running in Qt's JS engine) |
