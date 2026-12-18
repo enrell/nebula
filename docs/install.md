@@ -36,6 +36,14 @@ Things that differ from Linux:
     sudo pacman -S qt6-base qt6-declarative qt6-wayland qt6-webengine qt6-webchannel libvterm cmake ninja   # or your distro's equivalents
     just build && sudo just install
 
+**Only the investigation command line** (`nebula-fx`: cases, evidence and the investigation tools, and the MCP server's forensic tools, with no window), on a machine without Qt Quick, WebEngine or libvterm. It needs Qt >= 6.5 with Core, Network and Qml, and CMake; without Ninja, CMake's default generator works:
+
+    cmake -S . -B build-core -DCMAKE_BUILD_TYPE=Release -DNEBULA_CORE_ONLY=ON
+    cmake --build build-core -j
+    sudo cmake --install build-core     # installs nebula-fx only
+
+The full build and the packages install `nebula-fx` next to `nebula`. See [investigations](forensics.md) for what it does, and `nebula-fx toolkit.doctor` for the tools it runs.
+
 **From source on Windows** (Visual Studio 2022 C++ tools, Qt 6.8 for MSVC 2022 with the WebEngine, WebChannel and Positioning modules, CMake, Ninja; libvterm is built from `third_party/libvterm`), in an "x64 Native Tools" prompt:
 
     cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=C:\Qt\6.8.3\msvc2022_64

@@ -8,7 +8,7 @@ Everyday use: keys, mouse, sessions, settings and files. Back to the [README](..
 
 ## Getting started
 
-1. Run `nebula`. On first launch a short **setup wizard** picks your font size, detects the agent CLIs on your machine, optionally saves an API key, and offers to install the state hooks. Reopen it any time from Settings > *Setup wizard*.
+1. Run `nebula`. On first launch a short **setup wizard** picks your font size, detects the agent CLIs on your machine, optionally saves an API key, and offers to install the state hooks (opencode 2 needs none: it reports its state itself). Reopen it any time from Settings > *Setup wizard*.
 2. Press `Ctrl+Shift+L` to launch an agent (claude, codex, opencode, devin, ...), optionally in its own git worktree. Its status shows up in the sidebar and the status bar; `Ctrl+Shift+A` jumps to whichever agent needs you.
 3. Close the window whenever you like: shells and agents keep running and are reattached next time.
 
@@ -28,16 +28,30 @@ No prefix key; `Ctrl+Shift+?` shows them in the app.
 | `Ctrl+Shift+L` / `Ctrl+Shift+M` | launch an agent / broadcast a prompt |
 | `Ctrl+Shift+O` | show / hide agent views (the modal) |
 | `Ctrl+Shift+B` / `Ctrl+,` | toggle sidebar / settings |
+| `Ctrl+Shift+I` / `Ctrl+E` / `Ctrl+Shift+P` | case panel / explorer / quick open |
 | `Ctrl++` `Ctrl+-` `Ctrl+0` / `Ctrl+wheel` | font size |
 | `Ctrl+Shift+C/V`, `Shift+PgUp/PgDn` | copy/paste, scrollback |
 
-All `Ctrl+Shift+…` combos are unused by terminal programs, so nothing is stolen from your shell/TUIs. Override in `~/.config/nebula/keys.conf`:
+All `Ctrl+Shift+…` combos are unused by terminal programs, so nothing is stolen from your shell/TUIs; `Ctrl+E` is the exception (see [Explorer](#explorer)). Override in `~/.config/nebula/keys.conf`:
 
     Ctrl+Shift+D = split-right
     Alt+Left = focus-left
     Ctrl+Shift+Q = none
 
-Actions: split-right split-down close-pane zoom-pane focus-left/right/up/down new-tab close-tab next-tab prev-tab goto-tab:N new-space rename-space close-space next-space prev-space goto-space:N next-attention toggle-views toggle-sidebar open-settings launch-agent broadcast toggle-help font-larger font-smaller font-reset.
+Actions: split-right split-down close-pane zoom-pane focus-left/right/up/down new-tab close-tab next-tab prev-tab goto-tab:N new-space rename-space close-space next-space prev-space goto-space:N kill-session discard-session next-attention toggle-views toggle-sidebar toggle-explorer toggle-case quick-open open-settings setup-wizard launch-agent broadcast toggle-help font-larger font-smaller font-reset.
+
+## Case panel
+
+`Ctrl+Shift+I` opens and closes the case panel, left of the explorer: the investigation the current space works in (a case folder, or a folder inside one). It shows the authorization and scope, the evidence count and the review state, the team (for each role the pane and agent `team.launch` started, and for opencode the agent `forensic/<role>` and its session), buttons that launch an agent in each team role (opencode by default), and four lists, *Findings*, *Board*, *Evidence* and *Activity* (the custody log), updated as agents change the case. An update keeps your place in a list and what you are typing.
+
+- **Review** drafts from there: *Verify*, *Refute* or *Needs work*, with notes on how you checked. Notes that verify a finding need at least 40 characters and name an evidence or derived id the finding cites (`E-0003`, `D-0005`); notes that refute it or ask for work need at least 20. The notes field shows the rule and a character count, and *Record review* turns on once the notes are long enough. Your review is recorded as `examiner` and refused for a finding you wrote or changed. A verified finding that changed after its review is marked *review stale*.
+- **A closed case** says so at the top, and offers no launch or review buttons: its custody log takes nothing more until the lead or the examiner reopens it with `case.update status=open` and a reason. A check or a report run meanwhile, and every refused attempt, is recorded in the case's post-closure journal (`case.custody after_close=true`), which the panel lists at the top of *Activity*, its entries marked *after close*, above the custody log that ends at the closing entry.
+- ***Verify***, ***Report*** and ***Dashboard*** run `case.verify`, `report.build` and `case.dashboard`.
+- **Without the window**, opencode works the case from its folder too: a plain `opencode` there runs as `forensic/lead`, the case's default agent, with the `/case/status`, `/case/plan`, `/case/review`, `/case/report` and `/case/verify` commands, and `opencode run --agent forensic/<role> "..."` runs one role. See [opencode in a case](forensics.md#opencode-in-a-case).
+- **A case that cannot be read** (a damaged `case.json`, a newer format) shows why and its folder, with *Read again* and *Open a terminal there*, and nothing that would suggest it is fine. A case deleted while shown is dropped.
+- **Without a case** it offers to start one: title, authorization, scope and a folder, `~/cases/<date>-<title>` unless you give another.
+
+Everything the panel shows that agents or targets wrote (titles, notes, file names) is plain text, never markup. Drag its left edge to resize it (240 to 900 px); a drag never leaves the panes less than 200 px. See [investigations](forensics.md).
 
 ## Explorer
 
@@ -75,6 +89,7 @@ Panes are owned by a small background daemon (`nebula --host`, started automatic
 The layout (spaces, tabs, splits, ratios, names, focus, zoom) is saved continuously to `session.json` in the state dir, together with what each pane is running. If the host is gone too (a reboot, or `kill-session`), the layout is rebuilt with fresh shells in the same directories and each pane gets its program back, under a `[nebula] session restored` note:
 
 - **Agents** reopen the exact conversation they were in, with the flags they were started with and without their initial prompt: `claude --dangerously-skip-permissions --resume <id>`, `devin --resume <id>`, `opencode --session <id>`, `codex resume <id>`. The id comes from the agent's hooks (install them in Settings > Integrations; Claude Code's need no reinstall, the others do) or from its own arguments; without one it falls back to `--continue` / `resume --last`.
+- **opencode** panes reopen on the session nebula started them on, or the last one their TUI reported (it reports its state and session on its own output, so no hook is needed). The model and agent stay with the session, so `-m`/`--model`, `--agent`, `--port`, `--hostname`, the old session and `nebula opencode-start` are dropped; `--standalone`, `--auto`, `--print-logs`, `--server` and `--log-level` are kept.
 - **Interactive programs** (editors, pagers, `htop`/`btop`, file managers, `lazygit`, database shells, REPLs without a script, `ssh`, `tail -f`) start again by themselves.
 - **Anything else** (a build, a script) is typed at the prompt and waits for Enter. It stays remembered until you do something in that pane, so a second reboot keeps it.
 
@@ -95,9 +110,12 @@ On Windows, `~/.config/nebula` is `%APPDATA%\nebula` and `~/.local/state/nebula`
 | `~/.config/nebula/settings.json` | Settings (also editable in the app; `nebula ctl settings.get/set`) |
 | `~/.config/nebula/keys.conf` | Key overrides, one `Ctrl+Shift+D = split-right` per line (`none` unbinds) |
 | `~/.config/nebula/agents.conf` | Extra launcher agents, one `name = command` per line (`mytool = mytool --fast`) |
+| `~/.config/nebula/forensics.json` | Investigation tools pinned to one binary: `{"tools": {"jadx": "/opt/jadx/bin/jadx"}}` (see [investigations](forensics.md#tools-on-this-machine)) |
+| `~/cases/` | New cases (`NEBULA_CASES_DIR` moves it) |
 | `~/.config/nebula/secrets.json` | API keys, only when no system keyring is available (mode 0600); on Windows the Credential Manager is used |
 | `~/.local/state/nebula/session.json` | Layout of spaces, tabs and splits |
 | `~/.local/state/nebula/views/` | Inline content of open views |
+| `~/.local/state/nebula/emulators/` | Which case started which Android emulator, one `<serial>.json` each (see [investigations](forensics.md#android-emulator-emulator)) |
 | `$XDG_RUNTIME_DIR/nebula.sock` | Automation socket (`NEBULA_SOCKET` overrides; `NEBULA_STATE_DIR` moves the state dir); on Windows the named pipe `\\.\pipe\nebula-<user>` |
 
 ## Input methods

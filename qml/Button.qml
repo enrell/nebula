@@ -32,6 +32,7 @@ Rectangle {
             id: t
             anchors.verticalCenter: parent.verticalCenter
             text: root.label
+            textFormat: Text.PlainText
             color: root.primary ? theme.bg : (root.danger ? theme.red : theme.fg)
             font.family: theme.fontFamily
             font.pixelSize: Math.round(theme.fontSize * 1.33) - 1

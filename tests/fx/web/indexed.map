@@ -1,0 +1,2 @@
+)]}'
+{"version":3,"file":"bundle.js","sections":[{"offset":{"line":0,"column":0},"map":{"version":3,"sources":["a.js","shared.js"],"sourcesContent":["a()","shared-1"],"names":[],"mappings":"AAAA"}},{"offset":{"line":100,"column":0},"map":{"version":3,"sourceRoot":"lib/","sources":["b.js","../shared.js"],"sourcesContent":["b()","shared-2"],"names":[],"mappings":"AAAA"}},{"offset":{"line":200,"column":0},"url":"https://cdn.example.com/c.js.map"}]}

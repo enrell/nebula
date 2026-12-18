@@ -31,6 +31,24 @@ printf 'devin ready\n'
 exec sh
 EOF
 chmod +x "$HOME/fakebin/devin"
+# fake opencode 2: `api ...` records what it was asked; the TUI records its arguments, writes the OSC 7501 reports a real
+# opencode 2.5.1 TUI writes (probe, idle) and then one more per line typed into it: work, ask, end
+cat > "$HOME/fakebin/opencode" <<'EOF'
+#!/bin/sh
+if [ "$1" = api ]; then printf '%s\n' "$@" > "$HOME/opencode.api"; echo '{}'; exit 0; fi
+printf '%s\n' "$@" > "$HOME/opencode.args"
+sid=$2
+printf '\033]7501;?\033\\\033]7501;state=idle:app=opencode\033\\'
+printf 'opencode ready\n'
+while read -r line; do
+  case $line in
+    work) printf '\033]7501;state=working:id=%s:app=opencode:title=%s\033\\' "$sid" "$(printf 'a turn' | base64)" ;;
+    ask) printf '\033]7501;state=blocked:id=%s:kind=permission:app=opencode:msg=%s\033\\' "$sid" "$(printf 'Permission needs input' | base64)" ;;
+    end) printf '\033]7501;state=clear:id=%s\033\\\033]7501;state=idle:app=opencode\033\\' "$sid" ;;
+  esac
+done
+EOF
+chmod +x "$HOME/fakebin/opencode"
 export PATH="$HOME/fakebin:$PATH"
 
 python3 "$HERE/fake_llm.py" "$LOG" "$PORT" & FAKE=$!
@@ -90,6 +108,59 @@ assert args == ["--", "fix flaky tests"], args
 PY
 echo "launcher: ok"
 
+# ---- opencode 2: `nebula opencode-start` creates the session with the agent and the model (`opencode api
+# session.create`), then becomes `opencode --session <id>` (opencode 2 refuses --model and --agent); the TUI's OSC 7501
+# reports set the pane's state and session; the MCP bridge finds the pane from params._meta, not from its environment
+{ ctl agent.launch agent=opencode model='no provider' 2>&1 || true; } | grep -q "model" || fail "a bad model must be refused"
+{ ctl agent.launch agent=shell session=ses_x 2>&1 || true; } | grep -q "opencode" || fail "session is for opencode panes only"
+O=$(ctl agent.launch agent=opencode harness_agent=forensic/web model='fake/fake-two#high' prompt="look at E-0001" where=tab)
+OP=$(echo "$O" | python3 -c 'import json,sys;print(json.load(sys.stdin)["pane"])')
+SID=$(echo "$O" | python3 -c 'import json,sys;print(json.load(sys.stdin)["session"])')
+echo "$SID" | grep -Eq '^ses_[0-9a-z]{26}$' || fail "agent.launch session: $O"
+for _ in $(seq 60); do [ -f "$HOME/opencode.args" ] && break; sleep 0.1; done
+[ -f "$HOME/opencode.args" ] || fail "opencode did not start in pane $OP: $(ctl pane.read pane="$OP" scrollback=true 2>&1 | tail -c 500)"
+python3 - "$HOME" "$SID" "$OP" <<'PY'
+import json, sys
+h, sid, pane = sys.argv[1], sys.argv[2], int(sys.argv[3])
+assert open(f"{h}/opencode.args").read().splitlines() == ["--session", sid, "--prompt", "look at E-0001"]
+api = open(f"{h}/opencode.api").read().splitlines()
+assert api[:3] == ["api", "session.create", "--data"], api
+d = json.loads(api[3])
+assert d["id"] == sid and d["agent"] == "forensic/web", d
+assert d["model"] == {"providerID": "fake", "id": "fake-two", "variant": "high"}, d
+assert d["metadata"]["nebula"]["pane"] == pane, d
+PY
+og() { ctl pane.get pane="$OP" | python3 -c "import json,sys;print(json.load(sys.stdin).get('$1'))"; }
+for _ in $(seq 60); do [ "$(og agent)" = opencode ] && [ "$(og state)" = idle ] && break; sleep 0.1; done
+[ "$(og agent)" = opencode ] || fail "opencode pane agent: $(og agent)"
+[ "$(og agent_session)" = "$SID" ] || fail "agent_session: $(og agent_session)"
+[ "$(og state)" = idle ] || fail "the TUI's idle report: '$(og state)'"
+[ "$(og process)" = opencode ] || fail "pane.get process (the foreground program): '$(og process)'"
+[ "$(ctl pane.find agent_session="$SID" | python3 -c 'import json,sys;print(json.load(sys.stdin)["pane"])')" = "$OP" ] || fail "pane.find"
+{ ctl pane.find agent_session=ses_nobody 2>&1 || true; } | grep -q "no pane" || fail "pane.find of an unknown session"
+# the end of a turn is "done" rather than "idle" when the pane is not the active one
+reached() { [ "$1" = "$2" ] || { [ "$2" = idle ] && [ "$1" = done ]; }; }
+for step in work:working ask:blocked end:idle; do
+  ctl pane.send_text pane="$OP" text="${step%%:*}" enter=true
+  for _ in $(seq 40); do s=$(og state); reached "$s" "${step#*:}" && break; sleep 0.1; done
+  reached "$s" "${step#*:}" || fail "after '${step%%:*}' the pane is '$s', not ${step#*:}"
+done
+# the bridge's environment is another client's (a shared opencode service): _meta names the caller
+OUT=$( (printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}' \
+  "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"whoami\",\"arguments\":{},\"_meta\":{\"ai.opencode/sessionID\":\"$SID\"}}}" \
+  '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"whoami","arguments":{}}}' ) | NEBULA_PANE="$P" NEBULA_ROLE=web "$BIN" mcp)
+echo "$OUT" | python3 -c '
+import json, sys
+op, p, sid = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
+r = {m["id"]: m for m in map(json.loads, sys.stdin)}
+w = json.loads(r[2]["result"]["content"][0]["text"])
+assert w["pane"] == op and w["harness"] == "opencode" and w["session"] == sid and "role" not in w, w
+w = json.loads(r[3]["result"]["content"][0]["text"])
+assert w["pane"] == p and w["role"] == "web", w
+' "$OP" "$P" "$SID" || fail "mcp caller from _meta: $OUT"
+echo "opencode: ok"
+
 # ---- keybindings edited through the API: keys.conf keeps comments and other lines, holds only overrides
 CONF="$HOME/.config/nebula/keys.conf"
 mkdir -p "$(dirname "$CONF")"; printf '# mine\nAlt+Left = focus-left\n' > "$CONF"
@@ -137,7 +208,17 @@ assert len(perm) == 1 and "state=blocked" in perm[0]["hooks"][0]["command"], per
 PY
 grep -q '^notify = \[' "$HOME/.codex/config.toml" || fail "codex notify missing"
 [ "$(head -1 "$HOME/.codex/config.toml")" != "" ] && sed -n '/^notify/,$p' "$HOME/.codex/config.toml" | grep -q '^\[tui\]' || fail "codex notify must precede tables"
-[ -f "$HOME/.config/opencode/plugins/nebula.js" ] || fail "opencode plugin"
+# opencode 2 reports its state itself: nothing is installed, and an older nebula's opencode 1 plugin (which opencode 2
+# rejects) is taken away; a plugin of the user's own is not
+[ ! -e "$HOME/.config/opencode/plugins/nebula.js" ] || fail "opencode 2 needs no plugin"
+mkdir -p "$HOME/.config/opencode/plugins"
+printf '// managed by nebula - reports agent state to the nebula sidebar\nexport const NebulaPlugin = async () => ({})\n' > "$HOME/.config/opencode/plugins/nebula.js"
+ctl integration.install agent=opencode kind=hooks
+[ ! -e "$HOME/.config/opencode/plugins/nebula.js" ] || fail "old nebula opencode plugin not removed"
+printf '// mine\nexport default {}\n' > "$HOME/.config/opencode/plugins/nebula.js"
+ctl integration.install agent=opencode kind=hooks
+grep -q '^// mine' "$HOME/.config/opencode/plugins/nebula.js" || fail "user's own plugin removed"
+rm "$HOME/.config/opencode/plugins/nebula.js"
 # the installed hook command must be a no-op success outside nebula and report inside a pane
 CMD=$(python3 -c "import json,os;print([x for x in json.load(open(os.environ['HOME']+'/.claude/settings.json'))['hooks']['Stop'] if 'report_state' in x['hooks'][0]['command']][0]['hooks'][0]['command'])")
 env -u NEBULA_PANE bash -c "$CMD" || fail "hook must succeed outside nebula"
@@ -146,7 +227,8 @@ for a in opencode gemini codex devin; do ctl integration.install agent=$a kind=m
 python3 - "$HOME" <<'PY'
 import json, sys
 h = sys.argv[1]
-assert "nebula" in json.load(open(f"{h}/.config/opencode/opencode.json"))["mcp"]
+o = json.load(open(f"{h}/.config/opencode/opencode.json"))["mcp"]
+assert o["servers"]["nebula"]["type"] == "local" and o["servers"]["nebula"]["command"][1:] == ["mcp"] and "nebula" not in o, o
 g = json.load(open(f"{h}/.gemini/settings.json")); assert g["model"] == "x" and "nebula" in g["mcpServers"]
 d = json.load(open(f"{h}/.config/devin/mcp_config.json"))
 assert "nebula" in d["mcpServers"] and "mine" in d["mcpServers"], d
@@ -173,7 +255,7 @@ echo "integrations: ok"
 # opencode accepts JSONC: a trailing comma must not stop the installer; comments must not be silently dropped
 printf '{\n  "model": "x",\n  "provider": {"a": {"url": "http://h/v1",},},\n}\n' > "$HOME/.config/opencode/opencode.json"
 ctl integration.install agent=opencode kind=mcp || fail "opencode.json with trailing commas"
-python3 -c "import json,os;d=json.load(open(os.environ['HOME']+'/.config/opencode/opencode.json'));assert d['model']=='x' and d['provider']['a']['url']=='http://h/v1' and 'nebula' in d['mcp'], d" || fail "trailing-comma config not rewritten as JSON"
+python3 -c "import json,os;d=json.load(open(os.environ['HOME']+'/.config/opencode/opencode.json'));assert d['model']=='x' and d['provider']['a']['url']=='http://h/v1' and 'nebula' in d['mcp']['servers'], d" || fail "trailing-comma config not rewritten as JSON"
 ctl integration.list | python3 -c "import json,sys;assert [i for i in json.load(sys.stdin) if i['id']=='opencode'][0]['mcp'] is True" || fail "mcp not reported installed"
 ctl integration.remove agent=opencode kind=mcp
 printf '{\n  // my model\n  "model": "x", /* keep */\n  "url": "http://h//not-a-comment",\n}\n' > "$HOME/.config/opencode/opencode.json"
@@ -184,8 +266,16 @@ cmp -s "$HOME/.config/opencode/opencode.json" "$HOME/oc.before" || fail "comment
 rm "$HOME/.config/opencode/opencode.json"
 printf '{"model": "y",}\n' > "$HOME/.config/opencode/opencode.jsonc"
 ctl integration.install agent=opencode kind=mcp || fail "opencode.jsonc"
-python3 -c "import json,os;d=json.load(open(os.environ['HOME']+'/.config/opencode/opencode.jsonc'));assert d['model']=='y' and 'nebula' in d['mcp'], d" || fail "opencode.jsonc not used"
+python3 -c "import json,os;d=json.load(open(os.environ['HOME']+'/.config/opencode/opencode.jsonc'));assert d['model']=='y' and 'nebula' in d['mcp']['servers'], d" || fail "opencode.jsonc not used"
 [ ! -e "$HOME/.config/opencode/opencode.json" ] || fail "created opencode.json next to opencode.jsonc"
+rm "$HOME/.config/opencode/opencode.jsonc"
+printf '{"mcp":{"nebula":{"type":"local","command":["/usr/lib/nebula/bin/nebula","mcp"],"enabled":true},"mine":{"type":"local","command":["x"]}}}\n' > "$HOME/.config/opencode/opencode.json"
+ctl integration.install agent=opencode kind=mcp || fail "opencode V1 entry"
+python3 -c "import json,os;m=json.load(open(os.environ['HOME']+'/.config/opencode/opencode.json'))['mcp'];assert 'nebula' not in m and 'mine' in m and m['servers']['nebula']['disabled'] is False, m" || fail "V1 mcp.nebula not moved to mcp.servers"
+printf '{"mcp":{"nebula":{"type":"local","command":["/home/u/my-wrapper"]}}}\n' > "$HOME/.config/opencode/opencode.json"
+cp "$HOME/.config/opencode/opencode.json" "$HOME/oc.before"
+OUT=$(ctl integration.install agent=opencode kind=mcp 2>&1) && fail "an mcp.nebula nebula did not write must not be replaced"
+cmp -s "$HOME/.config/opencode/opencode.json" "$HOME/oc.before" || fail "foreign mcp.nebula modified"
 echo "opencode jsonc: ok"
 
 # ---- exact state via report_state + AI summary on "done"

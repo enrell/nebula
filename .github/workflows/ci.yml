@@ -37,6 +37,8 @@ jobs:
           ./tests/e2e_persist.sh ./build-dev/nebula
           ./tests/e2e_agents.sh ./build-dev/nebula
           ./tests/e2e_views.sh ./build-dev/nebula
+          ./tests/e2e_forensics.sh ./build-dev/nebula-fx
+          ./tests/e2e_opencode.sh ./build-dev/nebula-fx   # prints "skipped: ..." without opencode 2
       - name: QML sanity (release build, AOT-compiled QML)
         run: |
           cmake -S . -B build-rel -G Ninja -DCMAKE_BUILD_TYPE=Release

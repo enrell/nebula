@@ -26,6 +26,10 @@ methods:
   space.list | space.create [cwd=] [name=] | space.rename [space=N] name=STR (empty = auto) | space.focus space=N | space.close [space=N]
   tab.create [space=N] | tab.focus tab=N [space=N] | tab.close [tab=N] [space=N]
   pane.list | agent.list | pane.get [pane=ID] | pane.focus pane=ID | pane.close [pane=ID]
+  pane.find agent_session=ID   (the pane whose agent runs that session, e.g. an opencode ses_...)
+  agent.presets | agent.launch agent=ID [prompt=] [cwd=] [model=] [profile=] [where=split-right|split-down|tab|space]
+      [worktree=true] [branch=] [env='{"NAME":"value"}'] [args=]   -> {pane, cwd}
+      opencode: [harness_agent=AGENT] [session=ses_...] model=provider/model[#variant]   -> {pane, cwd, session}
   pane.split [pane=ID] direction=right|down
   pane.send_text [pane=ID] text=STR [enter=true] [paste=true]
   pane.send_keys [pane=ID] keys='["Ctrl+C","Enter"]'

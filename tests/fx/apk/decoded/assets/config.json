@@ -1,0 +1,5 @@
+{
+  "endpoint": "https://api.example.com/v2/orders",
+  "analytics": "https://collect.tracker-example.net/t",
+  "fallback_ip": "10.20.30.40"
+}

@@ -16,6 +16,9 @@ public:
     Q_INVOKABLE QString install(const QString &agent, const QString &kind);
     Q_INVOKABLE QString remove(const QString &agent, const QString &kind);
     Q_INVOKABLE void refresh() { emit changed(); }
+    // Takes away what an older nebula installed that no longer works: the opencode 1 plugin it wrote (only a file
+    // carrying nebula's marker). Run at start.
+    void migrate();
 
 signals:
     void changed();

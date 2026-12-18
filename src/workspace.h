@@ -224,6 +224,7 @@ public:
     ViewPane *viewOfFile(const QString &file) const;
     int showFileView(const QString &file);
     Q_INVOKABLE QString projectDir() const;        // the explorer's root: the current space's git work tree or folder
+    Q_INVOKABLE QString spaceDir() const;          // the current space's folder (the case panel finds the case from it)
     Q_INVOKABLE void terminalAt(const QString &dir);   // a new tab with a shell in dir
     Q_INVOKABLE void previewEditor(int editorId);  // a Markdown / .neb editor shown as a view next to it, live
     void linkPreview(EditorPane *e, ViewPane *v);

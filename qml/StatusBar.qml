@@ -37,6 +37,7 @@ Rectangle {
         Text {
             anchors.verticalCenter: parent.verticalCenter
             text: win.space ? win.space.name + (win.space.branch ? "  ⎇ " + win.space.branch : "") : ""
+            textFormat: Text.PlainText
             color: theme.muted; font.family: theme.fontFamily; font.pixelSize: root.fs - 2
         }
         Chip { text: root.working + " working"; tone: theme.yellow; mark: "working"; active: root.working > 0 }

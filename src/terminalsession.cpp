@@ -1,4 +1,5 @@
 #include "terminalsession.h"
+#include "opencode.h"
 #include "restore.h"
 #include "agentdetect.h"
 #include "paneids.h"
@@ -18,7 +19,7 @@
 #include <cstring>
 
 TerminalSession::TerminalSession(const QString &cwd, QObject *parent, int fixedId, bool attach, const QString &prefill, const QString &profile, bool autorun)
-    : QObject(parent), m_id(fixedId > 0 ? fixedId : PaneIds::next()), m_cwd(cwd), m_prefill(prefill), m_profile(profile), m_autorun(autorun) {
+    : QObject(parent), m_id(fixedId > 0 ? fixedId : PaneIds::next()), m_prefill(prefill), m_profile(profile), m_cwd(cwd), m_autorun(autorun) {
     PaneIds::reserve(m_id);
     m_vt = vterm_new(m_rows, m_cols);
     vterm_set_utf8(m_vt, 1);
@@ -130,6 +131,7 @@ QByteArray TerminalSession::translateFaint(const QByteArray &d) {
 
 // Shells can say where they are with OSC 9;9;"path" (Windows Terminal, ConEmu) or OSC 7;file://host/path. On
 // Windows that is the only way to know for PowerShell (see Platform::shellCommandLine); elsewhere it is a fallback.
+// opencode's TUI says what it is doing with OSC 7501 (see Opencode::parseOsc).
 void TerminalSession::scanCwdReports(const QByteArray &data) {
     const QByteArray s = m_oscCarry + data;
     m_oscCarry.clear();
@@ -141,8 +143,12 @@ void TerminalSession::scanCwdReports(const QByteArray &data) {
             if (s[j] == '\x1b' && j + 1 < s.size() && s[j + 1] == '\\') { end = j; termLen = 2; break; }
         }
         if (end < 0) {
-            if (s.size() - i < 4096) m_oscCarry = s.mid(i);   // the sequence continues in the next chunk
-            return;
+            if (s.size() - i < 4096) {
+                m_oscCarry = s.mid(i);   // the sequence continues in the next chunk
+                return;
+            }
+            i += 2;   // too long to be a report: skipped, and the reports after it are still read
+            continue;
         }
         const QByteArray body = s.mid(i + 2, end - i - 2);
         QString dir;
@@ -155,8 +161,29 @@ void TerminalSession::scanCwdReports(const QByteArray &data) {
             if (dir.size() >= 3 && dir[0] == '/' && dir[2] == ':') dir.remove(0, 1);   // /C:/Users/me -> C:/Users/me
         }
         if (!dir.isEmpty()) m_reportedCwd = QDir::cleanPath(QDir::fromNativeSeparators(dir));
+        else if (body.startsWith("7501;")) opencodeReport(body);
         i = end + termLen;
     }
+}
+
+// A state report from opencode's TUI: what Claude Code's hooks say through pane.report_state, said by the program
+// itself on its own output. working and blocked are the pane's state; idle (the end of a turn) goes through the same
+// path as a Stop hook, so a turn that ends while the pane is not looked at is "done". The session a report names is
+// the pane's session from then on (restore opens it, pane.find finds the pane by it).
+void TerminalSession::opencodeReport(const QByteArray &body) {
+    const auto r = Opencode::parseOsc(body);
+    if (!r) return;
+    m_oscReports = true;
+    if (!r->session.isEmpty()) {
+        m_seenSessions.removeAll(r->session);
+        m_seenSessions << r->session;
+        while (m_seenSessions.size() > 32) m_seenSessions.removeFirst();
+        setAgentSession(r->session);
+    }
+    const QString state = Opencode::paneState(*r);
+    if (state.isEmpty()) return;
+    reportState(state, 3600);
+    m_reportedByTui = true;
 }
 
 void TerminalSession::hostOutput(const QByteArray &raw) {
@@ -257,7 +284,7 @@ QString TerminalSession::textRange(int r0, int c0, int r1, int c1) const {
             cellAt(r, c, cell);
             if (cell.chars[0] == uint32_t(-1)) continue;
             if (!cell.chars[0]) { line += ' '; continue; }
-            for (int i = 0; i < VTERM_MAX_CHARS_PER_CELL && cell.chars[i]; ++i) line += QString::fromUcs4(&cell.chars[i], 1);
+            for (int i = 0; i < VTERM_MAX_CHARS_PER_CELL && cell.chars[i]; ++i) line += QString::fromUcs4(reinterpret_cast<const char32_t *>(&cell.chars[i]), 1);
         }
         while (line.endsWith(' ')) line.chop(1);
         out += line;
@@ -294,6 +321,7 @@ void TerminalSession::injectKey(int key, int qtMods, const QString &text) {
 }
 
 void TerminalSession::reportState(const QString &state, int ttlSeconds) {
+    m_reportedByTui = false;
     if (state.isEmpty()) { m_reported.clear(); return; }
     m_reported = state;
     m_reportTtl = ttlSeconds;
@@ -472,8 +500,11 @@ void TerminalSession::poll() {
 QString TerminalSession::resumeCommand() const {
     if (m_fgArgs.isEmpty() && m_agent.isEmpty() && !m_pendingRestore.isEmpty()) return m_pendingRestore;
     const QStringList args = m_fgArgs.isEmpty() && !m_agent.isEmpty() ? QStringList{m_agent} : m_fgArgs;
-    if (Platform::paneShellKind() == Platform::ShellKind::Posix) return Restore::plan(m_agent, args, m_agentSession).command;
-    return Restore::plan(m_agent, args, m_agentSession, [](const QString &a) { return Platform::quote(a); }).command;
+    const Platform::ShellKind kind = Platform::paneShellKind();
+    if (kind == Platform::ShellKind::Posix) return Restore::plan(m_agent, args, m_agentSession).command;
+    const QString cmd = Restore::plan(m_agent, args, m_agentSession, [kind](const QString &a) { return Platform::quote(a, kind); }).command;
+    // every word is quoted, and a line that starts with a quoted word is a string to PowerShell: & makes it a call
+    return kind == Platform::ShellKind::PowerShell && !cmd.isEmpty() ? "& " + cmd : cmd;
 }
 
 bool TerminalSession::resumeAutorun() const {
@@ -519,7 +550,16 @@ void TerminalSession::hostInfo(qint64 pid, qint64 fg) {
         if (agent.isEmpty() || !fromArgs.isEmpty()) m_agentSession = fromArgs;
         m_sawWorking = false;
         m_notWorkingPolls = 0;
-        m_reported.clear();
+        // opencode's TUI reports as soon as it starts, often before this poll sees it: those reports are kept
+        const bool tuiSpoke = agent == "opencode" && m_reportedByTui;
+        if (!tuiSpoke) {
+            m_reported.clear();
+            m_reportedByTui = false;
+        }
+        if (agent != "opencode") {
+            m_oscReports = false;
+            m_seenSessions.clear();
+        }
         m_state = agent.isEmpty() ? QString() : "idle";
         m_stateSince = QDateTime::currentMSecsSinceEpoch();
         changed = true;

@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Example</title>
+<link rel="modulepreload" href="/assets/vendor.4f2a.js">
+<script src="/static/js/main.abc123.js" defer></script>
+<script src="https://cdn.other.net/lib/1.0/lib.min.js" integrity="sha384-abc" crossorigin="anonymous"></script>
+</head>
+<body>
+<div id="__next"></div>
+<script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{}},"page":"/","buildId":"b1","runtimeConfig":{"apiBaseUrl":"https://api.example.com"}}</script>
+<script>
+  window.dataLayer = window.dataLayer || [];
+  fetch('/api/v1/session', {method: 'POST'});
+</script>
+</body>
+</html>

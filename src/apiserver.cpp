@@ -360,7 +360,8 @@ QJsonObject ApiServer::paneInfo(TerminalSession *s) const {
     m_ws->findPane(s->id(), &si, &ti, &tab);
     return {{"id", s->id()}, {"space", si}, {"tab", ti}, {"label", s->label()}, {"title", s->title()}, {"cwd", s->cwd()},
             {"branch", s->branch()}, {"agent", s->agent()}, {"state", s->agentState()},
-            {"focused", tab && tab->focusedId() == s->id()}, {"active", s->active()}, {"profile", s->profile()}, {"summary", s->summary()}};
+            {"focused", tab && tab->focusedId() == s->id()}, {"active", s->active()}, {"profile", s->profile()}, {"summary", s->summary()},
+            {"agent_session", s->agentSession()}, {"process", s->process()}};
 }
 
 QJsonValue ApiServer::call(const QString &method, const QJsonObject &p, QLocalSocket *sock) {
@@ -376,8 +377,8 @@ QJsonValue ApiServer::call(const QString &method, const QJsonObject &p, QLocalSo
     if (method == "status") {
         int panes = 0;
         for (Space *s : spaces) for (Tab *t : s->tabList()) panes += int(t->sessions().size());
-        return QJsonObject{{"version", QCoreApplication::applicationVersion()}, {"socket", path()}, {"spaces", int(spaces.size())},
-                           {"panes", panes}, {"current_space", m_ws->currentIndex()}};
+        return QJsonObject{{"version", QCoreApplication::applicationVersion()}, {"build", QStringLiteral(NEBULA_BUILD)}, {"socket", path()},
+                           {"spaces", int(spaces.size())}, {"panes", panes}, {"current_space", m_ws->currentIndex()}};
     }
     if (method == "keys.list") return QJsonArray::fromVariantList(m_ws->keymap());
     if (method == "keys.add" || method == "keys.remove") {
@@ -486,6 +487,21 @@ QJsonValue ApiServer::call(const QString &method, const QJsonObject &p, QLocalSo
         return out;
     }
     if (method == "pane.get") return paneInfo(pane(p));
+    if (method == "pane.find") {
+        // the pane whose agent runs a session: the MCP server of a shared opencode service learns who called it
+        // only as a session id (params._meta), and asks here for the pane
+        const QString session = p["agent_session"].toString().trimmed();
+        if (session.isEmpty()) throw ApiError("pane.find needs agent_session (the agent's session id, e.g. ses_...)");
+        TerminalSession *best = nullptr;
+        for (Space *s : spaces)
+            for (Tab *t : s->tabList())
+                for (auto *ts : t->sessions()) {
+                    if (ts->agentSession() == session) return QJsonObject{{"pane", ts->id()}, {"agent", ts->agent()}};
+                    if (!best && ts->ranSession(session)) best = ts;   // a session its TUI reported earlier
+                }
+        if (best) return QJsonObject{{"pane", best->id()}, {"agent", best->agent()}};
+        throw ApiError(("no pane runs that session: " + session.left(130)).toStdString());
+    }
     if (method == "pane.focus") {
         int si, ti;
         const int id = p.contains("pane") ? p["pane"].toInt() : pane(p)->id();

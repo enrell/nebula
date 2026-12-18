@@ -35,6 +35,27 @@ void Settings::setFontSize(double s) {
     emit fontChanged();
 }
 
+void Settings::setSidebarWidth(int w) {
+    w = qBound(140, w, 600);
+    if (w == m_sidebarWidth) return;
+    m_sidebarWidth = w;
+    emit changed();
+}
+
+void Settings::setExplorerWidth(int w) {
+    w = qBound(160, w, 800);
+    if (w == m_explorerWidth) return;
+    m_explorerWidth = w;
+    emit changed();
+}
+
+void Settings::setCasePanelWidth(int w) {
+    w = qBound(240, w, 900);
+    if (w == m_casePanelWidth) return;
+    m_casePanelWidth = w;
+    emit changed();
+}
+
 void Settings::load() {
     QFile f(path());
     if (!f.open(QIODevice::ReadOnly)) return;
@@ -65,8 +86,6 @@ bool Settings::set(const QString &key, const QVariant &value) {
     QVariant v = value;
     if (!v.canConvert(p.metaType()) || !v.convert(p.metaType())) return false;
     if (key == "scrollback") v = qBound(0, v.toInt(), 1000000);
-    if (key == "sidebarWidth") v = qBound(140, v.toInt(), 600);
-    if (key == "explorerWidth") v = qBound(160, v.toInt(), 800);
     if (key == "viewPlacement" && !viewPlacements().contains(v.toString())) return false;
     if (key == "restorePrograms" && !restoreModes().contains(v.toString())) return false;
     return p.write(this, v);
@@ -86,6 +105,8 @@ void Settings::resetAll() {
     m_closeToTray = true;
     m_explorerHidden = false;
     m_explorerWidth = 260;
+    m_casePanelOpen = false;
+    m_casePanelWidth = 340;
     m_aiProfile.clear();
     m_aiModel.clear();
     m_aiSummaries = false;

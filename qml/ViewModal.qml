@@ -34,6 +34,7 @@ Item {
                 spacing: 12
                 Text {
                     text: root.pane ? root.pane.title : ""
+                    textFormat: Text.PlainText
                     color: theme.accent; font.bold: true
                     font.family: theme.fontFamily; font.pixelSize: root.fs + 1
                 }

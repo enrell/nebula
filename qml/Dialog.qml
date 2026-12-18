@@ -23,6 +23,7 @@ FocusScope {
         Text {
             x: 20; y: 16
             text: root.title
+            textFormat: Text.PlainText
             color: theme.accent; font.bold: true
             font.family: theme.fontFamily; font.pixelSize: root.fs + 1
         }

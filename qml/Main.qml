@@ -117,10 +117,47 @@ Window {
         z: 5
         cursorShape: Qt.SplitHCursor
         preventStealing: true
-        onPositionChanged: (m) => settings.explorerWidth = Math.round(win.width - mapToItem(win.contentItem, m.x, 0).x)
+        // bounded so the panes keep a usable width between the sidebar, the case panel and the explorer
+        onPositionChanged: (m) => {
+            const room = win.width - win.panesLeft - (settings.casePanelOpen ? casePanel.width + 1 : 0) - win.minPaneWidth
+            settings.explorerWidth = Math.max(160, Math.min(800, room, Math.round(win.width - mapToItem(win.contentItem, m.x, 0).x)))
+        }
+    }
+    // the case panel (Ctrl+Shift+I): the investigation the current space works in, left of the explorer when both are
+    // open; its left edge drags its width
+    CasePanel {
+        id: casePanel
+        anchors { right: settings.explorerOpen ? explorer.left : parent.right; rightMargin: settings.explorerOpen ? 1 : 0; top: parent.top; bottom: parent.bottom }
+        width: settings.casePanelOpen ? settings.casePanelWidth : 0
+        visible: settings.casePanelOpen
+    }
+    Rectangle {
+        anchors { right: casePanel.left; top: parent.top; bottom: parent.bottom }
+        width: 1
+        visible: settings.casePanelOpen
+        color: theme.border
+    }
+    MouseArea {
+        visible: settings.casePanelOpen
+        x: casePanel.x - 4
+        width: 7
+        height: parent.height
+        z: 5
+        cursorShape: Qt.SplitHCursor
+        preventStealing: true
+        // bounded like the explorer's: a drag into the explorer or past the sidebar never makes the width negative or
+        // larger than the room the panes leave
+        onPositionChanged: (m) => {
+            const right = casePanel.x + casePanel.width
+            settings.casePanelWidth = Math.max(240, Math.min(900, right - win.panesLeft - win.minPaneWidth,
+                                                             Math.round(right - mapToItem(win.contentItem, m.x, 0).x)))
+        }
     }
     // the right edge of the tabs, panes and status bar
-    readonly property real paneRight: settings.explorerOpen ? explorer.width + 1 : 0
+    readonly property real paneRight: (settings.explorerOpen ? explorer.width + 1 : 0) + (settings.casePanelOpen ? casePanel.width + 1 : 0)
+    // the left edge of the panes, and the least width a panel drag leaves them
+    readonly property real panesLeft: app.sidebarVisible ? sidebar.width + 1 : 0
+    readonly property int minPaneWidth: 200
 
     function openItemsMenu(item, x, y, items) {
         const p = item.mapToItem(win.contentItem, x, y)

@@ -15,6 +15,7 @@ Rectangle {
         id: t
         anchors.centerIn: parent
         text: root.text
+        textFormat: Text.PlainText
         color: root.tone
         font.family: theme.fontFamily; font.pixelSize: root.fs - 2; font.bold: true
     }

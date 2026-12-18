@@ -74,6 +74,7 @@ Rectangle {
             Text {
                 visible: !row.editing
                 text: row.title; color: theme.fg; font.bold: true; elide: Text.ElideRight; width: row.width - 50
+                textFormat: Text.PlainText   // terminal titles, agent names and summaries are never markup
                 font.family: theme.fontFamily; font.pixelSize: root.fs
             }
             TextInput {
@@ -100,6 +101,7 @@ Rectangle {
             }
             Text {
                 text: row.subtitle; color: row.dot.a > 0 ? row.dot : theme.muted; elide: Text.ElideRight; width: row.width - 50
+                textFormat: Text.PlainText   // terminal titles, agent names and summaries are never markup
                 font.family: theme.fontFamily; font.pixelSize: root.fs - 2
             }
         }

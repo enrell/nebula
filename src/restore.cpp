@@ -1,4 +1,5 @@
 #include "restore.h"
+#include "opencode.h"
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -38,7 +39,8 @@ const QSet<QString> &valued(const QString &agent) {
         "--agents", "--agent", "--fallback-model", "--setting-sources", "--plugin-dir", "--betas", "--debug-file"};
     static const QSet<QString> codex = {"-m", "--model", "-c", "--config", "-p", "--profile", "-s", "--sandbox",
         "-a", "--ask-for-approval", "-C", "--cd", "--add-dir", "-i", "--image", "--enable", "--disable"};
-    static const QSet<QString> opencode = {"-m", "--model", "--agent", "--port", "--hostname", "--prompt", "--log-level"};
+    // opencode 2's TUI (the flags it has; the rest is in Opencode::restoreArgv)
+    static const QSet<QString> opencode = {"--session", "-s", "--prompt", "-p", "--server", "--log-level"};
     static const QSet<QString> devin = {"--model", "--permission-mode", "--prompt-file", "--config", "--export", "--process-model",
         "--verbosity", "--refusal-fallback", "--respect-workspace-trust"};
     static const QSet<QString> none;
@@ -88,7 +90,7 @@ QString sessionFromArgs(const QString &agent, const QStringList &args) {
     };
     if (agent == "claude") return valueOf({"--resume", "-r", "--session-id"});
     if (agent == "devin") return valueOf({"--resume", "-r"});
-    if (agent == "opencode") return valueOf({"--session", "-s"});
+    if (agent == "opencode") return Opencode::sessionFromArgs(a);   // nebula's opencode-start helper names it too
     if (agent == "codex") {
         const int r = int(a.indexOf("resume"));
         if (r >= 0 && r + 1 < a.size() && !a[r + 1].startsWith('-')) return a[r + 1];
@@ -146,12 +148,7 @@ Plan plan(const QString &agent, const QStringList &args, const QString &session,
         cmd << (sid.isEmpty() ? QStringList{"--continue"} : QStringList{"--resume", sid});
         return {join(cmd, quote), true};
     }
-    if (agent == "opencode") {
-        QStringList cmd{"opencode"};
-        cmd << keepFlags(agent, a, {"-c", "--continue"}, {"--session", "-s"});
-        cmd << (sid.isEmpty() ? QStringList{"--continue"} : QStringList{"--session", sid});
-        return {join(cmd, quote), true};
-    }
+    if (agent == "opencode") return {join(Opencode::restoreArgv(a, sid), quote), true};
     if (agent == "codex") {
         QStringList cmd{"codex", "resume", sid.isEmpty() ? "--last" : sid};
         cmd << keepFlags(agent, a, {"--last"}, {});

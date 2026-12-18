@@ -22,6 +22,7 @@ Dialog {
         Text {
             visible: app.agents.length === 0
             text: "No agents are running."
+            textFormat: Text.PlainText
             color: theme.muted; font.family: theme.fontFamily; font.pixelSize: root.fs - 1
         }
         Repeater {
@@ -30,8 +31,11 @@ Dialog {
                 required property var modelData
                 spacing: 12
                 Toggle { checked: !!root.selected[modelData.pane]; onToggled: root.toggle(modelData.pane); anchors.verticalCenter: parent.verticalCenter }
+                // the space name is set by agents (rename_space) and by case titles: plain text, never markup, so an
+                // <img> in it is not fetched (SECURITY.md)
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
+                    textFormat: Text.PlainText
                     text: modelData.space + "  ·  " + modelData.agent + "  ·  " + modelData.state
                     color: theme.fg; font.family: theme.fontFamily; font.pixelSize: root.fs - 1
                 }

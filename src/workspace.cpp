@@ -1107,6 +1107,11 @@ int Workspace::showFileView(const QString &file) {
     return v->id();
 }
 
+QString Workspace::spaceDir() const {
+    Space *s = currentSpace();
+    return s ? s->cwd() : QString();
+}
+
 QString Workspace::projectDir() const {
     Space *s = currentSpace();
     const QString dir = s ? s->cwd() : QDir::homePath();
@@ -1207,7 +1212,7 @@ const ActionInfo kActions[] = {
     {"goto-space", "Go to space N"},
     {"next-attention", "Jump to agent that needs attention"},
     {"toggle-sidebar", "Show / hide sidebar"}, {"open-settings", "Open settings"}, {"launch-agent", "Launch an agent"}, {"broadcast", "Send a prompt to several agents"}, {"toggle-help", "Show / hide this help"}, {"setup-wizard", "Open the setup wizard"},
-    {"quick-open", "Open a file (quick open)"}, {"toggle-explorer", "Show / hide the file explorer"},
+    {"quick-open", "Open a file (quick open)"}, {"toggle-explorer", "Show / hide the file explorer"}, {"toggle-case", "Show / hide the case panel"},
     {"font-larger", "Increase font size"}, {"font-smaller", "Decrease font size"}, {"font-reset", "Reset font size"},
 };
 
@@ -1224,7 +1229,7 @@ const char *const kDefaults[][2] = {
     {"Ctrl+Alt+5", "goto-space:5"}, {"Ctrl+Alt+6", "goto-space:6"}, {"Ctrl+Alt+7", "goto-space:7"}, {"Ctrl+Alt+8", "goto-space:8"},
     {"Ctrl+Alt+9", "goto-space:9"},
     {"Ctrl+Shift+A", "next-attention"}, {"Ctrl+Shift+B", "toggle-sidebar"}, {"Ctrl+,", "open-settings"}, {"Ctrl+Shift+L", "launch-agent"}, {"Ctrl+Shift+M", "broadcast"}, {"Ctrl+Shift+?", "toggle-help"},
-    {"Ctrl+Shift+P", "quick-open"}, {"Ctrl+E", "toggle-explorer"},
+    {"Ctrl+Shift+P", "quick-open"}, {"Ctrl+E", "toggle-explorer"}, {"Ctrl+Shift+I", "toggle-case"},
     {"Ctrl++", "font-larger"}, {"Ctrl+=", "font-larger"}, {"Ctrl+-", "font-smaller"}, {"Ctrl+0", "font-reset"},
 };
 
@@ -1464,6 +1469,12 @@ bool Workspace::runAction(const QString &spec) {
         const bool open = !Settings::instance()->property("explorerOpen").toBool();
         Settings::instance()->setProperty("explorerOpen", open);
         if (!open) emit focusRequested();   // the keyboard goes back to the pane it came from
+        return true;
+    }
+    if (name == "toggle-case") {
+        const bool open = !Settings::instance()->property("casePanelOpen").toBool();
+        Settings::instance()->setProperty("casePanelOpen", open);
+        if (!open) emit focusRequested();
         return true;
     }
     if (name == "toggle-help") { m_help = !m_help; emit viewChanged(); return true; }

@@ -13,11 +13,14 @@ class Settings : public QObject {
     Q_PROPERTY(bool focusFollowsMouse MEMBER m_focusFollowsMouse NOTIFY changed)
     Q_PROPERTY(bool notifications MEMBER m_notifications NOTIFY changed)
     Q_PROPERTY(bool urlClick MEMBER m_urlClick NOTIFY changed)
-    Q_PROPERTY(int sidebarWidth MEMBER m_sidebarWidth NOTIFY changed)
+    // the panel widths are bounded on every write (a drag from QML included), not only when settings.json is read
+    Q_PROPERTY(int sidebarWidth READ sidebarWidth WRITE setSidebarWidth NOTIFY changed)
     Q_PROPERTY(bool closeToTray MEMBER m_closeToTray NOTIFY changed)   // closing the window keeps nebula in the tray
     Q_PROPERTY(bool explorerOpen MEMBER m_explorerOpen NOTIFY changed)   // the explorer, on the right, closed by default
-    Q_PROPERTY(int explorerWidth MEMBER m_explorerWidth NOTIFY changed)
+    Q_PROPERTY(int explorerWidth READ explorerWidth WRITE setExplorerWidth NOTIFY changed)
     Q_PROPERTY(bool explorerHidden MEMBER m_explorerHidden NOTIFY changed)   // show hidden files
+    Q_PROPERTY(bool casePanelOpen MEMBER m_casePanelOpen NOTIFY changed)   // the case panel, left of the explorer
+    Q_PROPERTY(int casePanelWidth READ casePanelWidth WRITE setCasePanelWidth NOTIFY changed)
     Q_PROPERTY(QString aiProfile MEMBER m_aiProfile NOTIFY changed)
     Q_PROPERTY(QString aiModel MEMBER m_aiModel NOTIFY changed)
     Q_PROPERTY(bool aiSummaries MEMBER m_aiSummaries NOTIFY changed)
@@ -42,6 +45,12 @@ public:
     QString aiModel() const { return m_aiModel; }
     bool aiSummaries() const { return m_aiSummaries; }
     QString viewPlacement() const { return m_viewPlacement; }
+    int sidebarWidth() const { return m_sidebarWidth; }
+    void setSidebarWidth(int w);
+    int explorerWidth() const { return m_explorerWidth; }
+    void setExplorerWidth(int w);
+    int casePanelWidth() const { return m_casePanelWidth; }
+    void setCasePanelWidth(int w);
     static const QStringList &viewPlacements() { static const QStringList p{"modal", "right", "down", "tab"}; return p; }
     // After a reboot (or Kill all & quit), what a pane's program comes back as: "run" starts agents and known
     // interactive programs again (others are typed at the prompt), "type" types every command, "off" restores
@@ -77,6 +86,8 @@ private:
     int m_sidebarWidth = 236;
     bool m_explorerOpen = false, m_explorerHidden = false, m_closeToTray = true;
     int m_explorerWidth = 260;
+    bool m_casePanelOpen = false;
+    int m_casePanelWidth = 340;
     QString m_aiProfile, m_aiModel;
     bool m_aiSummaries = false;
     bool m_onboarded = false;       // first-run wizard finished or skipped (kept across resetAll)

@@ -25,6 +25,7 @@ Rectangle {
                     id: label
                     x: 14; anchors.verticalCenter: parent.verticalCenter
                     text: modelData.title
+                    textFormat: Text.PlainText
                     color: current ? theme.fg : theme.muted
                     font.family: theme.fontFamily; font.pixelSize: root.fs; font.bold: current
                 }

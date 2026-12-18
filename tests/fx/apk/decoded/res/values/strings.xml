@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Example</string>
+    <string name="api_base">https://api.example.com/v1/</string>
+    <string name="tracker_url">https://collect.tracker-example.net/t?id=7</string>
+    <string name="google_api_key">AIzaSyFAKE-test-key-0123456789abcdefghi</string>
+    <string name="client_secret">q8ZxT2mN5vR1wL7pK3sY9dF4</string>
+    <string name="welcome">Welcome back, <xliff:g id="name" xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">%s</xliff:g></string>
+</resources>

@@ -1,4 +1,5 @@
 #include "mcp.h"
+#include "forensics/fx.h"
 #include "paths.h"
 #include "tools.h"
 #include <QCoreApplication>
@@ -22,13 +23,20 @@ QJsonValue callApi(const QString &method, const QJsonObject &params, int timeout
     QByteArray buf;
     QDeadlineTimer deadline(timeoutMs);
     while (!deadline.hasExpired()) {
-        if (!sock.bytesAvailable() && !sock.waitForReadyRead(200)) continue;
+        if (!sock.bytesAvailable() && !sock.waitForReadyRead(200)) {
+            // a window that went away answers nothing more: say so now rather than at the deadline
+            if (sock.state() != QLocalSocket::ConnectedState) throw Tools::ToolError{"nebula closed the connection before answering " + method};
+            continue;
+        }
         buf += sock.readAll();
-        const int nl = buf.indexOf('\n');
-        if (nl < 0) continue;
-        const QJsonObject o = QJsonDocument::fromJson(buf.left(nl)).object();
-        if (!o["ok"].toBool()) throw Tools::ToolError{o["error"].toString()};
-        return o["result"];
+        int nl;
+        while ((nl = buf.indexOf('\n')) >= 0) {
+            const QJsonObject o = QJsonDocument::fromJson(buf.left(nl)).object();
+            buf.remove(0, nl + 1);
+            if (o.contains("event")) continue;   // the API's event stream is not the answer
+            if (!o["ok"].toBool()) throw Tools::ToolError{o["error"].toString()};
+            return o["result"];
+        }
     }
     throw Tools::ToolError{"timed out waiting for nebula"};
 }
@@ -70,9 +78,9 @@ int runMcp() {
         if (method == "initialize") {
             reply(id, {{"protocolVersion", req["params"].toObject()["protocolVersion"].toString("2024-11-05")},
                        {"capabilities", QJsonObject{{"tools", QJsonObject()}}},
-                       {"serverInfo", QJsonObject{{"name", "nebula"}, {"version", "0.1.0"}}},
-                       {"instructions", "Control the nebula terminal workspace: inspect panes, read output, prompt other agents and launch new ones. "
-                                        "Show results to the user as rich views (tables, stats, checklists, code, images) with view_show."}});
+                       {"serverInfo", QJsonObject{{"name", "nebula"}, {"version", NEBULA_VERSION}}},
+                       {"instructions", Fx::mcpInstructions() + " The workspace tools inspect panes, read output, prompt other agents and launch new ones; "
+                                        "show results to the user as rich views (tables, stats, checklists, code, images) with view_show."}});
         } else if (method == "ping") {
             reply(id, {});
         } else if (method == "tools/list") {
@@ -84,13 +92,8 @@ int runMcp() {
             const QString tn = p["name"].toString();
             const Tools::Spec *tool = Tools::find(tn);
             if (!tool) { replyError(id, -32602, "unknown tool: " + tn); continue; }
-            try {
-                const QJsonObject args = p["arguments"].toObject();
-                reply(id, {{"content", tool->content ? tool->content(args, bridgeApi())
-                                                     : QJsonArray{QJsonObject{{"type", "text"}, {"text", tool->run(args, bridgeApi())}}}}});
-            } catch (const Tools::ToolError &e) {
-                reply(id, {{"content", QJsonArray{QJsonObject{{"type", "text"}, {"text", e.msg}}}}, {"isError", true}});
-            }
+            // _meta may name the caller (a shared opencode service sends its session): see Tools::Caller
+            reply(id, Tools::call(*tool, p["arguments"].toObject(), p["_meta"].toObject(), bridgeApi()));
         } else {
             replyError(id, -32601, "method not found: " + method);
         }

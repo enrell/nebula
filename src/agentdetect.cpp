@@ -34,13 +34,22 @@ struct Profile {
     QStringList blocked;
 };
 
+// Strings that mean "blocked" only together: either alone also appears elsewhere. opencode 2.5's question footer is
+// "↑↓ select  enter submit  esc dismiss".
+QList<QStringList> blockedTogether(const QString &agent) {
+    if (agent == "opencode") return {{"enter submit", "esc dismiss"}};
+    return {};
+}
+
 const Profile &profile(const QString &agent) {
     static const QHash<QString, Profile> profiles = {
         {"claude", {{"esc to interrupt", "ctrl+c to interrupt"},
                     {"do you want to proceed", "do you want to make this edit", "do you want to create", "do you want to run",
                      "❯ 1. yes", "1. yes", "esc to cancel · tab to amend", "would you like to proceed", "allow claude to"}}},
+        // opencode 2.5: busy "esc interrupt"; a permission "△ Permission required ... Allow once  Always allow  Reject"
+        // (a question: blockedTogether)
         {"opencode", {{"esc interrupt", "esc to interrupt"},
-                      {"permission required", "allow once", "allow always", "△ permission"}}},
+                      {"permission required", "allow once", "always allow", "allow always", "△ permission"}}},
         {"codex", {{"esc to interrupt", "working ("},
                    {"would you like to run", "yes, proceed", "press enter to confirm", "allow command", "approve this"}}},
         {"gemini", {{"esc to cancel", "(esc to cancel"},
@@ -61,6 +70,12 @@ bool anyOf(const QString &text, const QStringList &needles) {
     return false;
 }
 
+bool allOf(const QString &text, const QStringList &needles) {
+    for (const QString &n : needles)
+        if (!text.contains(n)) return false;
+    return !needles.isEmpty();
+}
+
 bool startsWithBraille(const QString &t) {
     if (t.isEmpty()) return false;
     const ushort c = t.at(0).unicode();
@@ -76,6 +91,8 @@ QString classify(const Signals &s) {
     static const QRegularExpression yesNo(R"(\[y/n\]|\(y/n\)|\[yes/no\]|\(yes/no\)|\(y\)es/\(n\)o|\by/n\b\s*[?:]?\s*$)",
                                           QRegularExpression::MultilineOption);
     if (anyOf(t, p.blocked) || yesNo.match(t).hasMatch()) return "blocked";
+    for (const QStringList &together : blockedTogether(s.agent))
+        if (allOf(t, together)) return "blocked";
 
     if (anyOf(t, p.working)) return "working";
     if (s.agent == "claude" && startsWithBraille(s.title)) return "working";

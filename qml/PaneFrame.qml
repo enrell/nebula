@@ -45,6 +45,7 @@ Item {
             anchors { verticalCenter: parent.verticalCenter; right: parent.right; rightMargin: 5 }
             text: (root.session ? (root.session.label || "shell") : "")
                   + (root.isView && root.session && root.session.errorCount > 0 ? "  ·  " + root.session.errorCount + (root.session.errorCount === 1 ? " error" : " errors") : "")
+            textFormat: Text.PlainText   // terminal titles, agent names and summaries are never markup
             color: root.isView && root.session && root.session.errorCount > 0 ? theme.red : root.focused ? theme.accent : theme.muted
             font.family: theme.fontFamily; font.pixelSize: root.fs - 1; font.bold: root.focused
         }

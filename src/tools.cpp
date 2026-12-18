@@ -1,4 +1,7 @@
 #include "tools.h"
+#include "forensics/case.h"
+#include "forensics/fx.h"
+#include "opencode.h"
 #include "views/viewengine.h"
 #include <QDeadlineTimer>
 #include <QJsonArray>
@@ -7,6 +10,71 @@
 #include <QThread>
 
 namespace Tools {
+
+Caller Caller::fromEnvironment() {
+    Caller c;
+    bool ok = false;
+    const int pane = qEnvironmentVariable("NEBULA_PANE").trimmed().toInt(&ok);
+    c.m_pane = ok && pane >= 0 ? pane : -1;
+    return c;
+}
+
+Caller Caller::fromMeta(const QJsonObject &meta, Api api) {
+    const QJsonValue sid = meta.value(QStringLiteral("ai.opencode/sessionID"));
+    if (sid.isUndefined() || sid.isNull()) return fromEnvironment();
+    Caller c;
+    c.m_fromHarness = true;
+    c.m_harness = "opencode";
+    const QString id = sid.toString().trimmed();
+    if (Opencode::isSessionId(id)) {
+        c.m_session = id;
+        c.m_api = std::move(api);
+        c.m_resolved = !c.m_api;
+    }
+    return c;
+}
+
+int Caller::pane() const {
+    if (m_resolved) return m_pane;
+    m_resolved = true;
+    try {
+        const QJsonObject r = m_api("pane.find", {{"agent_session", m_session}}).toObject();
+        const int pane = r.value("pane").toInt(-1);
+        m_pane = pane >= 0 ? pane : -1;
+    } catch (const ToolError &) {
+        // no pane runs the session (or nebula is not running): the caller is outside any pane
+    } catch (const std::exception &) {
+    }
+    return m_pane;
+}
+
+// Who the custody log names for a tool call. From this process's environment (NEBULA_ROLE, NEBULA_PANE, NEBULA_CASE,
+// NEBULA_HARNESS, ...) when the server runs for one agent. When the harness names the caller (a shared opencode
+// service) none of that environment is the caller's: the caller is the pane that runs the session, "agent:pane-N", or
+// "agent:opencode" when no pane runs it, and its case is the one its directory is in.
+Fx::Ctx forensicContext(const Api &api, const Caller &caller) {
+    Fx::Ctx ctx = Fx::Ctx::fromEnvironment([api](const QString &name, const QJsonObject &params) -> QJsonValue {
+        try {
+            return api(name, params);
+        } catch (const ToolError &e) {
+            throw Fx::Error(e.msg);
+        }
+    });
+    if (!caller.fromHarness()) return ctx;
+    // everything the environment said is another client's: the role, the case, the pane, the harness's ids, and
+    // above all an approval, which would let this caller change the scope's authorization
+    ctx.callerPane = caller.pane();
+    ctx.actor = ctx.callerPane >= 0 ? QString("agent:pane-%1").arg(ctx.callerPane) : Fx::Case::normalizeActor("agent:" + caller.harness());
+    ctx.caseDir.clear();
+    ctx.harness = caller.harness();
+    ctx.session = caller.session();
+    ctx.parentSession.clear();
+    ctx.agentId.clear();
+    ctx.message.clear();
+    ctx.toolCall.clear();
+    ctx.approval.clear();
+    return ctx;
+}
 
 namespace {
 
@@ -24,12 +92,22 @@ const char *kActions =
     "split-right split-down close-pane zoom-pane focus-left focus-right focus-up focus-down new-tab close-tab next-tab prev-tab goto-tab:N "
     "new-space close-space next-space prev-space goto-space:N next-attention toggle-sidebar open-settings launch-agent font-larger font-smaller font-reset";
 
-Spec make(const QString &name, const QString &desc, const QJsonObject &sch, std::function<QString(const QJsonObject &, const Api &)> run,
-          bool mutating = false, bool destructive = false, bool mcpOnly = false) {
+using Run = std::function<QString(const QJsonObject &, const Api &)>;
+using CallerRun = std::function<QString(const QJsonObject &, const Api &, const Caller &)>;
+
+Spec makeAs(const QString &name, const QString &desc, const QJsonObject &sch, CallerRun run, bool mutating = false, bool destructive = false,
+            bool mcpOnly = false) {
     Spec s;
     s.name = name; s.description = desc; s.schema = sch; s.run = std::move(run);
     s.mutating = mutating; s.destructive = destructive; s.mcpOnly = mcpOnly;
     return s;
+}
+// a tool that does not care who calls it
+Spec make(const QString &name, const QString &desc, const QJsonObject &sch, Run run, bool mutating = false, bool destructive = false,
+          bool mcpOnly = false) {
+    CallerRun r;
+    if (run) r = [run = std::move(run)](const QJsonObject &a, const Api &api, const Caller &) { return run(a, api); };
+    return makeAs(name, desc, sch, std::move(r), mutating, destructive, mcpOnly);
 }
 
 // The format primer in view_show's description. The component list comes from the checker's registry, so the
@@ -78,11 +156,10 @@ QString formatViewReport(const QJsonObject &r) {
     return out;
 }
 
-// The pane this tool call comes from (set in every shell nebula starts), so the view opens next to the agent.
-void addCaller(QJsonObject &params) {
-    bool ok = false;
-    const int pane = qEnvironmentVariable("NEBULA_PANE").toInt(&ok);
-    if (!ok) return;
+// The pane this tool call comes from, so the view opens next to the agent.
+void addCaller(QJsonObject &params, const Caller &caller) {
+    const int pane = caller.pane();
+    if (pane < 0) return;
     if (!params.contains("pane")) params["pane"] = pane;
     if (!params.contains("cwd")) params["cwd"] = QDir::currentPath();
 }
@@ -94,7 +171,7 @@ Spec viewSnapshot() {
                   "block=N scrolls to that block first (blocks count from 0 in document order, Markdown included). The view must be on screen.",
                   schema({{"view", num("view id")}, {"block", num("block index to scroll to (default: the current scroll position)")}}, {"view"}),
                   nullptr, false, false, true);
-    s.content = [](const QJsonObject &a, const Api &api) {
+    s.content = [](const QJsonObject &a, const Api &api, const Caller &) {
         QJsonObject p{{"view", a["view"]}};
         if (a.contains("block")) p["block"] = a["block"];
         const QJsonObject r = api("view.snapshot", p).toObject();
@@ -103,8 +180,36 @@ Spec viewSnapshot() {
                                                                     .arg(a.contains("block") ? QString(", block %1").arg(a["block"].toInt()) : QString())
                                                                     .arg(r["width"].toInt()).arg(r["height"].toInt())}}};
     };
-    s.run = [c = s.content](const QJsonObject &a, const Api &api) { return c(a, api).last()["text"].toString(); };
+    s.run = [c = s.content](const QJsonObject &a, const Api &api, const Caller &caller) { return c(a, api, caller).last()["text"].toString(); };
     return s;
+}
+
+// The forensic methods (src/forensics), one tool each: case.create becomes case_create. They run in this process,
+// on the case of the agent's directory (or $NEBULA_CASE), and reach the window through the same API as the tools above.
+QList<Spec> forensicTools() {
+    QList<Spec> out;
+    for (const Fx::Method &m : Fx::allMethods()) {
+        Spec s;
+        s.name = QString(m.name).replace('.', '_');
+        s.description = m.summary;
+        if (m.kind == Fx::Method::Active) s.description += " [active: needs a current authorization, and its target must be in the case's scope]";
+        s.schema = m.schema;
+        s.mutating = m.kind != Fx::Method::Read;
+        s.run = [method = m.name](const QJsonObject &args, const Api &api, const Caller &caller) {
+            Fx::Ctx ctx = forensicContext(api, caller);
+            try {
+                return pretty(Fx::call(method, args, ctx));
+            } catch (const Fx::Refused &e) {
+                // stopped by the case's rules, not failed: the agent must not retry it as if it were a fault
+                const QString msg = e.message();
+                throw ToolError{msg.startsWith("refused") ? msg : "refused: " + msg};
+            } catch (const Fx::Error &e) {
+                throw ToolError{e.message()};
+            }
+        };
+        out << s;
+    }
+    return out;
 }
 
 } // namespace
@@ -117,13 +222,29 @@ QString pretty(const QJsonValue &v) {
 }
 
 const QList<Spec> &all() {
-    static const QList<Spec> t = {
-        make("whoami", "Which nebula pane is this agent running in? Use it to avoid sending input to yourself.", schema({}),
-             [](const QJsonObject &, const Api &) {
-                 const QString pane = qEnvironmentVariableIsSet("NEBULA_PANE") ? qEnvironmentVariable("NEBULA_PANE") : qEnvironmentVariable("AINEBULA_PANE");
-                 const QString prof = qEnvironmentVariableIsSet("NEBULA_PROFILE") ? qEnvironmentVariable("NEBULA_PROFILE") : qEnvironmentVariable("AINEBULA_PROFILE");
-                 return pretty(QJsonObject{{"pane", pane.toInt()}, {"profile", prof}});
-             }, false, false, true),
+    static const QList<Spec> t = [] {
+    QList<Spec> l = {
+        makeAs("whoami",
+               "Which nebula pane is this agent running in, with its role and case in an investigation team and its harness session? "
+               "Use it to avoid sending input to yourself.",
+               schema({}),
+               [](const QJsonObject &, const Api &, const Caller &caller) {
+                   if (caller.fromHarness()) {
+                       // a shared opencode service: this server's environment belongs to another client
+                       const int pane = caller.pane();
+                       QJsonObject o{{"pane", pane >= 0 ? QJsonValue(pane) : QJsonValue()}, {"harness", caller.harness()}, {"session", caller.session()}};
+                       if (pane < 0) o["note"] = "no nebula pane runs this session";
+                       return pretty(o);
+                   }
+                   const QString pane = qEnvironmentVariableIsSet("NEBULA_PANE") ? qEnvironmentVariable("NEBULA_PANE") : qEnvironmentVariable("AINEBULA_PANE");
+                   const QString prof = qEnvironmentVariableIsSet("NEBULA_PROFILE") ? qEnvironmentVariable("NEBULA_PROFILE") : qEnvironmentVariable("AINEBULA_PROFILE");
+                   QJsonObject o{{"pane", pane.toInt()}, {"profile", prof}};
+                   for (const char *k : {"role", "case", "harness", "session"}) {
+                       const QString v = qEnvironmentVariable(QByteArray("NEBULA_") + QByteArray(k).toUpper()).trimmed();
+                       if (!v.isEmpty()) o[QLatin1String(k)] = v;
+                   }
+                   return pretty(o);
+               }, false, false, true),
         make("list_panes", "List every terminal pane with id, space/tab, cwd, git branch, detected agent and its state (working|blocked|done|idle).", schema({}),
              [](const QJsonObject &, const Api &api) { return pretty(api("pane.list", {})); }),
         make("list_agents", "List only the panes that run a coding agent, with state and a one-line summary when available.", schema({}),
@@ -149,9 +270,12 @@ const QList<Spec> &all() {
              [](const QJsonObject &a, const Api &api) { api("pane.send_keys", {{"pane", a["pane"]}, {"keys", a["keys"]}}); return QString("sent"); }, true),
         make("launch_agent",
              "Start a coding agent in a new pane. agent is a preset (claude, codex, opencode, gemini, devin, aider, shell). Optionally run it in a fresh git worktree so parallel agents don't collide, "
-             "pick a credential profile and model, and give it an initial prompt. Returns the new pane id. The agent runs asynchronously.",
+             "pick a credential profile and model, and give it an initial prompt. Returns the new pane id (and for opencode its session id). The agent runs asynchronously.",
              schema({{"agent", str("preset id")}, {"prompt", str("initial prompt")}, {"cwd", str("directory, defaults to the focused pane's")}, {"profile", str("credential profile name")},
-                     {"model", str("model name for the agent CLI")}, {"worktree", boolean("create a git worktree + branch")}, {"branch", str("branch name for the worktree")},
+                     {"model", str("model name for the agent CLI; opencode: provider/model[#variant], e.g. anthropic/claude-sonnet-4-5")},
+                     {"harness_agent", str("opencode only: the opencode agent the session runs, e.g. build, plan or forensic/web")},
+                     {"session", str("opencode only: the session id to open (ses_...); a new one by default")},
+                     {"worktree", boolean("create a git worktree + branch")}, {"branch", str("branch name for the worktree")},
                      {"where", str("split-right | split-down | tab | space (default split-right)")}}, {"agent"}),
              [](const QJsonObject &a, const Api &api) { return pretty(api("agent.launch", a)); }, true),
         make("broadcast", "Send the same prompt to several agent panes.",
@@ -191,13 +315,13 @@ const QList<Spec> &all() {
                  }
                  return pretty(QJsonObject{{"state", last}, {"timedOut", true}});
              }, false, false, true),
-        make("view_show", viewShowDescription(),
+        makeAs("view_show", viewShowDescription(),
              schema({{"content", str("the document (Markdown + nebula components)")}, {"file", str("path of a document file instead of content; the view reloads when it changes")},
                      {"view", num("id of a view to update instead of opening a new one")}, {"title", str("pane title (default: the document's)")},
                      {"where", str("modal | right | down | tab: over the workspace, or docked next to your pane (default: the user's setting, normally modal; leave it unset)")}}),
-             [](const QJsonObject &a, const Api &api) {
+             [](const QJsonObject &a, const Api &api, const Caller &caller) {
                  QJsonObject p = a;
-                 addCaller(p);
+                 addCaller(p, caller);
                  return formatViewReport(api("view.show", p).toObject());
              }, true),
         make("view_components", "Fields (JSON schema), shorthand and an example for a view component; without name, the list of components.",
@@ -206,17 +330,20 @@ const QList<Spec> &all() {
         make("view_get", "Current state of a view: errors, warnings and issues found while drawing (views backed by a file reload when it changes).",
              schema({{"view", num("view id")}}, {"view"}),
              [](const QJsonObject &a, const Api &api) { return formatViewReport(api("view.get", a).toObject()); }),
-        make("view_export", "Save a view as a standalone HTML file (charts and 3D frozen as images, fonts and images inlined) or as a PDF.",
+        makeAs("view_export", "Save a view as a standalone HTML file (charts and 3D frozen as images, fonts and images inlined) or as a PDF.",
              schema({{"view", num("view id")}, {"format", str("html (default) or pdf")},
                      {"path", str("file to write; relative to your directory (default: the document's title next to the document)")}}, {"view"}),
-             [](const QJsonObject &a, const Api &api) {
+             [](const QJsonObject &a, const Api &api, const Caller &caller) {
                  QJsonObject p = a;
-                 addCaller(p);
+                 addCaller(p, caller);
                  const QJsonObject r = api("view.export", p).toObject();
                  return QString("wrote %1 (%2 bytes)").arg(r["path"].toString()).arg(r["bytes"].toInteger());
              }, true),
         viewSnapshot(),
     };
+    l += forensicTools();
+    return l;
+    }();
     return t;
 }
 
@@ -224,6 +351,24 @@ const Spec *find(const QString &name) {
     for (const Spec &s : all())
         if (s.name == name) return &s;
     return nullptr;
+}
+
+QJsonObject call(const Spec &tool, const QJsonObject &args, const QJsonObject &meta, const Api &api) {
+    const auto text = [](const QString &t) { return QJsonArray{QJsonObject{{"type", "text"}, {"text", t}}}; };
+    try {
+        const Caller caller = Caller::fromMeta(meta, api);
+        if (tool.content) return {{"content", tool.content(args, api, caller)}};
+        if (!tool.run) return {{"content", text("tool " + tool.name + " cannot run here")}, {"isError", true}};
+        return {{"content", text(tool.run(args, api, caller))}};
+    } catch (const ToolError &e) {
+        return {{"content", text(e.msg)}, {"isError", true}};
+    } catch (const Fx::Refused &e) {
+        const QString msg = e.message();
+        return {{"content", text(msg.startsWith("refused") ? msg : "refused: " + msg)}, {"isError", true}};
+    } catch (const std::exception &e) {
+        // a fault in a tool is the tool's answer, not the end of the server
+        return {{"content", text(QString::fromUtf8(e.what()))}, {"isError", true}};
+    }
 }
 
 bool needsApproval(const Spec &s, const QJsonObject &args) {

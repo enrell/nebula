@@ -34,6 +34,8 @@ public:
     QString cwd() const { return m_cwd; }
     QString branch() const { return m_branch; }
     QString agent() const { return m_agent; }
+    // The name of the program in the pane's foreground, as the last poll saw it: the shell's own name at its prompt
+    QString process() const { return m_proc; }
     QString agentState() const { return m_state; }
     qint64 stateSince() const { return m_stateSince; }   // epoch ms when agentState last changed
     QString title() const { return QString::fromUtf8(m_title); }
@@ -51,6 +53,11 @@ public:
     bool resumeAutorun() const;
     void setAgentSession(const QString &id);   // the agent's conversation id, as its hooks report it
     QString agentSession() const { return m_agentSession; }
+    // Whether this pane's agent has run `session` (opencode: every session its TUI reported, not only the last one)
+    bool ranSession(const QString &session) const { return !session.isEmpty() && (session == m_agentSession || m_seenSessions.contains(session)); }
+    // The agent can take typed input: always, except an opencode pane whose TUI has not said anything yet (nebula's
+    // helper may still be creating its session)
+    bool agentReady() const { return m_agent != QLatin1String("opencode") || m_oscReports; }
     // callbacks from HostClient
     void hostOutput(const QByteArray &d);
     void hostSize(int rows, int cols);
@@ -88,6 +95,7 @@ signals:
 
 private:
     void scanCwdReports(const QByteArray &data);
+    void opencodeReport(const QByteArray &body);
     void start(const QString &cwd, bool attach);
     void writeOut(const char *s, size_t len);
     void poll();
@@ -130,6 +138,9 @@ private:
     bool m_active = false, m_sawWorking = false, m_alive = true, m_terminated = false;
     int m_notWorkingPolls = 0;
     QString m_reported;
+    bool m_reportedByTui = false;   // m_reported came from the program itself (OSC 7501), not from a hook
+    bool m_oscReports = false;      // the agent's TUI has written OSC 7501 state reports
+    QStringList m_seenSessions;     // the sessions its TUI reported, newest last (bounded)
     QElapsedTimer m_reportAge;
     int m_reportTtl = 0;
     QTimer m_repaint, m_poll;

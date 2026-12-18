@@ -42,6 +42,28 @@ test:
 e2e: build
     ./tests/e2e.sh ./{{build_dir}}/nebula
 
+# The forensic layer alone, without the window (no WebEngine needed): nebula-fx, the MCP server and their tests
+fx-build:
+    cmake -S . -B build-core -DCMAKE_BUILD_TYPE=Debug -DNEBULA_CORE_ONLY=ON
+    cmake --build build-core -j
+
+# Unit tests of the forensic layer (and the view checker), from the core-only build
+fx-test: fx-build
+    ctest --test-dir build-core --output-on-failure
+
+# The forensic layer end to end through nebula-fx: case, evidence, scope, review gate, report, tampering, MCP
+e2e-forensics: fx-build
+    ./tests/e2e_forensics.sh ./build-core/nebula-fx
+
+# The opencode case kit inside the real opencode 2: plugin, per-role tools, approvals, custody, blocks (fake model on
+# 127.0.0.1, throw-away HOME, private network namespace where possible; skipped without opencode 2 or python3)
+e2e-opencode: fx-build
+    ./tests/e2e_opencode.sh ./build-core/nebula-fx
+
+# Which investigation tools are installed, with versions and how to get the missing ones (installs nothing)
+fx-doctor: fx-build
+    ./build-core/nebula-fx toolkit.doctor versions=true
+
 # Views: rebuild the renderer bundles (renderer/dist, committed) and run the checker tests; needs node
 renderer:
     cd renderer && npm ci && npm test

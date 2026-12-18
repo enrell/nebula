@@ -1,4 +1,5 @@
 #include "launcher.h"
+#include "opencode.h"
 #include "platform.h"
 #include "paths.h"
 #include "profiles.h"
@@ -18,13 +19,25 @@ Launcher::Launcher(Workspace *ws, QObject *parent) : QObject(parent), m_ws(ws) {
     connect(ws, &Workspace::agentEvent, this, [this](const QJsonObject &ev) {
         const int pane = ev["pane"].toInt();
         if (!m_pending.contains(pane) || ev["state"].toString() != "idle") return;
-        const QString prompt = m_pending.take(pane);
-        QTimer::singleShot(1500, this, [this, pane, prompt] {
-            if (auto *s = m_ws->findPane(pane)) {
-                s->paste(prompt);
-                QTimer::singleShot(150, s, [s] { s->injectKey(Qt::Key_Return, 0, "\r"); });
-            }
-        });
+        deliver(pane, 0);
+    });
+}
+
+// A queued prompt goes in once the agent can take it. opencode's pane shows "idle" while nebula's helper still
+// creates the session (no TUI reads the keyboard yet), so there the TUI's own first state report is waited for.
+void Launcher::deliver(int pane, int waited) {
+    auto *s = m_ws->findPane(pane);
+    if (!s || !m_pending.contains(pane)) return;
+    if (!s->agentReady() && waited < 20) {
+        QTimer::singleShot(500, this, [this, pane, waited] { deliver(pane, waited + 1); });
+        return;
+    }
+    const QString prompt = m_pending.take(pane);
+    QTimer::singleShot(1500, this, [this, pane, prompt] {
+        if (auto *s = m_ws->findPane(pane)) {
+            s->paste(prompt);
+            QTimer::singleShot(150, s, [s] { s->injectKey(Qt::Key_Return, 0, "\r"); });
+        }
     });
 }
 
@@ -32,7 +45,7 @@ QList<Launcher::Preset> Launcher::allPresets() const {
     QList<Preset> p = {
         {"claude", "Claude Code", "claude", "--model", "arg"},
         {"codex", "Codex", "codex", "--model", "arg"},
-        {"opencode", "opencode", "opencode", "--model", "type"},
+        {"opencode", "opencode", "opencode", "", "opencode"},   // opencode 2 refuses --model: see launch()
         {"gemini", "Gemini CLI", "gemini", "--model", "type"},
         {"devin", "Devin", "devin", "--model", "ddash"},
         {"agy", "Antigravity (agy)", "agy", "--model", "flag:-i"},
@@ -67,8 +80,17 @@ QString Launcher::currentCwd() const {
     return p && !p->cwd().isEmpty() ? p->cwd() : QDir::homePath();
 }
 
-// one argument for the shell the panes run (POSIX shells and PowerShell take 'single quotes', cmd.exe "double quotes")
-static QString shq(const QString &s) { return Platform::quote(s); }
+// A prompt pasted into an agent (or a shell) once it is ready: bracketed paste keeps newlines and tabs as text, but an
+// ESC could end the paste early (ESC [201~) and turn the rest into key presses, so the other control characters go
+static QString pasteSafe(const QString &text) {
+    QString out;
+    out.reserve(text.size());
+    for (const QChar c : QString(text).replace("\r\n", "\n")) {
+        const char16_t u = c.unicode();
+        if (c == '\n' || c == '\t' || !(u < 0x20 || (u >= 0x7f && u <= 0x9f))) out += c;
+    }
+    return out;
+}
 
 static bool git(const QString &dir, const QStringList &args, QString *out = nullptr) {
     QProcess p;
@@ -85,6 +107,41 @@ QVariantMap Launcher::launch(const QVariantMap &o) {
     Preset pre{agent, agent, agent, "--model", "type"};
     for (const Preset &p : allPresets())
         if (p.id == agent) pre = p;
+
+    // What will be typed into the pane is checked before a worktree or a pane exists, so a refusal leaves nothing
+    // behind. The command line is typed key by key: a control character in it is a key press (Ctrl-U erases an open
+    // quote, a newline runs what is there), which no quoting survives.
+    const Platform::ShellKind kind = Platform::paneShellKind();
+    const auto shq = [kind](const QString &s) { return Platform::quote(s, kind); };
+    const QVariantMap env = o["env"].toMap();
+    QList<QPair<QString, QString>> vars;
+    if (!env.isEmpty() && pre.command.isEmpty())
+        return err("env needs an agent with a command: the variables are set on the agent's command line, and a plain shell has none "
+                   "(type them into the shell, or launch the program as the agent)");
+    for (auto it = env.begin(); it != env.end(); ++it) {
+        if (!Platform::isEnvName(it.key())) return err("not an environment variable name: " + it.key());
+        const QString value = it.value().toString();
+        if (Platform::hasControlChars(value)) return err("the value of " + it.key() + " holds a control character, which a shell reads as a key press");
+        vars << qMakePair(it.key(), value);
+    }
+    const QString model = o["model"].toString().trimmed();
+    const QString extraArgs = o["args"].toString().trimmed();
+    if (Platform::hasControlChars(model)) return err("model holds a control character, which a shell reads as a key press");
+    if (Platform::hasControlChars(extraArgs)) return err("args holds a control character, which a shell reads as a key press");
+    // opencode: the session nebula opens it on (so restore and pane.find know it from the start), and the agent and
+    // model the session is created with
+    const bool opencode = pre.promptMode == "opencode";
+    QString session = o["session"].toString().trimmed();
+    const QString harnessAgent = o["harness_agent"].toString().trimmed();
+    if (opencode) {
+        if (session.isEmpty()) session = Opencode::newSessionId();
+        else if (!Opencode::isSessionId(session)) return err("session must be an opencode session id: ses_ followed by letters, digits, _ . : or - (got " + session + ")");
+        if (!harnessAgent.isEmpty() && !Opencode::isAgentId(harnessAgent)) return err("harness_agent is not an opencode agent id (e.g. forensic/web): " + harnessAgent);
+        QString why;
+        if (!model.isEmpty() && !Opencode::parseModel(model, &why)) return err(why);
+    } else if (!session.isEmpty() || !harnessAgent.isEmpty()) {
+        return err("session and harness_agent are for opencode; " + agent + " does not take them");
+    }
 
     QString cwd = o["cwd"].toString().trimmed();
     if (cwd.isEmpty()) cwd = currentCwd();
@@ -129,18 +186,35 @@ QVariantMap Launcher::launch(const QVariantMap &o) {
     if (pane < 0) return err("could not create a pane");
 
     QString cmd = pre.command;
-    if (!cmd.isEmpty()) {
-        const QString model = o["model"].toString().trimmed();
-        if (!model.isEmpty() && !pre.modelFlag.isEmpty()) cmd += " " + pre.modelFlag + " " + shq(model);
-        if (!o["args"].toString().trimmed().isEmpty()) cmd += " " + o["args"].toString().trimmed();
-    }
     const QString prompt = o["prompt"].toString();
-    if (!prompt.isEmpty()) {
-        if (pre.command.isEmpty() || pre.promptMode == "type") queuePrompt(pane, prompt);
+    if (opencode) {
+        // A prompt rides on --prompt (opencode submits it at once). On Windows the helper hands the command line to
+        // CreateProcess, and to cmd.exe again when opencode is a batch shim, so there it is pasted once the TUI is up.
+        const bool promptFlag = !prompt.isEmpty() && !Platform::hasControlChars(prompt) && !Platform::isWindows;
+        Opencode::Launch l;
+        l.session = session;
+        l.dir = QFileInfo(cwd).absoluteFilePath();
+        l.agent = harnessAgent;
+        l.model = model;
+        l.program = pre.command;
+        if (promptFlag) l.prompt = prompt;
+        cmd = Platform::commandLine(Opencode::launchArgv(l, Opencode::helperProgram()), kind);
+        if (!extraArgs.isEmpty()) cmd += " " + extraArgs;
+        if (!prompt.isEmpty() && !promptFlag) queuePrompt(pane, pasteSafe(prompt));
+    } else if (!cmd.isEmpty()) {
+        if (!model.isEmpty() && !pre.modelFlag.isEmpty()) cmd += " " + pre.modelFlag + " " + shq(model);
+        if (!extraArgs.isEmpty()) cmd += " " + extraArgs;
+    }
+    if (!prompt.isEmpty() && !opencode) {
+        // a prompt with newlines (or any other control character) cannot ride on the command line; it is pasted
+        // into the agent once it is ready instead
+        if (pre.command.isEmpty() || pre.promptMode == "type" || Platform::hasControlChars(prompt)) queuePrompt(pane, pasteSafe(prompt));
         else if (pre.promptMode.startsWith("flag:")) cmd += " " + pre.promptMode.mid(5) + " " + shq(prompt);   // e.g. agy -i 'prompt'
         else if (pre.promptMode == "ddash") cmd += " -- " + shq(prompt);   // devin: prompt words live after --
         else cmd += " " + shq(prompt);
     }
+    // per-agent environment, set on the command line so it reaches only this agent (and the tools it starts)
+    if (!cmd.isEmpty()) cmd = Platform::envPrefix(vars, kind) + cmd;
     if (!cmd.isEmpty()) {
         QPointer<TerminalSession> s = m_ws->findPane(pane);
         QTimer::singleShot(300, this, [s, cmd] {
@@ -149,7 +223,13 @@ QVariantMap Launcher::launch(const QVariantMap &o) {
             s->injectKey(Qt::Key_Return, 0, "\r");
         });
     }
-    return {{"ok", true}, {"pane", pane}, {"cwd", cwd}};
+    QVariantMap out{{"ok", true}, {"pane", pane}, {"cwd", cwd}};
+    if (opencode) {
+        out["session"] = session;
+        // known before the TUI says it: restore and pane.find work from the first moment
+        if (auto *s = m_ws->findPane(pane)) s->setAgentSession(session);
+    }
+    return out;
 }
 
 void Launcher::queuePrompt(int pane, const QString &prompt) {

@@ -64,8 +64,8 @@ static void sandbox() {
     QTemporaryDir tmp;
     const QString base = tmp.path() + "/project", outside = tmp.path() + "/secret.txt";
     QDir().mkpath(base + "/sub");
-    QFile(outside).open(QIODevice::WriteOnly);
-    { QFile f(base + "/sub/a.txt"); f.open(QIODevice::WriteOnly); f.write("hello"); }
+    { QFile f(outside); CHECK(f.open(QIODevice::WriteOnly), "create %s: %s", qPrintable(outside), qPrintable(f.errorString())); }
+    { QFile f(base + "/sub/a.txt"); CHECK(f.open(QIODevice::WriteOnly) && f.write("hello") == 5, "write sub/a.txt: %s", qPrintable(f.errorString())); }
     const bool links = symlink(outside, base + "/leak.txt", false) && symlink(tmp.path(), base + "/up", true);
     if (!links) std::printf("note: cannot create symlinks here (no privilege?); the symlink checks are skipped\n");
 
@@ -89,7 +89,11 @@ static void sandbox() {
 static void git() {
     QTemporaryDir tmp;
     const QString repo = tmp.path() + "/repo", sha = "0123456789abcdef0123456789abcdef01234567", sha2 = "89abcdef0123456789abcdef0123456789abcdef";
-    const auto write = [](const QString &path, const QByteArray &data) { QDir().mkpath(QFileInfo(path).path()); QFile f(path); f.open(QIODevice::WriteOnly); f.write(data); };
+    const auto write = [](const QString &path, const QByteArray &data) {
+        QDir().mkpath(QFileInfo(path).path());
+        QFile f(path);
+        CHECK(f.open(QIODevice::WriteOnly) && f.write(data) == data.size(), "write %s: %s", qPrintable(path), qPrintable(f.errorString()));
+    };
     QDir().mkpath(repo + "/docs/deep");
     CHECK(ViewFiles::gitJson(repo + "/docs") == "{}", "no repository");
     write(repo + "/.git/HEAD", "ref: refs/heads/main\n");

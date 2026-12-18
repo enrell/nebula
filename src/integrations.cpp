@@ -9,6 +9,7 @@
 #include <QJsonDocument>
 #include <QProcess>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QStandardPaths>
 
 namespace {
@@ -34,11 +35,31 @@ bool readText(const QString &path, QString *out) {
     return true;
 }
 
+// A file that is there but cannot be read (permissions, a directory): never taken as empty and written over
+bool unreadable(const QString &path) {
+    const QFileInfo fi(path);
+    return fi.exists() && (!fi.isFile() || !fi.isReadable());
+}
+
+// The user's file is replaced only by a complete new one: the text goes to a temporary file next to it first, so a
+// full disk or a crash leaves it as it was. A symlinked file (dotfiles) is written through the link, and keeps its
+// permissions (these files can hold API keys).
 bool writeText(const QString &path, const QString &text) {
-    QDir().mkpath(QFileInfo(path).absolutePath());
-    QFile f(path);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) return false;
-    f.write(text.toUtf8());
+    QFileInfo fi(path);
+    for (int depth = 0; fi.isSymLink() && depth < 32; ++depth) fi.setFile(fi.symLinkTarget());
+    const QString target = fi.isSymLink() ? path : fi.filePath();
+    QDir().mkpath(QFileInfo(target).absolutePath());
+    const bool existed = fi.exists();
+    const QFileDevice::Permissions perms = existed ? fi.permissions() : QFileDevice::Permissions();
+    QSaveFile f(target);
+    if (!f.open(QIODevice::WriteOnly)) return false;
+    const QByteArray data = text.toUtf8();
+    if (f.write(data) != data.size()) {
+        f.cancelWriting();
+        return false;
+    }
+    if (!f.commit()) return false;
+    if (existed && QFile::permissions(target) != perms) QFile::setPermissions(target, perms);
     return true;
 }
 
@@ -105,7 +126,11 @@ QString plainJson(const QString &t, bool *comments) {
 bool loadJson(const QString &path, QJsonObject *obj, bool *comments = nullptr) {
     if (comments) *comments = false;
     QString t;
-    if (!readText(path, &t)) { *obj = {}; return true; }
+    if (!readText(path, &t)) {
+        if (unreadable(path)) return false;
+        *obj = {};
+        return true;
+    }
     if (t.trimmed().isEmpty()) { *obj = {}; return true; }
     QJsonParseError err;
     QJsonDocument d = QJsonDocument::fromJson(t.toUtf8(), &err);
@@ -128,7 +153,10 @@ bool found(const QString &agent) { return !QStandardPaths::findExecutable(agent)
 
 // ---- paths
 QString claudeSettings() { return home() + "/.claude/settings.json"; }
+// opencode 1's plugin that an older nebula installed; opencode 2 imports it, rejects it (a WARN in its log) and never
+// calls it: the state comes from opencode 2's own terminal reports now (OSC 7501, see Opencode::parseOsc)
 QString opencodePlugin() { return home() + "/.config/opencode/plugins/nebula.js"; }
+const char *kOpencodePluginMarker = "// managed by nebula";
 // opencode reads opencode.json or opencode.jsonc; use the one that exists
 QString opencodeConfig() {
     const QString json = home() + "/.config/opencode/opencode.json", jsonc = json + "c";
@@ -150,6 +178,26 @@ const QList<QPair<QString, QString>> kClaudeEvents = {{"UserPromptSubmit", "work
                                                        {"Stop", "idle"}, {"SessionEnd", ""}};
 const QList<QPair<QString, QString>> kDevinEvents = {{"UserPromptSubmit", "working"}, {"PreToolUse", "working"}, {"PostToolUse", "working"}, {"PermissionRequest", "blocked"},
                                                      {"Stop", "idle"}, {"SessionEnd", ""}};
+
+// Removes the opencode 1 plugin nebula wrote, and only that one: a file at that path without nebula's marker is the
+// user's. True when there is none left of nebula's.
+bool retireOpencodePlugin() {
+    QString t;
+    if (!readText(opencodePlugin(), &t) || !t.startsWith(kOpencodePluginMarker)) return true;
+    return QFile::remove(opencodePlugin());
+}
+
+// The MCP entry nebula writes into opencode's config, and the one an older nebula wrote: opencode 2 reads
+// mcp.servers.<name> = {type, command, disabled}; opencode 1 read mcp.<name> = {type, command, enabled}, which 2
+// still accepts (mixed in with servers) but which nebula moves to the new place.
+QJsonObject opencodeMcpEntry() { return {{"type", "local"}, {"command", QJsonArray{bin(), "mcp"}}, {"disabled", false}}; }
+bool isNebulaMcpEntry(const QJsonValue &v) {
+    const QJsonArray cmd = v.toObject()["command"].toArray();
+    if (cmd.size() != 2 || cmd[1].toString() != "mcp") return false;
+    QString program = cmd[0].toString().replace('\\', '/').section('/', -1).toLower();
+    if (program.endsWith(".exe")) program.chop(4);
+    return program == "nebula" || program == "nebula-fx";
+}
 
 bool isOurs(const QJsonValue &entry) {
     for (const QJsonValue &h : entry.toObject()["hooks"].toArray())
@@ -173,7 +221,7 @@ bool hooksInstalled(const QString &agent) {
             if (isOurs(e)) return true;
         return false;
     }
-    if (agent == "opencode") return readText(opencodePlugin(), &t) && t.contains("managed by nebula");
+    if (agent == "opencode") return false;   // nothing to install: opencode 2 reports its state itself
     if (agent == "codex") return readText(codexConfig(), &t) && t.contains(QRegularExpression(QString("^notify\\s*=.*%1").arg(kMarker), QRegularExpression::MultilineOption));
     if (agent == "devin") {
         QJsonObject o;
@@ -192,14 +240,23 @@ bool mcpInstalled(const QString &agent) {
         QString cfg = home() + "/.claude.json";
         return loadJson(cfg, &o) && o["mcpServers"].toObject().contains("nebula");
     }
-    if (agent == "opencode") return loadJson(opencodeConfig(), &o) && o["mcp"].toObject().contains("nebula");
+    if (agent == "opencode") {
+        if (!loadJson(opencodeConfig(), &o)) return false;
+        const QJsonObject m = o["mcp"].toObject();
+        const QJsonValue v2 = m["servers"].toObject()["nebula"];
+        if (v2.isObject()) return !v2.toObject()["disabled"].toBool(false);
+        return m["nebula"].isObject() && m["nebula"].toObject()["enabled"].toBool(true);   // an older nebula's entry
+    }
     if (agent == "gemini") return loadJson(geminiSettings(), &o) && o["mcpServers"].toObject().contains("nebula");
     if (agent == "devin") return loadJson(devinMcpConfig(), &o) && o["mcpServers"].toObject().contains("nebula");
     if (agent == "codex") return readText(codexConfig(), &t) && t.contains("[mcp_servers.nebula]");
     return false;
 }
 
-QString jsonPathError(const QString &p) { return p + " is not valid JSON or JSONC; fix it, or edit it by hand (see README)"; }
+QString jsonPathError(const QString &p) {
+    if (unreadable(p)) return "cannot read " + p + " (permissions?); nothing was changed";
+    return p + " is not valid JSON or JSONC; fix it, or edit it by hand (see README)";
+}
 QString commentsError(const QString &p) { return p + " has comments, which rewriting it would lose; add the entry by hand (see README)"; }
 
 QString installJsonHooks(const QString &path, const QList<QPair<QString, QString>> &events) {
@@ -235,13 +292,16 @@ QString removeJsonHooks(const QString &path) {
 
 Integrations::Integrations(QObject *parent) : QObject(parent) { s_instance = this; }
 
+void Integrations::migrate() { retireOpencodePlugin(); }
+
 QVariantList Integrations::list() const {
     QVariantList l;
     for (const QString &a : kAgents) {
-        const bool hookSupport = a != "gemini";
+        const bool hookSupport = a != "gemini" && a != "opencode";
         QString note;
         if (a == "codex") note = "hooks: turn completion only (working/blocked stay heuristic)";
         if (a == "gemini") note = "no hook support upstream; state uses screen heuristics";
+        if (a == "opencode") note = "opencode 2 reports its state itself; no plugin needed";
         l << QVariantMap{{"id", a}, {"found", found(a)}, {"hookSupport", hookSupport}, {"hooks", hooksInstalled(a)}, {"mcp", mcpInstalled(a)}, {"note", note}};
     }
     return l;
@@ -255,36 +315,12 @@ QString Integrations::install(const QString &agent, const QString &kind) {
         } else if (agent == "devin") {
             err = installJsonHooks(devinSettings(), kDevinEvents);
         } else if (agent == "opencode") {
-            const QString js = R"(// managed by nebula - reports agent state to the nebula sidebar
-import { spawn } from "node:child_process"
-
-// the session id lets nebula bring this pane back into the same session after a reboot
-const report = (state, session) => {
-  if (!process.env.NEBULA_PANE) return
-  const args = ["ctl", "pane.report_state", "state=" + state, "ttl=3600"]
-  if (session) args.push("session=" + session)
-  try {
-    spawn(process.env.NEBULA_BIN || "nebula", args, { stdio: "ignore", detached: true }).unref()
-  } catch {}
-}
-
-export const NebulaPlugin = async () => ({
-  event: async ({ event }) => {
-    const sid = event.properties?.sessionID
-    switch (event.type) {
-      case "session.idle": case "session.error": report("idle", sid); break
-      case "permission.asked": report("blocked", sid); break
-      case "permission.replied": report("working", sid); break
-      case "session.status": if (event.properties?.status?.type === "busy") report("working", sid); break
-    }
-  },
-  "tool.execute.before": async (input) => report("working", input?.sessionID),
-})
-)";
-            if (!writeText(opencodePlugin(), js)) err = "cannot write " + opencodePlugin();
+            // opencode 2 says what it is doing on its own output (OSC 7501): there is nothing to install, only an
+            // older nebula's opencode 1 plugin to take away
+            if (!retireOpencodePlugin()) err = "cannot remove nebula's old opencode plugin " + opencodePlugin();
         } else if (agent == "codex") {
             QString t;
-            readText(codexConfig(), &t);
+            if (!readText(codexConfig(), &t) && unreadable(codexConfig())) return "cannot read " + codexConfig() + " (permissions?); nothing was changed";
             static const QRegularExpression notify("^notify\\s*=", QRegularExpression::MultilineOption);
             if (notify.match(t).hasMatch() && !t.contains(kMarker)) return "codex already has a custom `notify` in config.toml; not overriding it";
             t.remove(QRegularExpression(QString("^notify\\s*=.*%1.*\\n").arg(kMarker), QRegularExpression::MultilineOption));
@@ -310,10 +346,17 @@ export const NebulaPlugin = async () => ({
             if (!loadJson(path, &o, &comments)) return jsonPathError(path);
             if (comments) return commentsError(path);
             if (agent == "opencode") {
-                if (!o.contains("$schema")) o["$schema"] = "https://opencode.ai/config.json";
                 QJsonObject m = o["mcp"].toObject();
-                m["nebula"] = QJsonObject{{"type", "local"}, {"command", QJsonArray{bin(), "mcp"}}, {"enabled", true}};
+                // an mcp.nebula nebula did not write would be a second server under the same name
+                if (m.contains("nebula") && !isNebulaMcpEntry(m["nebula"]))
+                    return path + " already has its own mcp.nebula entry (not one nebula wrote); remove or rename it first";
+                if (!o.contains("$schema")) o["$schema"] = "https://opencode.ai/config.json";
+                m.remove("nebula");   // an older nebula's opencode 1 entry: moved to mcp.servers
+                QJsonObject servers = m["servers"].toObject();
+                servers["nebula"] = opencodeMcpEntry();
+                m["servers"] = servers;
                 o["mcp"] = m;
+                retireOpencodePlugin();
             } else {
                 QJsonObject m = o["mcpServers"].toObject();
                 m["nebula"] = QJsonObject{{"command", bin()}, {"args", QJsonArray{"mcp"}}};
@@ -322,7 +365,7 @@ export const NebulaPlugin = async () => ({
             if (!saveJson(path, o)) err = "cannot write " + path;
         } else if (agent == "codex") {
             QString t;
-            readText(codexConfig(), &t);
+            if (!readText(codexConfig(), &t) && unreadable(codexConfig())) return "cannot read " + codexConfig() + " (permissions?); nothing was changed";
             if (!t.contains("[mcp_servers.nebula]")) {
                 t += QString("%1# managed by nebula (mcp)\n[mcp_servers.nebula]\ncommand = \"%2\"\nargs = [\"mcp\"]\n").arg(t.isEmpty() || t.endsWith("\n\n") ? "" : "\n", bin());
                 backupOnce(codexConfig());
@@ -342,12 +385,12 @@ QString Integrations::remove(const QString &agent, const QString &kind) {
         } else if (agent == "devin") {
             err = removeJsonHooks(devinSettings());
         } else if (agent == "opencode") {
-            QFile::remove(opencodePlugin());
+            if (!retireOpencodePlugin()) err = "cannot remove nebula's old opencode plugin " + opencodePlugin();
         } else if (agent == "codex") {
             QString t;
             if (readText(codexConfig(), &t)) {
                 t.remove(QRegularExpression(QString("^notify\\s*=.*%1.*\\n\\n?").arg(kMarker), QRegularExpression::MultilineOption));
-                writeText(codexConfig(), t);
+                if (!writeText(codexConfig(), t)) err = "cannot write " + codexConfig();
             }
         }
     } else if (kind == "mcp") {
@@ -363,6 +406,13 @@ QString Integrations::remove(const QString &agent, const QString &kind) {
             if (comments) return commentsError(path);
             const QString k = agent == "opencode" ? "mcp" : "mcpServers";
             QJsonObject m = o[k].toObject();
+            if (agent == "opencode") {
+                if (m.contains("nebula") && !isNebulaMcpEntry(m["nebula"]))
+                    return path + " has an mcp.nebula entry nebula did not write; remove it by hand";
+                QJsonObject servers = m["servers"].toObject();
+                servers.remove("nebula");
+                if (servers.isEmpty()) m.remove("servers"); else m["servers"] = servers;
+            }
             m.remove("nebula");
             if (m.isEmpty()) o.remove(k); else o[k] = m;
             if (!saveJson(path, o)) err = "cannot write " + path;
@@ -370,7 +420,7 @@ QString Integrations::remove(const QString &agent, const QString &kind) {
             QString t;
             if (readText(codexConfig(), &t)) {
                 t.remove(QRegularExpression("\\n?# managed by nebula \\(mcp\\)\\n\\[mcp_servers\\.nebula\\]\\n(?:[^\\[\\n][^\\n]*\\n?)*"));
-                writeText(codexConfig(), t);
+                if (!writeText(codexConfig(), t)) err = "cannot write " + codexConfig();
             }
         }
     } else return "unknown kind";

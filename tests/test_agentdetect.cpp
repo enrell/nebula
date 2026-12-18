@@ -27,6 +27,18 @@ int main() {
     CHECK_EQ(classify({"claude", "> ", "⠂ Fix bug", false, true}), "working");
     CHECK_EQ(classify({"opencode", "esc interrupt", "", false, true}), "working");
     CHECK_EQ(classify({"opencode", "Permission required\nAllow once  Allow always  Reject", "", false, true}), "blocked");
+    // opencode 2.5.1, the bottom of its screen as captured from a real TUI: busy, idle, home, a permission, a question
+    CHECK_EQ(identify({"nebula", "opencode-start", "--session", "ses_x", "--", "opencode", "--session", "ses_x"}, "nebula"), "opencode");
+    CHECK_EQ(classify({"opencode", "  ┃  Build · Fake Model Fake\n  ╹▀▀▀▀\n   ⬝⬝⬝⬝⬝⬝⬝⬝ esc interrupt        shift+tab agents  ctrl+p commands", "", false, true}), "working");
+    CHECK_EQ(classify({"opencode", "     Build · Fake Model · 12.0s · 0.4 tok/s\n  ┃  Build · Fake Model Fake\n  ╹▀▀▀▀\n  /…/case5  15 (0%)  ctrl+p commands", "", false, true}), "idle");
+    CHECK_EQ(classify({"opencode", "  ┃  Ask anything… \"Fix a TODO in the codebase\"\n  ┃  Build · Fake Model Fake\n  /…/case5  shift+tab agents  ctrl+p commands\n  2.5.1", "", false, true}), "idle");
+    CHECK_EQ(classify({"opencode", "  ┃  △ Permission required\n  ┃  $ echo needs-approval\n  ┃   Allow once   Always allow   Reject        ctrl+f fullscreen  ⇆ select  enter confirm", "", false, true}), "blocked");
+    CHECK_EQ(classify({"opencode", "  ┃   Always allow   Reject        ctrl+f fullscreen  ⇆ select  enter confirm", "", false, true}), "blocked");
+    CHECK_EQ(classify({"opencode", "  ┃  Questions\n  ┃  Which evidence first?\n  ┃  1. Disk\n  ┃  2. Memory\n  ┃  3. Type your own answer\n  ┃  ↑↓ select  enter submit  esc dismiss", "", false, true}), "blocked");
+    // either half of the question footer alone is not a question
+    CHECK_EQ(classify({"opencode", "  press enter submit to send", "", false, true}), "idle");
+    CHECK_EQ(classify({"opencode", "  esc dismiss", "", false, true}), "idle");
+    CHECK_EQ(classify({"claude", "↑↓ select  enter submit  esc dismiss", "", false, true}), "idle");
     CHECK_EQ(classify({"codex", "Working (3s • esc to interrupt)", "", false, true}), "working");
     CHECK_EQ(classify({"codex", "Would you like to run the following command?\n1. Yes, proceed", "", false, true}), "blocked");
     CHECK_EQ(classify({"devin", "Thinking · 6m 20s (esc twice to interrupt)", "", false, true}), "working");
