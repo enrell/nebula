@@ -6,10 +6,30 @@ use nebula_core::state::Settings;
 use nebula_core::{web, Hub};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use tauri::{Emitter, Manager};
+
+mod remote;
 
 struct Core {
     hub: Hub,
+}
+
+/// A workspace on another machine over SSH: starts nebula-core there and a tunnel to it; the UI then talks to it
+#[tauri::command]
+async fn remote_connect(app: tauri::AppHandle, remote: tauri::State<'_, Arc<remote::Remote>>, host: String) -> Result<Value, String> {
+    remote.inner().connect(&app, host).await
+}
+
+#[tauri::command]
+async fn remote_disconnect(remote: tauri::State<'_, Arc<remote::Remote>>) -> Result<(), String> {
+    remote.disconnect().await;
+    Ok(())
+}
+
+#[tauri::command]
+fn remote_host(remote: tauri::State<'_, Arc<remote::Remote>>) -> Option<String> {
+    remote.host()
 }
 
 #[tauri::command]
@@ -101,16 +121,21 @@ pub fn run() {
                 }
             }
             app.manage(Core { hub });
+            app.manage(Arc::new(remote::Remote::default()));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![call])
+        .invoke_handler(tauri::generate_handler![call, remote_connect, remote_disconnect, remote_host])
         .build(tauri::generate_context!())
         .expect("nebula's window could not start")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 // the opencode server nebula started stops with it
                 let hub = app.state::<Core>().hub.clone();
-                tauri::async_runtime::block_on(hub.close());
+                let remote = app.state::<Arc<remote::Remote>>().inner().clone();
+                tauri::async_runtime::block_on(async move {
+                    remote.disconnect().await;
+                    hub.close().await;
+                });
             }
         });
 }

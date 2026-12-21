@@ -2,6 +2,7 @@
   import { fade, scale } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import { app, VIEWS } from '../lib/app.svelte';
+  import { inTauri } from '../lib/api';
   import Icon from './Icon.svelte';
   import AgentBadge from './AgentBadge.svelte';
 
@@ -43,6 +44,8 @@
       if (dir === ws?.dir) continue;
       out.push({ id: `open:${dir}`, group: 'Open workspace', label: dir.split(/[\\/]/).filter(Boolean).pop() ?? dir, hint: dir, icon: 'folder', run: () => app.openWorkspace(dir) });
     }
+    if (app.remote) out.push({ id: 'disconnect', group: 'Workspace', label: `Disconnect from ${app.remote}`, hint: 'Back to this machine; nebula-core and opencode end there', icon: 'x', run: () => app.disconnectRemote() });
+    else if (inTauri()) for (const h of app.remoteHosts) out.push({ id: `ssh:${h}`, group: 'Open workspace', label: `Connect to ${h} over SSH`, icon: 'link', run: () => app.connectRemote(h) });
     if (ws) out.push({ id: 'close', group: 'Workspace', label: 'Close the workspace', icon: 'x', run: () => app.run('workspace.close').then(() => app.refresh()) });
     out.push({ id: 'settings', group: 'nebula', label: 'Settings', icon: 'settings', kbd: 'Ctrl ,', run: () => (app.settingsOpen = true) });
     out.push({

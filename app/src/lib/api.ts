@@ -55,11 +55,20 @@ class SocketTransport implements Transport {
   private open: Promise<void> = Promise.resolve();
   private up = false;
 
+  private closed = false;
+
   constructor(private url: string) {
     this.connect();
   }
 
+  /** for good: no reconnecting */
+  close() {
+    this.closed = true;
+    this.ws?.close();
+  }
+
   private connect() {
+    if (this.closed) return;
     this.open = new Promise((resolve) => {
       const ws = new WebSocket(this.url);
       this.ws = ws;
@@ -85,7 +94,7 @@ class SocketTransport implements Transport {
         this.up = false;
         for (const p of this.pending.values()) p.reject(new Error('the connection to nebula closed'));
         this.pending.clear();
-        setTimeout(() => this.connect(), 800);
+        if (!this.closed) setTimeout(() => this.connect(), 800);
       };
     });
   }
@@ -116,11 +125,53 @@ function socketUrl(): string {
   return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${core}/ui?token=${encodeURIComponent(token)}`;
 }
 
-let transport: Transport | null = null;
+/** The transport in use, which can change under the same listeners: the desktop app talks to its own core, or to a
+ *  nebula-core on another machine through an SSH tunnel (see src-tauri/src/remote.rs) */
+class Switch implements Transport {
+  private listeners = new Set<Listener>();
+  private off: (() => void) | null = null;
+  private inner!: Transport;
+
+  constructor(first: Transport) {
+    this.use(first);
+  }
+
+  use(t: Transport) {
+    this.off?.();
+    if (this.inner instanceof SocketTransport) this.inner.close();
+    this.inner = t;
+    this.off = t.listen((ev) => this.listeners.forEach((l) => l(ev)));
+  }
+
+  call<T>(method: string, params?: Record<string, unknown>) {
+    return this.inner.call<T>(method, params);
+  }
+
+  listen(fn: Listener) {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  connected() {
+    return this.inner.connected();
+  }
+}
+
+let transport: Switch | Transport | null = null;
+let local: Transport | null = null;
 
 export function api(): Transport {
-  transport ??= inTauri() ? new TauriTransport() : new SocketTransport(socketUrl());
+  if (!transport) {
+    local = inTauri() ? new TauriTransport() : new SocketTransport(socketUrl());
+    transport = inTauri() ? new Switch(local) : local;
+  }
   return transport;
+}
+
+/** the UI talks to a nebula-core on another machine (its WebSocket, through a tunnel), or back to its own */
+export function useRemote(ws: string | null) {
+  const t = api();
+  if (t instanceof Switch) t.use(ws ? new SocketTransport(ws) : local!);
 }
 
 /** for unit tests: a transport made of plain functions */

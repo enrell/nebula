@@ -36,7 +36,8 @@
       <circle cx="19" cy="6.5" r="1.6" fill="var(--accent)" />
     </svg>
     {#if app.ws}
-      <button class="ws" onclick={() => (app.palette = true)} title={app.ws.dir}>
+      <button class="ws" onclick={() => (app.palette = true)} title={app.remote ? `${app.ws.dir} on ${app.remote}` : app.ws.dir}>
+        {#if app.remote}<span class="host mono" title="The workspace is on {app.remote}, over SSH">{app.remote}</span>{/if}
         <span class="ellipsis">{app.ws.name}</span>
         <Icon name="chevron-down" size={12} />
       </button>
@@ -157,6 +158,14 @@
     height: 6px;
     border-radius: 50%;
     background: var(--accent);
+  }
+  .host {
+    padding: 0 6px;
+    border-radius: 4px;
+    background: var(--accent-bg);
+    color: var(--accent);
+    font-size: 11px;
+    line-height: 18px;
   }
   .count {
     min-width: 17px;

@@ -1,7 +1,7 @@
 // The UI's state: the core's snapshot, kept current from its events, plus what only the UI knows (the screen, the
 // agent in view, open dialogs). Components read it and call its actions; nothing else talks to the core.
 
-import { api } from './api';
+import { api, inTauri, useRemote } from './api';
 import { notifyWaiting, setTitle } from './attention';
 import type { Agent, Change, CoreEvent, DiffFile, Entry, Item, Settings, Snapshot, Workspace } from './types';
 
@@ -49,6 +49,11 @@ class AppState {
   settingsOpen = $state(false);
   composers = $state<Record<string, Composer>>({});
   diffs = $state<Record<string, DiffFile[]>>({});
+  /** the machine the workspace is on, when it is not this one (over SSH) */
+  remote = $state<string | null>(null);
+  connecting = $state<string | null>(null);
+  /** hosts connected to before, most recent first (kept in this window's storage) */
+  remoteHosts = $state<string[]>([]);
   /** a playbook to show in the right panel's preview (from the command palette), before it starts */
   playbookPreview = $state<string | null>(null);
   /** the entry the Case screen highlights after a jump from elsewhere */
@@ -111,6 +116,20 @@ class AppState {
     if (this.started) return;
     this.started = true;
     api().listen((ev) => this.onEvent(ev));
+    try {
+      this.remoteHosts = JSON.parse(localStorage.getItem('nebula.remote.hosts') ?? '[]');
+    } catch {
+      this.remoteHosts = [];
+    }
+    if (inTauri()) {
+      const { listen } = await import('@tauri-apps/api/event');
+      // the connection to the other machine dropped (the network, its sleep, nebula-core ended there)
+      await listen<{ host: string; error: string }>('remote', (e) => {
+        if (this.remote !== e.payload.host) return;
+        void this.leaveRemote();
+        this.toast('error', `Disconnected from ${e.payload.host}: ${e.payload.error}`, { label: 'Reconnect', run: () => void this.connectRemote(e.payload.host) });
+      });
+    }
     await this.refresh();
     this.loading = false;
     setInterval(() => (this.connected = api().connected()), 1000);
@@ -140,7 +159,7 @@ class AppState {
       this.timelines = {};
       this.diffs = {};
       try {
-        this.seenSummary = JSON.parse(localStorage.getItem(`nebula.seen.${ws.dir}`) ?? '{}');
+        this.seenSummary = JSON.parse(localStorage.getItem(`nebula.seen.${this.remote ? `${this.remote}:` : ''}${ws.dir}`) ?? '{}');
       } catch {
         this.seenSummary = {};
       }
@@ -263,7 +282,7 @@ class AppState {
     if (!a) return;
     this.seenSummary[session] = Math.max(Date.now(), a.summaryAt);
     try {
-      localStorage.setItem(`nebula.seen.${this.ws?.dir}`, JSON.stringify(this.seenSummary));
+      localStorage.setItem(`nebula.seen.${this.remote ? `${this.remote}:` : ''}${this.ws?.dir}`, JSON.stringify(this.seenSummary));
     } catch {
       // private mode: the marks last as long as the window
     }
@@ -304,6 +323,44 @@ class AppState {
     }
   }
 
+  /** a workspace on another machine: nebula-core starts there over SSH, and this window becomes its UI */
+  async connectRemote(host: string) {
+    host = host.trim();
+    if (!host || this.connecting) return;
+    this.connecting = host;
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const r = await invoke<{ host: string; ws: string }>('remote_connect', { host });
+      useRemote(r.ws);
+      this.remote = r.host;
+      this.remoteHosts = [r.host, ...this.remoteHosts.filter((h) => h !== r.host)].slice(0, 6);
+      localStorage.setItem('nebula.remote.hosts', JSON.stringify(this.remoteHosts));
+      this.timelines = {};
+      this.diffs = {};
+      await this.refresh();
+      this.toast('ok', `Connected to ${r.host}`);
+    } catch (e) {
+      this.toast('error', String((e as Error)?.message ?? e));
+    } finally {
+      this.connecting = null;
+    }
+  }
+
+  /** back to this machine's own nebula */
+  async disconnectRemote() {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('remote_disconnect').catch(() => {});
+    await this.leaveRemote();
+  }
+
+  private async leaveRemote() {
+    useRemote(null);
+    this.remote = null;
+    this.timelines = {};
+    this.diffs = {};
+    await this.refresh();
+  }
+
   async openWorkspace(dir: string) {
     this.loading = true;
     const snap = await this.run<Snapshot>('workspace.open', { dir });
@@ -338,7 +395,8 @@ class AppState {
   /** the window's title follows how many agents wait */
   syncTitle() {
     const dir = this.ws?.dir;
-    void setTitle(this.waiting.length, dir ? dir.split(/[\\/]/).filter(Boolean).pop() : undefined);
+    const name = dir ? dir.split(/[\\/]/).filter(Boolean).pop() : undefined;
+    void setTitle(this.waiting.length, name && this.remote ? `${name} on ${this.remote}` : (name ?? (this.remote ? `on ${this.remote}` : undefined)));
   }
 
   /** the agents waiting for the examiner, in sidebar order: the next one after the agent in view */

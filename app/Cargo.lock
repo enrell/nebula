@@ -2151,6 +2151,7 @@ version = "0.7.0"
 dependencies = [
  "anyhow",
  "nebula-core",
+ "parking_lot",
  "serde_json",
  "tauri",
  "tauri-build",

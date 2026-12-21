@@ -217,6 +217,14 @@ app-windows IMAGE="winbuild:local":
     cd app && bun run build && mkdir -p target/xwin-registry
     docker run --rm -v "{{justfile_directory()}}/app":/work/app -v "{{justfile_directory()}}/app/target/xwin-registry":/home/builder/.cargo/registry -w /work/app -e CARGO_TARGET_DIR=/work/app/target/xwin {{IMAGE}} cargo xwin build --release --target x86_64-pc-windows-msvc -p nebula-app --features tauri/custom-protocol
 
+# nebula-core on a Linux machine you reach over SSH, in its ~/.local/bin, so the desktop app (on Windows, say) can open
+# workspaces there: just app-remote-install vostro
+app-remote-install HOST:
+    cd app && cargo build --release -p nebula-core
+    ssh {{HOST}} 'mkdir -p ~/.local/bin'
+    scp app/target/release/nebula-core {{HOST}}:.local/bin/nebula-core.new
+    ssh {{HOST}} 'mv ~/.local/bin/nebula-core.new ~/.local/bin/nebula-core && ~/.local/bin/nebula-core --version'
+
 # The harness against a real opencode with a real model (spends that model's tokens):
 # just app-model-test ~/.bun/bin/opencode opencode/deepseek-v4.1-flash-free
 app-model-test OPENCODE MODEL:
