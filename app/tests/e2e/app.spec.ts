@@ -207,5 +207,26 @@ test('a whole investigation', async ({ page }) => {
   await page.keyboard.press('Enter');
   await expect(page.getByRole('region', { name: 'B · Native library' })).toBeVisible();
 
+  // --- the folder browser: closed, the workspace is chosen among the folders of nebula's machine
+  await page.keyboard.press('Control+k');
+  await page.getByLabel('Search commands').fill('close the workspace');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Open a workspace' })).toBeVisible();
+  const browser = page.locator('.browser');
+  const lume = browser.locator('.item', { hasText: 'lume' });
+  await expect(lume.locator('.tag')).toHaveText('workspace'); // it starts next to the last workspace
+  await page.getByLabel('Filter folders, or type a path').fill('zzz');
+  await expect(browser.locator('.empty')).toHaveText('No folder matches.');
+  await page.getByLabel('Filter folders, or type a path').fill('');
+  await browser.getByRole('button', { name: 'New folder here' }).click();
+  await page.getByLabel('New folder name').fill('case-2');
+  await page.getByLabel('New folder name').press('Enter');
+  await expect(browser.locator('.crumb.here')).toHaveText('case-2');
+  await page.keyboard.press('Backspace'); // up again
+  await expect(browser.locator('.item', { hasText: 'case-2' })).toBeVisible();
+  await lume.hover();
+  await lume.getByRole('button', { name: 'Open' }).click();
+  await expect(page.locator('.sidebar .card')).toHaveCount(3);
+
   expect(errors, errors.join('\n')).toEqual([]);
 });

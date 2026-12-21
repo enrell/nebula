@@ -172,9 +172,12 @@ impl Hub {
                 Ok(self.snapshot())
             }
             "workspace.open" => {
-                self.open(Path::new(&s("dir"))).await?;
+                self.open(&crate::fs::expand(&s("dir"))).await?;
                 Ok(self.snapshot())
             }
+            // the folders of this machine, to choose a workspace on it
+            "fs.list" => crate::fs::list(&s("dir"), p.get("hidden").and_then(Value::as_bool).unwrap_or(false)),
+            "fs.mkdir" => Ok(json!({ "path": crate::fs::mkdir(&s("dir"), &s("name"))? })),
             "workspace.close" => {
                 self.close().await;
                 Ok(self.snapshot())

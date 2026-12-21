@@ -5,21 +5,17 @@
   import { inTauri } from '../lib/api';
   import Button from '../components/Button.svelte';
   import Icon from '../components/Icon.svelte';
+  import FolderBrowser from '../components/FolderBrowser.svelte';
 
-  let path = $state('');
   let host = $state('');
   const launch = $derived(app.settings?.opencode);
   // the folder picker only knows this machine: on another one, a path
   const picker = $derived(inTauri() && !app.remote);
 
   async function pick() {
-    if (picker) {
-      const { open } = await import('@tauri-apps/plugin-dialog');
-      const dir = await open({ directory: true, title: 'Open a workspace' });
-      if (typeof dir === 'string') await app.openWorkspace(dir);
-    } else if (path.trim()) {
-      await app.openWorkspace(path.trim());
-    }
+    const { open } = await import('@tauri-apps/plugin-dialog');
+    const dir = await open({ directory: true, title: 'Open a workspace' });
+    if (typeof dir === 'string') await app.openWorkspace(dir);
   }
 </script>
 
@@ -35,15 +31,6 @@
       A folder for one investigation: the app, the scraper, the case. nebula starts opencode there, and every agent you open works in it.
       {#if app.remote}The folder, opencode and the agents are on {app.remote}; this window is their screen.{/if}
     </p>
-
-    <form class="open" onsubmit={(e) => (e.preventDefault(), pick())}>
-      {#if !picker}
-        <label class="visually-hidden" for="ws-path">Folder{app.remote ? ` on ${app.remote}` : ''}</label>
-        <!-- svelte-ignore a11y_autofocus -->
-        <input id="ws-path" class="mono" bind:value={path} placeholder={app.remote ? `/home/you/cases/lume on ${app.remote}` : '/home/you/cases/lume'} autocomplete="off" spellcheck="false" autofocus={!!app.remote} />
-      {/if}
-      <Button variant="primary" type="submit" icon="folder" disabled={app.loading || (!picker && !path.trim())}>{picker ? 'Choose a folder…' : 'Open'}</Button>
-    </form>
 
     {#if app.settings?.recent.length}
       <div class="recent">
@@ -61,6 +48,15 @@
         </ul>
       </div>
     {/if}
+    {#if picker}
+      <form class="open" onsubmit={(e) => (e.preventDefault(), pick())}>
+        <Button variant="primary" type="submit" icon="folder" disabled={app.loading}>Choose a folder…</Button>
+      </form>
+    {:else}
+      <!-- the window's own picker knows only this machine: the folders of the one nebula runs on -->
+      <FolderBrowser onopen={(dir) => app.openWorkspace(dir)} />
+    {/if}
+
 
     {#if inTauri() && !app.remote}
       <form class="remote" onsubmit={(e) => (e.preventDefault(), app.connectRemote(host))}>

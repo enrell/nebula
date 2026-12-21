@@ -19,8 +19,14 @@ test('a workspace on another machine over SSH', async () => {
   await shot('welcome');
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
   await expect(page.getByRole('heading', { name: `Open a workspace on ${host}` })).toBeVisible({ timeout: 60_000 });
-  await page.getByLabel(`Folder on ${host}`).fill(dir);
-  await page.getByRole('button', { name: 'Open', exact: true }).click();
+  // the folders there, browsed: a path typed in the filter goes there, then that folder is opened
+  const folders = page.locator('.browser');
+  await expect(folders.locator('.crumb').first()).toBeVisible({ timeout: 20_000 });
+  await page.getByLabel('Filter folders, or type a path').fill(dir);
+  await page.getByLabel('Filter folders, or type a path').press('Enter');
+  await expect(folders.locator('.foot .mono')).toHaveText(dir);
+  await shot('folders');
+  await folders.getByRole('button', { name: /Open this folder/ }).click();
   await expect(page.locator('.ws .host')).toHaveText(host, { timeout: 30_000 });
   await expect(page.locator('.server')).toContainText('opencode');
   await expect(page).toHaveTitle(new RegExp(`nebula — .+ on ${host}$`));

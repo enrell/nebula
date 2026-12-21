@@ -89,5 +89,13 @@ test('screens', async ({ page }) => {
   await page.keyboard.press('Control+2');
   await page.waitForTimeout(500);
   await shot('11-case-light');
+
+  await core(page, 'settings.set', { settings: { ...((await core(page, 'app.snapshot')) as { settings: object }).settings, theme: 'dark' } });
+  await core(page, 'workspace.close');
+  await page.reload();
+  await expect(page.locator('.browser .item').first()).toBeVisible();
+  await page.locator('.browser .item').first().hover();
+  await page.waitForTimeout(300);
+  await shot('12-folders');
   void b;
 });

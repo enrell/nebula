@@ -3,6 +3,7 @@
 
 pub mod catalog;
 pub mod childguard;
+pub mod fs;
 pub mod harness;
 pub mod mcp;
 pub mod opencode;

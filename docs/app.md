@@ -53,7 +53,9 @@ the Case and the requests always point to the agent that wrote them; archiving a
 
 The desktop app can open a workspace on a Linux machine you reach over SSH: on the welcome screen, **On another
 machine, over SSH** takes a host from your SSH config (or `user@host`). nebula then runs there, with opencode, the
-agents, the Case and the workspace's files, and this window is its screen. The title bar names the host; the command
+agents, the Case and the workspace's files, and this window is its screen. Its folders are browsed from the window:
+type to filter, `Enter` goes in, `Backspace` goes up, a path typed in the filter (`~/cases`) goes there, `+` makes a
+folder, and folders that already are workspaces are marked and open with one click. The title bar names the host; the command
 palette has **Disconnect** and the hosts you used before.
 
 - The other machine needs `nebula-core` on its PATH or in `~/.local/bin` (`just app-remote-install HOST`) and
