@@ -24,6 +24,12 @@ You need Qt >= 6.5 (Quick, WebEngine, WebChannel), libvterm >= 0.3, CMake and Ni
 | `just fx-build` / `just fx-test` | core-only build in `build-core/` (`nebula-fx` and the unit tests) / its unit tests |
 | `just e2e-forensics` / `just fx-doctor` | the forensic end-to-end test through `nebula-fx` / which investigation tools are installed |
 | `just e2e-opencode` | the opencode case kit inside the real opencode 2, with a fake model and no network |
+| `just app-dev` / `just app-window` / `just app-build` | the desktop app (`app/`): its UI in a browser / its window with the UI reloading / its release bundles |
+| `just app-test` / `just app-shots` | the app's unit tests, type check and whole-UI end-to-end test (fake opencode, Chrome) / screenshots of every screen |
+| `just app-model-test` / `just app-bench` | the app's harness against a real opencode and model (spends tokens) / the core's speed |
+
+The desktop app needs Rust and [bun](https://bun.sh); its window needs WebKitGTK 4.1 on Linux and WebView2 on
+Windows. See [docs/app.md](docs/app.md).
 
 On Windows (no `just` needed): Visual Studio 2022 C++ tools, Qt 6.8 for MSVC 2022 with WebEngine, WebChannel and
 Positioning, CMake and Ninja, in an "x64 Native Tools" prompt. libvterm comes from `third_party/libvterm`.
@@ -91,7 +97,11 @@ Every test and screenshot script runs headless in a throw-away `HOME` and never 
 | `tests/opencode/` | the opencode case plugin's tests: unit tests with a fake nebula-fx, and the fake model and scenario of `tests/e2e_opencode.sh` |
 | `src/views/` | view panes: checker host, file sandbox, `nebula-view://` scheme |
 | `renderer/` | view components: schemas and checks (`src/components`), page renderer (`src/page`), tests |
-| `qml/` | the UI |
+| `qml/` | the Qt UI |
+| `app/core/` | the desktop app's core (Rust): the opencode client (`opencode.rs`), the harness (`harness.rs`), timelines, the Case catalog, playbooks, its MCP server and the UI bridge (`web.rs`) |
+| `app/src-tauri/` | the desktop app's window (Tauri 2) |
+| `app/src/` | the desktop app's UI (Svelte 5): screens in `screens/`, shared parts in `components/`, state in `lib/app.svelte.ts` |
+| `app/tests/` | the fake opencode, the end-to-end tests (`e2e/`) and the desktop app's own test (`desktop/`) |
 | `tests/` | unit, end-to-end, QML sanity and media scripts |
 
 ## What makes a good pull request

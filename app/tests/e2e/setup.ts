@@ -1,0 +1,50 @@
+// Starts the fake opencode and nebula-core (serving the built UI) in a throw-away workspace; the URL with its token
+// goes to the tests through NEBULA_E2E_URL. Both stop when the tests end.
+import { spawn, type ChildProcess } from 'node:child_process';
+import { createWriteStream, mkdirSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+const root = resolve(import.meta.dirname, '../..');
+
+function waitLine(p: ChildProcess, re: RegExp, what: string): Promise<string> {
+  return new Promise((ok, fail) => {
+    let buf = '';
+    const t = setTimeout(() => fail(new Error(`${what} did not start: ${buf}`)), 30_000);
+    const on = (d: Buffer) => {
+      buf += d.toString();
+      const m = buf.match(re);
+      if (m) {
+        clearTimeout(t);
+        ok(m[1] ?? m[0]);
+      }
+    };
+    p.stdout?.on('data', on);
+    p.stderr?.on('data', on);
+    p.on('exit', (c) => fail(new Error(`${what} exited (${c}): ${buf}`)));
+  });
+}
+
+export default async function setup() {
+  const tmp = mkdtempSync(join(tmpdir(), 'nebula-e2e-'));
+  const ws = join(tmp, 'lume');
+  mkdirSync(ws);
+  const port = 4900 + Math.floor(Math.random() * 90);
+  const fake = spawn('bun', [join(root, 'tests/fake-opencode.ts'), '--port', String(port), '--speed', process.env.FAKE_SPEED ?? '3'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  console.log(`e2e logs in ${tmp}`);
+  fake.stdout?.pipe(createWriteStream(join(tmp, 'fake.log')));
+  fake.stderr?.pipe(createWriteStream(join(tmp, 'fake.err.log')));
+  await waitLine(fake, /listening on (http\S+)/, 'the fake opencode');
+  const core = spawn(join(root, 'target/debug/nebula-core'), ['serve', '--ui', join(root, 'dist'), '--attach', `http://127.0.0.1:${port}`, '--workspace', ws], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, NEBULA_CONFIG_DIR: join(tmp, 'config'), NEBULA_LOG: process.env.NEBULA_LOG ?? 'nebula_core=debug' },
+  });
+  core.stderr?.pipe(createWriteStream(join(tmp, 'core.log')));
+  const url = await waitLine(core, /listening on (http\S+)/, 'nebula-core');
+  process.env.NEBULA_E2E_URL = url;
+  process.env.NEBULA_E2E_WS = ws;
+  return async () => {
+    core.kill();
+    fake.kill();
+  };
+}

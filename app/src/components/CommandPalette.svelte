@@ -1,0 +1,251 @@
+<script lang="ts">
+  import { fade, scale } from 'svelte/transition';
+  import { cubicOut } from 'svelte/easing';
+  import { app, VIEWS } from '../lib/app.svelte';
+  import Icon from './Icon.svelte';
+  import AgentBadge from './AgentBadge.svelte';
+
+  interface Cmd {
+    id: string;
+    group: string;
+    label: string;
+    hint?: string;
+    icon?: string;
+    letter?: { l: string; c: number };
+    kbd?: string;
+    run: () => unknown;
+  }
+
+  let q = $state('');
+  let index = $state(0);
+  let list: HTMLUListElement | undefined = $state();
+
+  const commands = $derived.by((): Cmd[] => {
+    const out: Cmd[] = [];
+    const ws = app.ws;
+    if (ws) {
+      app.agents.forEach((a, i) =>
+        out.push({ id: `agent:${a.session}`, group: 'Agents', label: `${a.letter} · ${a.name}`, hint: a.summary || a.goal, letter: { l: a.letter, c: a.color }, kbd: `${/Mac/.test(navigator.platform) ? '⌥' : 'Alt '}${i + 1}`, run: () => app.select(a.session) }),
+      );
+      out.push({ id: 'new-agent', group: 'Agents', label: 'New agent', icon: 'plus', kbd: 'Ctrl N', run: () => (app.newAgent = true) });
+      VIEWS.forEach((v) => out.push({ id: `view:${v.id}`, group: 'Go to', label: v.label, icon: 'arrow', kbd: `Ctrl ${v.key}`, run: () => (app.view = v.id) }));
+      const a = app.agent;
+      if (a) {
+        for (const p of ws.playbooks) out.push({ id: `pb:${p.id}`, group: `Playbooks for ${a.letter}`, label: `Playbook “${p.name}” for ${a.letter}`, hint: p.description, icon: 'book', run: () => (app.select(a.session), (app.playbookPreview = p.id)) });
+        for (const sk of ws.skills) out.push({ id: `skill:${sk.id}`, group: `Skills for ${a.letter}`, label: `Load skill “${sk.name}” into ${a.letter}`, hint: sk.description, icon: 'sparkle', run: () => app.loadSkill(a.session, sk.id) });
+        out.push({ id: 'summarize', group: `${a.letter} · ${a.name}`, label: 'Summarize now', icon: 'refresh', run: () => app.run('agent.summarize', { session: a.session }) });
+        out.push({ id: 'interrupt', group: `${a.letter} · ${a.name}`, label: 'Stop the agent', icon: 'stop', kbd: 'Ctrl .', run: () => app.run('agent.interrupt', { session: a.session }) });
+      }
+      out.push({ id: 'seen', group: 'Case', label: 'Mark the catalog as seen', icon: 'check', run: () => app.run('catalog.seen') });
+      out.push({ id: 'skills', group: 'Workspace', label: 'Reload skills and models', icon: 'refresh', run: () => app.run('skills.refresh').then(() => app.refresh()) });
+    }
+    for (const dir of app.settings?.recent ?? []) {
+      if (dir === ws?.dir) continue;
+      out.push({ id: `open:${dir}`, group: 'Open workspace', label: dir.split(/[\\/]/).filter(Boolean).pop() ?? dir, hint: dir, icon: 'folder', run: () => app.openWorkspace(dir) });
+    }
+    if (ws) out.push({ id: 'close', group: 'Workspace', label: 'Close the workspace', icon: 'x', run: () => app.run('workspace.close').then(() => app.refresh()) });
+    out.push({ id: 'settings', group: 'nebula', label: 'Settings', icon: 'settings', kbd: 'Ctrl ,', run: () => (app.settingsOpen = true) });
+    out.push({
+      id: 'theme',
+      group: 'nebula',
+      label: app.settings?.theme === 'light' ? 'Use the dark theme' : 'Use the light theme',
+      icon: 'eye',
+      run: () => app.settings && app.saveSettings({ ...app.settings, theme: app.settings.theme === 'light' ? 'dark' : 'light' }),
+    });
+    return out;
+  });
+
+  function score(c: Cmd, words: string[]): number {
+    const hay = `${c.label} ${c.group} ${c.hint ?? ''}`.toLowerCase();
+    let s = 0;
+    for (const w of words) {
+      const i = hay.indexOf(w);
+      if (i < 0) return -1;
+      s += i === 0 ? 3 : c.label.toLowerCase().includes(w) ? 2 : 1;
+    }
+    return s;
+  }
+
+  const results = $derived.by(() => {
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return commands;
+    return commands
+      .map((c) => ({ c, s: score(c, words) }))
+      .filter((x) => x.s >= 0)
+      .sort((a, b) => b.s - a.s)
+      .map((x) => x.c);
+  });
+
+  $effect(() => {
+    if (app.palette) {
+      q = '';
+      index = 0;
+    }
+  });
+  $effect(() => {
+    void results;
+    if (index >= results.length) index = Math.max(0, results.length - 1);
+  });
+
+  // the words typed, shown in what they matched
+  function mark(label: string): { t: string; hit: boolean }[] {
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return [{ t: label, hit: false }];
+    const hits = new Array(label.length).fill(false);
+    const low = label.toLowerCase();
+    for (const w of words) {
+      const i = low.indexOf(w);
+      if (i >= 0) for (let k = i; k < i + w.length; k++) hits[k] = true;
+    }
+    const out: { t: string; hit: boolean }[] = [];
+    for (let i = 0; i < label.length; i++) {
+      if (out.length && out[out.length - 1].hit === hits[i]) out[out.length - 1].t += label[i];
+      else out.push({ t: label[i], hit: hits[i] });
+    }
+    return out;
+  }
+
+  function go(c: Cmd) {
+    app.palette = false;
+    void c.run();
+  }
+
+  function key(e: KeyboardEvent) {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      index = (index + 1) % Math.max(1, results.length);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      index = (index - 1 + results.length) % Math.max(1, results.length);
+    } else if (e.key === 'Enter' && results[index]) {
+      e.preventDefault();
+      go(results[index]);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      app.palette = false;
+    }
+    queueMicrotask(() => list?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' }));
+  }
+</script>
+
+{#if app.palette}
+  <div class="scrim" transition:fade={{ duration: 120 }} onclick={() => (app.palette = false)} role="presentation"></div>
+  <div class="palette" role="dialog" aria-modal="true" aria-label="Command palette" transition:scale={{ start: 0.98, duration: 150, easing: cubicOut, opacity: 0 }}>
+    <div class="search">
+      <Icon name="search" size={16} />
+      <!-- svelte-ignore a11y_autofocus -->
+      <input bind:value={q} onkeydown={key} placeholder="Search agents, screens, playbooks, workspaces…" autofocus aria-label="Search commands" role="combobox" aria-expanded="true" aria-controls="palette-list" />
+      <kbd>Esc</kbd>
+    </div>
+    <ul id="palette-list" class="scroll" role="listbox" bind:this={list}>
+      {#each results as c, i (c.id)}
+        {#if i === 0 || results[i - 1].group !== c.group}<li class="group label" role="presentation">{c.group}</li>{/if}
+        <li role="option" aria-selected={i === index}>
+          <button class:on={i === index} onclick={() => go(c)} onmouseenter={() => (index = i)} tabindex="-1">
+            {#if c.letter}<AgentBadge letter={c.letter.l} color={c.letter.c} size={20} />{:else}<span class="ic"><Icon name={c.icon ?? 'dot'} size={14} /></span>{/if}
+            <span class="text">
+              <span class="ellipsis">{#each mark(c.label) as part, k (k)}{#if part.hit}<mark>{part.t}</mark>{:else}{part.t}{/if}{/each}</span>
+              {#if c.hint}<span class="hint faint ellipsis">{c.hint}</span>{/if}
+            </span>
+            {#if c.kbd}<kbd>{c.kbd}</kbd>{/if}
+          </button>
+        </li>
+      {:else}
+        <li class="none faint">Nothing matches “{q}”</li>
+      {/each}
+    </ul>
+  </div>
+{/if}
+
+<style>
+  .scrim {
+    position: fixed;
+    inset: 0;
+    background: var(--scrim);
+    backdrop-filter: blur(3px);
+    z-index: 60;
+  }
+  mark {
+    background: none;
+    color: var(--text);
+    font-weight: 600;
+  }
+  button:not(.on) .text > span:first-child {
+    color: var(--text-2);
+  }
+  .palette {
+    position: fixed;
+    left: 50%;
+    top: 14vh;
+    width: min(620px, calc(100vw - 32px));
+    margin-left: calc(min(620px, calc(100vw - 32px)) / -2);
+    z-index: 61;
+    border-radius: var(--radius-xl);
+    background: var(--bg-1);
+    box-shadow: var(--shadow-pop);
+    overflow: hidden;
+  }
+  .search {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 14px;
+    height: 50px;
+    border-bottom: 1px solid var(--line);
+    color: var(--text-3);
+  }
+  input,
+  input:focus-visible {
+    flex: 1;
+    border: 0;
+    outline: none;
+    box-shadow: none;
+    background: transparent;
+    font-size: var(--text-lg);
+    color: var(--text);
+  }
+  ul {
+    list-style: none;
+    margin: 0;
+    padding: 6px;
+    max-height: min(60vh, 460px);
+  }
+  .group {
+    padding: 10px 10px 4px;
+  }
+  button {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding: 7px 10px;
+    border: 0;
+    border-radius: var(--radius);
+    background: transparent;
+    text-align: left;
+    min-width: 0;
+  }
+  button.on {
+    background: var(--bg-3);
+  }
+  .ic {
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    color: var(--text-3);
+  }
+  .text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .hint {
+    font-size: var(--text-sm);
+  }
+  .none {
+    padding: 20px;
+    text-align: center;
+  }
+</style>

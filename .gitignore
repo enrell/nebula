@@ -3,3 +3,10 @@ build-*/
 .cache/
 compile_commands.json
 /dist/
+/app/node_modules/
+/app/**/node_modules/
+/app/src-tauri/gen/
+/app/dist/
+/app/target/
+/app/test-results/
+/app/playwright-report/

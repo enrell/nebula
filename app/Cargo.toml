@@ -1,0 +1,33 @@
+[workspace]
+resolver = "2"
+members = ["core", "src-tauri"]
+# the desktop app needs WebKitGTK to build: `cargo build` alone builds the core
+default-members = ["core"]
+
+[workspace.package]
+version = "0.7.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/enrell/nebula"
+
+[workspace.dependencies]
+anyhow = "1"
+axum = { version = "0.8", features = ["ws"] }
+base64 = "0.22"
+bytes = "1"
+futures-util = "0.3"
+parking_lot = "0.12"
+rand = "0.9"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true

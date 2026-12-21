@@ -1,0 +1,394 @@
+//! The opencode v2 server nebula drives: one it starts itself (a private `opencode serve` with its own password), or
+//! one already running that the settings point at. Everything nebula does with agents goes through this HTTP API.
+
+use anyhow::{anyhow, bail, Context, Result};
+use futures_util::StreamExt;
+use rand::RngCore;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::process::{Child, Command};
+use tokio::sync::mpsc;
+
+/// How to reach opencode: start it (the command, e.g. `["opencode"]` or `["wsl.exe", "-e", "opencode"]`) or attach to
+/// a server that is already running.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "mode", rename_all = "lowercase")]
+pub enum Launch {
+    Spawn {
+        command: Vec<String>,
+        #[serde(default)]
+        env: Vec<(String, String)>,
+    },
+    Attach {
+        url: String,
+        #[serde(default)]
+        password: String,
+    },
+}
+
+impl Default for Launch {
+    fn default() -> Self {
+        Launch::Spawn { command: vec!["opencode".into()], env: vec![] }
+    }
+}
+
+/// The most pages of messages a timeline loads (200 each)
+pub const MESSAGE_PAGES: usize = 25;
+
+/// A connection to one opencode server
+#[derive(Clone)]
+pub struct Client {
+    base: String,
+    password: String,
+    http: reqwest::Client,
+}
+
+/// The process of a server nebula started; stopping it ends the server
+pub struct Server {
+    pub client: Client,
+    pub version: String,
+    child: Option<Child>,
+}
+
+impl Server {
+    /// Starts or attaches to a server for `dir`. `config` is opencode configuration nebula adds (its MCP server), passed
+    /// as OPENCODE_CONFIG_CONTENT so the user's own files stay as they are.
+    pub async fn start(launch: &Launch, dir: &Path, config: &Value) -> Result<Server> {
+        match launch {
+            Launch::Attach { url, password } => {
+                let client = Client::new(url, password)?;
+                let version = client.info().await.with_context(|| format!("no opencode server answers at {url}"))?.version;
+                Ok(Server { client, version, child: None })
+            }
+            Launch::Spawn { command, env } => {
+                let (program, args) = command.split_first().ok_or_else(|| anyhow!("the opencode command is empty"))?;
+                let password = random_token();
+                let port = free_port()?;
+                let mut cmd = Command::new(program);
+                cmd.args(args)
+                    .args(["serve", "--hostname", "127.0.0.1", "--port", &port.to_string()])
+                    .current_dir(dir)
+                    .env("OPENCODE_SERVER_PASSWORD", &password)
+                    .env("OPENCODE_CONFIG_CONTENT", config.to_string())
+                    .env("OPENCODE_CLIENT", "nebula")
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .kill_on_drop(true);
+                for (k, v) in env {
+                    cmd.env(k, v);
+                }
+                let mut child = cmd.spawn().with_context(|| format!("cannot start {program}: is opencode installed?"))?;
+                // what the server says while it starts, for the error if it never answers
+                let log = std::sync::Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+                for out in [child.stdout.take().map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Send + Unpin>), child.stderr.take().map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Send + Unpin>)].into_iter().flatten() {
+                    let log = log.clone();
+                    tokio::spawn(async move {
+                        let mut lines = BufReader::new(out).lines();
+                        while let Ok(Some(line)) = lines.next_line().await {
+                            tracing::debug!(target: "opencode", "{line}");
+                            let mut l = log.lock();
+                            if l.len() < 40 {
+                                l.push(line);
+                            }
+                        }
+                    });
+                }
+                let client = Client::new(&format!("http://127.0.0.1:{port}"), &password)?;
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+                loop {
+                    if let Some(status) = child.try_wait()? {
+                        bail!("opencode exited ({status}) before it answered: {}", log.lock().join(" / "));
+                    }
+                    if let Ok(info) = client.info().await {
+                        return Ok(Server { client, version: info.version, child: Some(child) });
+                    }
+                    if tokio::time::Instant::now() > deadline {
+                        let _ = child.kill().await;
+                        bail!("opencode did not answer within 30 s: {}", log.lock().join(" / "));
+                    }
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                }
+            }
+        }
+    }
+
+    pub async fn stop(&mut self) {
+        if let Some(mut c) = self.child.take() {
+            let _ = c.kill().await;
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Info {
+    pub version: String,
+}
+
+fn random_token() -> String {
+    let mut b = [0u8; 24];
+    rand::rng().fill_bytes(&mut b);
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn free_port() -> Result<u16> {
+    let l = std::net::TcpListener::bind("127.0.0.1:0")?;
+    Ok(l.local_addr()?.port())
+}
+
+impl Client {
+    pub fn new(base: &str, password: &str) -> Result<Client> {
+        let http = reqwest::Client::builder().connect_timeout(Duration::from_secs(5)).build()?;
+        Ok(Client { base: base.trim_end_matches('/').to_string(), password: password.to_string(), http })
+    }
+
+    pub fn base(&self) -> &str {
+        &self.base
+    }
+
+    fn req(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+        let r = self.http.request(method, format!("{}{}", self.base, path));
+        if self.password.is_empty() {
+            r
+        } else {
+            r.basic_auth("opencode", Some(&self.password))
+        }
+    }
+
+    async fn send(&self, r: reqwest::RequestBuilder, what: &str) -> Result<Value> {
+        let resp = r.timeout(Duration::from_secs(120)).send().await.with_context(|| format!("{what}: opencode does not answer"))?;
+        let status = resp.status();
+        let body = resp.bytes().await?;
+        let v: Value = if body.is_empty() { Value::Null } else { serde_json::from_slice(&body).unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&body).into_owned())) };
+        if !status.is_success() {
+            let msg = v.get("message").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| v.to_string());
+            bail!("{what}: opencode answered {status}: {msg}");
+        }
+        Ok(v)
+    }
+
+    pub async fn get(&self, path: &str) -> Result<Value> {
+        self.send(self.req(reqwest::Method::GET, path), path).await
+    }
+
+    pub async fn post(&self, path: &str, body: &Value) -> Result<Value> {
+        self.send(self.req(reqwest::Method::POST, path).json(body), path).await
+    }
+
+    pub async fn put(&self, path: &str, body: &Value) -> Result<Value> {
+        self.send(self.req(reqwest::Method::PUT, path).json(body), path).await
+    }
+
+    pub async fn patch(&self, path: &str, body: &Value) -> Result<Value> {
+        self.send(self.req(reqwest::Method::PATCH, path).json(body), path).await
+    }
+
+    pub async fn info(&self) -> Result<Info> {
+        let v = self.send(self.req(reqwest::Method::GET, "/api/info").timeout(Duration::from_secs(3)), "/api/info").await?;
+        Ok(serde_json::from_value(v)?)
+    }
+
+    fn data(v: Value) -> Value {
+        match v {
+            Value::Object(mut m) if m.contains_key("data") => m.remove("data").unwrap_or(Value::Null),
+            other => other,
+        }
+    }
+
+    pub async fn create_session(&self, dir: &Path, model: Option<&ModelRef>, metadata: Value) -> Result<Value> {
+        let mut body = json!({ "location": { "directory": dir.to_string_lossy() }, "metadata": metadata });
+        if let Some(m) = model {
+            body["model"] = serde_json::to_value(m)?;
+        }
+        Ok(Self::data(self.post("/api/session", &body).await?))
+    }
+
+    pub async fn session(&self, id: &str) -> Result<Value> {
+        Ok(Self::data(self.get(&format!("/api/session/{id}")).await?))
+    }
+
+    pub async fn sessions(&self, dir: &Path) -> Result<Vec<Value>> {
+        let q = enc(&dir.to_string_lossy());
+        let v = Self::data(self.get(&format!("/api/session?directory={q}&limit=200")).await?);
+        Ok(v.as_array().cloned().unwrap_or_default())
+    }
+
+    /// A session's messages, oldest first, page by page (at most `MESSAGE_PAGES` pages of 200)
+    pub async fn messages(&self, id: &str) -> Result<Vec<Value>> {
+        let mut out = vec![];
+        let mut page = self.get(&format!("/api/session/{id}/message?limit=200&order=asc")).await?;
+        for _ in 0..MESSAGE_PAGES {
+            out.extend(page.get("data").and_then(Value::as_array).cloned().unwrap_or_default());
+            match page.pointer("/cursor/next").and_then(Value::as_str) {
+                Some(c) if !c.is_empty() => page = self.get(&format!("/api/session/{id}/message?limit=200&cursor={}", enc(c))).await?,
+                _ => break,
+            }
+        }
+        Ok(out)
+    }
+
+    /// Messages sent but not yet taken by the session (it was busy, or its model did not answer)
+    pub async fn inbox(&self, id: &str) -> Result<Vec<Value>> {
+        let v = Self::data(self.get(&format!("/api/session/{id}/inbox")).await?);
+        Ok(v.as_array().cloned().unwrap_or_default())
+    }
+
+    pub async fn prompt(&self, id: &str, text: &str, skills: &[String]) -> Result<Value> {
+        let skills: Vec<Value> = skills.iter().map(|s| json!({ "id": s })).collect();
+        Ok(Self::data(self.post(&format!("/api/session/{id}/prompt"), &json!({ "text": text, "skills": skills })).await?))
+    }
+
+    /// Text added to a session as context (another agent's findings, the case's catalog): the agent sees it, the
+    /// conversation shows it as context, not as the examiner's words
+    pub async fn synthetic(&self, id: &str, text: &str, description: &str) -> Result<Value> {
+        Ok(Self::data(self.post(&format!("/api/session/{id}/synthetic"), &json!({ "text": text, "description": description, "delivery": "queue" })).await?))
+    }
+
+    pub async fn set_instruction(&self, id: &str, key: &str, value: &str) -> Result<()> {
+        self.put(&format!("/api/experimental/session/{id}/instructions/entries/{}", enc(key)), &json!({ "value": value })).await?;
+        Ok(())
+    }
+
+    pub async fn activate_skill(&self, id: &str, skill: &str) -> Result<()> {
+        self.post(&format!("/api/experimental/session/{id}/skill"), &json!({ "id": skill })).await?;
+        Ok(())
+    }
+
+    pub async fn interrupt(&self, id: &str) -> Result<()> {
+        self.post(&format!("/api/session/{id}/interrupt"), &json!({})).await?;
+        Ok(())
+    }
+
+    pub async fn set_model(&self, id: &str, model: &ModelRef) -> Result<()> {
+        self.post(&format!("/api/session/{id}/model"), &json!({ "model": model })).await?;
+        Ok(())
+    }
+
+    pub async fn rename(&self, id: &str, title: &str) -> Result<()> {
+        self.patch(&format!("/api/session/{id}"), &json!({ "title": title })).await?;
+        Ok(())
+    }
+
+    pub async fn reply_permission(&self, id: &str, request: &str, decision: &str) -> Result<()> {
+        self.post(&format!("/api/session/{id}/permission/{request}/reply"), &json!({ "decision": decision })).await?;
+        Ok(())
+    }
+
+    /// Text the session's model writes from the session's context, outside the conversation
+    pub async fn generate(&self, id: &str, prompt: &str) -> Result<String> {
+        let v = Self::data(self.post(&format!("/api/session/{id}/generate"), &json!({ "prompt": prompt })).await?);
+        Ok(v.get("text").and_then(Value::as_str).unwrap_or_default().to_string())
+    }
+
+    pub async fn diff(&self, id: &str) -> Result<Vec<Value>> {
+        let v = Self::data(self.get(&format!("/api/session/{id}/diff")).await?);
+        Ok(v.as_array().cloned().unwrap_or_default())
+    }
+
+    pub async fn skills(&self, dir: &Path) -> Result<Vec<Value>> {
+        let v = Self::data(self.get(&format!("/api/skill?directory={}", enc(&dir.to_string_lossy()))).await?);
+        Ok(v.as_array().cloned().unwrap_or_default())
+    }
+
+    pub async fn models(&self, dir: &Path) -> Result<Vec<Value>> {
+        let v = Self::data(self.get(&format!("/api/model?directory={}", enc(&dir.to_string_lossy()))).await?);
+        Ok(v.as_array().cloned().unwrap_or_default())
+    }
+
+    pub async fn default_model(&self, dir: &Path) -> Result<Value> {
+        Ok(Self::data(self.get(&format!("/api/model/default?directory={}", enc(&dir.to_string_lossy()))).await?))
+    }
+
+    /// The server's events, one JSON value each, until the connection ends
+    pub async fn events(&self, tx: mpsc::Sender<Value>) -> Result<()> {
+        let resp = self.req(reqwest::Method::GET, "/api/event").header("accept", "text/event-stream").send().await?;
+        if !resp.status().is_success() {
+            bail!("the event stream answered {}", resp.status());
+        }
+        let mut stream = resp.bytes_stream();
+        let mut buf = String::new();
+        while let Some(chunk) = stream.next().await {
+            buf.push_str(&String::from_utf8_lossy(&chunk?));
+            while let Some(end) = buf.find("\n\n") {
+                let block: String = buf.drain(..end + 2).collect();
+                if let Some(v) = parse_sse(&block) {
+                    if tx.send(v).await.is_err() {
+                        return Ok(());
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// One server-sent event's data, as JSON (`data:` lines joined)
+pub fn parse_sse(block: &str) -> Option<Value> {
+    let data: Vec<&str> = block.lines().filter_map(|l| l.strip_prefix("data:")).map(|l| l.strip_prefix(' ').unwrap_or(l)).collect();
+    if data.is_empty() {
+        return None;
+    }
+    serde_json::from_str(&data.join("\n")).ok()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelRef {
+    pub id: String,
+    #[serde(rename = "providerID")]
+    pub provider_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub variant: Option<String>,
+}
+
+pub fn enc(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// The opencode a test or a benchmark uses: $NEBULA_OPENCODE, else the one on PATH
+pub fn opencode_from_env() -> Vec<String> {
+    std::env::var("NEBULA_OPENCODE").ok().filter(|s| !s.is_empty()).map(|s| s.split_whitespace().map(str::to_string).collect()).unwrap_or_else(|| vec!["opencode".into()])
+}
+
+pub fn workspace_dir(dir: &Path) -> PathBuf {
+    std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sse_blocks() {
+        assert_eq!(parse_sse("event: x\ndata: {\"a\":1}\n\n"), Some(json!({"a": 1})));
+        assert_eq!(parse_sse("data:{\"a\":\ndata: 2}\n\n"), Some(json!({"a": 2})));
+        assert_eq!(parse_sse(": keep-alive\n\n"), None);
+        assert_eq!(parse_sse("data: not json\n\n"), None);
+    }
+
+    #[test]
+    fn query_encoding() {
+        assert_eq!(enc("/home/u/a b"), "%2Fhome%2Fu%2Fa%20b");
+        assert_eq!(enc("C:\\x"), "C%3A%5Cx");
+    }
+
+    #[test]
+    fn launch_shapes() {
+        let s: Launch = serde_json::from_value(json!({"mode": "spawn", "command": ["wsl.exe", "-e", "opencode"]})).unwrap();
+        assert_eq!(s, Launch::Spawn { command: vec!["wsl.exe".into(), "-e".into(), "opencode".into()], env: vec![] });
+        let a: Launch = serde_json::from_value(json!({"mode": "attach", "url": "http://127.0.0.1:4096"})).unwrap();
+        assert_eq!(a, Launch::Attach { url: "http://127.0.0.1:4096".into(), password: String::new() });
+    }
+}

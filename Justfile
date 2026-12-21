@@ -185,3 +185,38 @@ system-uninstall:
 # Remove build directories
 clean:
     rm -rf {{build_dir}} {{dev_dir}} build-pkg
+
+# --- The desktop app (app/: Tauri 2, a Rust core around opencode, Svelte UI). Needs bun and Rust; the window needs
+# WebKitGTK 4.1 on Linux (webkit2gtk-4.1) and WebView2 on Windows.
+
+# The UI in your browser against a throw-away core: `just app-dev ~/cases/lume` (opencode from PATH, its own state)
+app-dev WORKSPACE="":
+    cd app && bun install --frozen-lockfile && bun run build && cargo build -p nebula-core
+    cd app && NEBULA_CONFIG_DIR=$(mktemp -d) ./target/debug/nebula-core serve --ui dist {{ if WORKSPACE != "" { "--workspace " + WORKSPACE } else { "" } }}
+
+# The desktop window, with the UI reloading from Vite
+app-window:
+    cd app && bun install --frozen-lockfile && bunx tauri dev
+
+# The desktop app's release build and bundles (app/target/release/bundle)
+app-build:
+    cd app && bun install --frozen-lockfile && bunx tauri build
+
+# The app's checks: core unit tests, UI unit tests, type check, then the whole UI end to end (fake opencode)
+app-test:
+    cd app && bun install --frozen-lockfile && cargo test -p nebula-core && bun run test && bun run check
+    cd app && bun run build && cargo build -p nebula-core && bunx playwright test app
+
+# The harness against a real opencode with a real model (spends that model's tokens):
+# just app-model-test ~/.bun/bin/opencode opencode/deepseek-v4.1-flash-free
+app-model-test OPENCODE MODEL:
+    cd app && NEBULA_TEST_OPENCODE={{OPENCODE}} cargo test -p nebula-core --test opencode_live -- --nocapture
+    cd app && NEBULA_TEST_OPENCODE={{OPENCODE}} NEBULA_TEST_MODEL={{MODEL}} cargo test -p nebula-core --test model_live -- --nocapture
+
+# The core's own speed: event reduction, catalog writes and loads
+app-bench:
+    cd app && cargo test --release -p nebula-core --test bench -- --ignored --nocapture
+
+# Screenshots of every screen (light theme included) into DIR
+app-shots DIR="/tmp/nebula-shots":
+    cd app && bun run build && cargo build -p nebula-core && SHOTS={{DIR}} bunx playwright test shots

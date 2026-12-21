@@ -1,0 +1,270 @@
+//! What nebula keeps about a workspace besides opencode's own sessions (`<workspace>/.nebula/app/state.json`): which
+//! sessions are its agents and how the examiner named them, what each one is doing (its summary and live entries),
+//! the playbook it follows, and what the examiner already reviewed. And the app's settings, kept per user.
+
+use crate::catalog::write_atomic;
+use crate::opencode::Launch;
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+pub const MAX_AGENTS: usize = 8;
+pub const LIVE_KEEP: usize = 24;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Live {
+    pub text: String,
+    /// trying | failed | ok | blocked | note
+    pub state: String,
+    pub time: f64,
+    /// agent (written by the agent itself, through nebula_live) or summary (nebula's reading of the session)
+    #[serde(default)]
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Step {
+    pub text: String,
+    /// todo | now | done | blocked
+    pub state: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybookRun {
+    pub id: String,
+    pub name: String,
+    pub steps: Vec<Step>,
+    pub started: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Agent {
+    pub session: String,
+    pub letter: String,
+    pub name: String,
+    #[serde(default)]
+    pub goal: String,
+    /// index into the UI's palette, fixed for the agent's life
+    #[serde(default)]
+    pub color: usize,
+    pub created: f64,
+    /// skills sent with every message to this agent
+    #[serde(default)]
+    pub skills: Vec<String>,
+    /// two or three sentences on what it is doing now, written by its own model
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub summary_at: f64,
+    #[serde(default)]
+    pub live: Vec<Live>,
+    #[serde(default)]
+    pub playbook: Option<PlaybookRun>,
+    #[serde(default)]
+    pub archived: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceState {
+    #[serde(default)]
+    pub agents: Vec<Agent>,
+    /// session -> file -> hash of the patch the examiner marked reviewed
+    #[serde(default)]
+    pub reviewed: BTreeMap<String, BTreeMap<String, String>>,
+    /// catalog entry ("kind/key") -> the revision the examiner last saw
+    #[serde(default)]
+    pub seen: BTreeMap<String, u64>,
+}
+
+impl WorkspaceState {
+    pub fn path(dir: &Path) -> PathBuf {
+        dir.join(".nebula/app/state.json")
+    }
+
+    pub fn load(dir: &Path) -> WorkspaceState {
+        std::fs::read(Self::path(dir)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+
+    pub fn save(&self, dir: &Path) -> Result<()> {
+        write_atomic(&Self::path(dir), &serde_json::to_vec_pretty(self)?)
+    }
+
+    pub fn agent(&self, session: &str) -> Option<&Agent> {
+        self.agents.iter().find(|a| a.session == session)
+    }
+
+    pub fn agent_mut(&mut self, session: &str) -> Option<&mut Agent> {
+        self.agents.iter_mut().find(|a| a.session == session)
+    }
+
+    /// The first letter no open agent uses, A to Z
+    /// A letter no agent of this workspace ever had, archived ones included: the Case and the requests name their author
+    /// by letter, so a new agent never inherits an old one's records. After Z, the letter of the oldest archived agent.
+    pub fn next_letter(&self) -> String {
+        ('A'..='Z')
+            .map(|c| c.to_string())
+            .find(|l| !self.agents.iter().any(|a| &a.letter == l))
+            .or_else(|| self.agents.iter().filter(|a| a.archived).min_by(|a, b| a.created.total_cmp(&b.created)).map(|a| a.letter.clone()))
+            .unwrap_or_else(|| "Z".into())
+    }
+
+    /// The palette slot used least by open agents, so two agents side by side never share a color
+    pub fn next_color(&self, palette: usize) -> usize {
+        (0..palette).min_by_key(|i| self.agents.iter().filter(|a| !a.archived && a.color == *i).count()).unwrap_or(0)
+    }
+
+    pub fn open_agents(&self) -> usize {
+        self.agents.iter().filter(|a| !a.archived).count()
+    }
+}
+
+impl Agent {
+    pub fn push_live(&mut self, l: Live) {
+        // the same text again (an agent repeating itself) updates the entry instead of adding one
+        if let Some(last) = self.live.iter_mut().rev().take(3).find(|x| x.text == l.text) {
+            *last = l;
+        } else {
+            self.live.push(l);
+        }
+        let n = self.live.len();
+        if n > LIVE_KEEP {
+            self.live.drain(..n - LIVE_KEEP);
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    #[serde(default)]
+    pub opencode: Launch,
+    /// nebula asks each agent's model for a short summary of what it is doing (a small extra request after a step)
+    #[serde(default = "yes")]
+    pub summaries: bool,
+    #[serde(default)]
+    pub recent: Vec<String>,
+    /// dark | light | system
+    #[serde(default = "dark")]
+    pub theme: String,
+    /// the model a new agent starts with ("" = opencode's default)
+    #[serde(default)]
+    pub default_model: String,
+}
+
+fn yes() -> bool {
+    true
+}
+fn dark() -> String {
+    "dark".into()
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings { opencode: Launch::default(), summaries: true, recent: vec![], theme: dark(), default_model: String::new() }
+    }
+}
+
+/// nebula's folder of settings: $NEBULA_CONFIG_DIR, else %APPDATA%\nebula on Windows, else $XDG_CONFIG_HOME/nebula or
+/// ~/.config/nebula
+pub fn config_dir() -> PathBuf {
+    if let Some(d) = std::env::var_os("NEBULA_CONFIG_DIR").filter(|d| !d.is_empty()) {
+        return PathBuf::from(d);
+    }
+    if cfg!(windows) {
+        if let Some(a) = std::env::var_os("APPDATA") {
+            return PathBuf::from(a).join("nebula");
+        }
+    }
+    if let Some(x) = std::env::var_os("XDG_CONFIG_HOME").filter(|d| !d.is_empty()) {
+        return PathBuf::from(x).join("nebula");
+    }
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_default();
+    home.join(".config/nebula")
+}
+
+impl Settings {
+    pub fn path() -> PathBuf {
+        config_dir().join("app.json")
+    }
+
+    pub fn load() -> Settings {
+        std::fs::read(Self::path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+
+    pub fn save(&self) -> Result<()> {
+        write_atomic(&Self::path(), &serde_json::to_vec_pretty(self)?)
+    }
+
+    pub fn remember(&mut self, dir: &Path) {
+        let d = dir.to_string_lossy().to_string();
+        self.recent.retain(|x| x != &d);
+        self.recent.insert(0, d);
+        self.recent.truncate(12);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn agent(letter: &str, color: usize, archived: bool) -> Agent {
+        Agent { session: format!("ses_{letter}"), letter: letter.into(), name: letter.into(), color, archived, ..Default::default() }
+    }
+
+    #[test]
+    fn letters_and_colors() {
+        let mut s = WorkspaceState::default();
+        assert_eq!(s.next_letter(), "A");
+        s.agents.push(agent("A", 0, false));
+        s.agents.push(agent("B", 1, false));
+        assert_eq!(s.next_letter(), "C");
+        assert_eq!(s.next_color(6), 2);
+        s.agents[0].archived = true;
+        assert_eq!(s.next_letter(), "C", "an archived agent's letter is not given again");
+        assert_eq!(s.next_color(6), 0);
+        assert_eq!(s.open_agents(), 1);
+    }
+
+    #[test]
+    fn live_entries() {
+        let mut a = agent("A", 0, false);
+        for i in 0..30 {
+            a.push_live(Live { text: format!("try {i}"), state: "trying".into(), time: i as f64, source: "agent".into() });
+        }
+        assert_eq!(a.live.len(), LIVE_KEEP);
+        assert_eq!(a.live.last().unwrap().text, "try 29");
+        a.push_live(Live { text: "try 28".into(), state: "ok".into(), time: 99.0, source: "agent".into() });
+        assert_eq!(a.live.len(), LIVE_KEEP);
+        assert_eq!(a.live[LIVE_KEEP - 2].state, "ok");
+    }
+
+    #[test]
+    fn state_and_settings_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = WorkspaceState::default();
+        s.agents.push(agent("A", 3, false));
+        s.reviewed.entry("ses_A".into()).or_default().insert("a.rs".into(), "h".into());
+        s.save(dir.path()).unwrap();
+        let back = WorkspaceState::load(dir.path());
+        assert_eq!(back.agents, s.agents);
+        assert_eq!(back.reviewed["ses_A"]["a.rs"], "h");
+
+        let mut st: Settings = serde_json::from_str("{}").unwrap();
+        assert!(st.summaries);
+        assert_eq!(st.opencode, Launch::default());
+        for i in 0..15 {
+            st.remember(Path::new(&format!("/w{i}")));
+        }
+        st.remember(Path::new("/w3"));
+        assert_eq!(st.recent.len(), 12);
+        assert_eq!(st.recent[0], "/w3");
+    }
+}

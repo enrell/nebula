@@ -1,0 +1,200 @@
+//! nebula's MCP server, which the agents' opencode reaches over HTTP (a JSON-RPC POST per call, answered with JSON). Its
+//! tools are how an agent keeps the examiner informed: the live panel, the case catalog, the playbook's progress, and
+//! what the other agents of the workspace are doing. opencode names the calling session in `_meta`.
+
+use serde_json::{json, Map, Value};
+
+pub const SESSION_META: &str = "ai.opencode/sessionID";
+
+/// What the tools act on (the harness)
+pub trait Host: Send + Sync {
+    fn live(&self, session: &str, text: &str, state: &str) -> Result<String, String>;
+    fn catalog_put(&self, session: &str, kind: &str, key: &str, fields: Map<String, Value>) -> Result<String, String>;
+    fn catalog_text(&self, kind: Option<&str>) -> String;
+    fn playbook_step(&self, session: &str, step: usize, state: &str, note: &str) -> Result<String, String>;
+    fn agents_text(&self, session: &str) -> String;
+}
+
+pub fn tools() -> Value {
+    let kinds: Vec<Value> = crate::catalog::KINDS.iter().map(|(k, _)| json!(k)).collect();
+    let kind_help: Vec<String> = crate::catalog::KINDS.iter().map(|(k, h)| format!("{k}: {h}")).collect();
+    json!([
+        {
+            "name": "nebula_live",
+            "description": "Tell the examiner, on nebula's live panel, what you are trying right now and how it went. Call it when you start an attempt (state trying) and when it ends (ok, failed or blocked), in one short concrete line in the examiner's language: name the endpoint, file, function or value. It is how the examiner follows several agents at once without reading every conversation.",
+            "inputSchema": {"type": "object", "properties": {
+                "text": {"type": "string", "description": "one line, at most 200 characters"},
+                "state": {"type": "string", "enum": ["trying", "ok", "failed", "blocked", "note"]}
+            }, "required": ["text", "state"]}
+        },
+        {
+            "name": "nebula_catalog_put",
+            "description": format!("Record in the case catalog something that stays true and that the investigation keeps using: the source of truth every agent of this workspace and the examiner read. Add or update an entry by kind and key (the same key updates it; a field set to null removes it). Record values as they are (the examiner's own workspace). Kinds:\n{}", kind_help.join("\n")),
+            "inputSchema": {"type": "object", "properties": {
+                "kind": {"type": "string", "enum": kinds},
+                "key": {"type": "string", "description": "a short name that stays the same across updates: \"refresh\", \"access_token\", \"x-device-sig\""},
+                "fields": {"type": "object", "description": "the entry's fields, as the kind describes"}
+            }, "required": ["kind", "key", "fields"]}
+        },
+        {
+            "name": "nebula_catalog",
+            "description": "Read the case catalog (what the agents recorded): credentials, tokens, protections, cryptography, routes, requests, hypotheses, measurements and notes. Read it before you look for something another agent may already have found.",
+            "inputSchema": {"type": "object", "properties": {"kind": {"type": "string", "enum": kinds}}}
+        },
+        {
+            "name": "nebula_playbook_step",
+            "description": "Mark a step of the playbook the examiner started with you: its number (from 1) and its state. now when you start it, done when it is finished, blocked when you need the examiner.",
+            "inputSchema": {"type": "object", "properties": {
+                "step": {"type": "integer", "minimum": 1},
+                "state": {"type": "string", "enum": ["now", "done", "blocked"]},
+                "note": {"type": "string"}
+            }, "required": ["step", "state"]}
+        },
+        {
+            "name": "nebula_agents",
+            "description": "What the other agents of this workspace are working on: each one's goal and what it is doing now. Read it before starting on something another agent may own.",
+            "inputSchema": {"type": "object", "properties": {}}
+        }
+    ])
+}
+
+fn text(t: impl Into<String>, error: bool) -> Value {
+    let mut v = json!({"content": [{"type": "text", "text": t.into()}]});
+    if error {
+        v["isError"] = json!(true);
+    }
+    v
+}
+
+fn call(host: &dyn Host, name: &str, args: &Value, session: &str) -> Value {
+    let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or_default();
+    let needs_session = name != "nebula_catalog";
+    if needs_session && session.is_empty() {
+        return text("nebula cannot tell which session is calling: this tool works only for agents nebula started", true);
+    }
+    let r = match name {
+        "nebula_live" => {
+            let t = s("text").trim();
+            if t.is_empty() {
+                Err("text is empty".to_string())
+            } else {
+                host.live(session, &t.chars().take(240).collect::<String>(), s("state"))
+            }
+        }
+        "nebula_catalog_put" => match args.get("fields") {
+            Some(Value::Object(f)) => host.catalog_put(session, s("kind"), s("key"), f.clone()),
+            _ => Err("fields must be an object".to_string()),
+        },
+        "nebula_catalog" => Ok(host.catalog_text(args.get("kind").and_then(Value::as_str))),
+        "nebula_playbook_step" => {
+            let step = args.get("step").and_then(Value::as_u64).unwrap_or(0) as usize;
+            host.playbook_step(session, step, s("state"), s("note"))
+        }
+        "nebula_agents" => Ok(host.agents_text(session)),
+        _ => Err(format!("no tool {name}")),
+    };
+    match r {
+        Ok(t) => text(t, false),
+        Err(e) => text(e, true),
+    }
+}
+
+/// Answers one JSON-RPC message; None for a notification (no id)
+pub fn handle(host: &dyn Host, msg: &Value) -> Option<Value> {
+    let id = msg.get("id").cloned()?;
+    let method = msg.get("method").and_then(Value::as_str).unwrap_or_default();
+    let params = msg.get("params").cloned().unwrap_or_default();
+    let result = match method {
+        "initialize" => Ok(json!({
+            "protocolVersion": params.get("protocolVersion").and_then(Value::as_str).unwrap_or("2025-06-18"),
+            "capabilities": {"tools": {"listChanged": false}},
+            "serverInfo": {"name": "nebula", "version": env!("CARGO_PKG_VERSION")},
+            "instructions": "nebula is the examiner's workspace. Keep the examiner informed with nebula_live, record what stays true in the case catalog with nebula_catalog_put, and read the catalog and the other agents before duplicating their work."
+        })),
+        "ping" => Ok(json!({})),
+        "tools/list" => Ok(json!({"tools": tools()})),
+        "tools/call" => {
+            let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
+            let args = params.get("arguments").cloned().unwrap_or(json!({}));
+            let session = params.pointer("/_meta").and_then(|m| m.get(SESSION_META)).and_then(Value::as_str).unwrap_or_default();
+            Ok(call(host, name, &args, session))
+        }
+        _ => Err(json!({"code": -32601, "message": format!("method not found: {method}")})),
+    };
+    Some(match result {
+        Ok(r) => json!({"jsonrpc": "2.0", "id": id, "result": r}),
+        Err(e) => json!({"jsonrpc": "2.0", "id": id, "error": e}),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use parking_lot::Mutex;
+
+    #[derive(Default)]
+    struct Fake {
+        calls: Mutex<Vec<String>>,
+    }
+
+    impl Host for Fake {
+        fn live(&self, session: &str, text: &str, state: &str) -> Result<String, String> {
+            self.calls.lock().push(format!("live {session} {text} {state}"));
+            Ok("shown".into())
+        }
+        fn catalog_put(&self, session: &str, kind: &str, key: &str, fields: Map<String, Value>) -> Result<String, String> {
+            self.calls.lock().push(format!("put {session} {kind} {key} {}", Value::Object(fields)));
+            Ok("recorded".into())
+        }
+        fn catalog_text(&self, kind: Option<&str>) -> String {
+            format!("catalog {kind:?}")
+        }
+        fn playbook_step(&self, _: &str, step: usize, state: &str, _: &str) -> Result<String, String> {
+            if step == 0 {
+                Err("no step 0".into())
+            } else {
+                Ok(format!("step {step} {state}"))
+            }
+        }
+        fn agents_text(&self, session: &str) -> String {
+            format!("agents but {session}")
+        }
+    }
+
+    fn call_tool(h: &Fake, name: &str, args: Value, session: Option<&str>) -> Value {
+        let mut p = json!({"name": name, "arguments": args});
+        if let Some(s) = session {
+            p["_meta"] = json!({SESSION_META: s});
+        }
+        handle(h, &json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": p})).unwrap()["result"].clone()
+    }
+
+    #[test]
+    fn protocol() {
+        let h = Fake::default();
+        let init = handle(&h, &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}})).unwrap();
+        assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
+        assert!(handle(&h, &json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).is_none());
+        let list = handle(&h, &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})).unwrap();
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 5);
+        let bad = handle(&h, &json!({"jsonrpc": "2.0", "id": 3, "method": "nope"})).unwrap();
+        assert_eq!(bad["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn tools_need_the_session() {
+        let h = Fake::default();
+        let r = call_tool(&h, "nebula_live", json!({"text": "x", "state": "trying"}), None);
+        assert_eq!(r["isError"], true);
+        assert_eq!(call_tool(&h, "nebula_catalog", json!({"kind": "route"}), None)["content"][0]["text"], "catalog Some(\"route\")");
+        let r = call_tool(&h, "nebula_live", json!({"text": "  refresh sem header ", "state": "failed"}), Some("ses_1"));
+        assert_eq!(r["content"][0]["text"], "shown");
+        assert_eq!(h.calls.lock()[0], "live ses_1 refresh sem header failed");
+        assert_eq!(call_tool(&h, "nebula_catalog_put", json!({"kind": "route", "key": "k", "fields": "nope"}), Some("s"))["isError"], true);
+        call_tool(&h, "nebula_catalog_put", json!({"kind": "route", "key": "k", "fields": {"path": "/a"}}), Some("s"));
+        assert!(h.calls.lock()[1].starts_with("put s route k"));
+        assert_eq!(call_tool(&h, "nebula_playbook_step", json!({"step": 0, "state": "done"}), Some("s"))["isError"], true);
+        assert_eq!(call_tool(&h, "nebula_agents", json!({}), Some("s"))["content"][0]["text"], "agents but s");
+        assert_eq!(call_tool(&h, "nope", json!({}), Some("s"))["isError"], true);
+    }
+}

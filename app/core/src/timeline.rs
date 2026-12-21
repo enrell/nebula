@@ -1,0 +1,604 @@
+//! An agent's conversation as the UI shows it: the examiner's messages, the agent's text and reasoning, each tool call
+//! with what it was given and what came back, context added from elsewhere. Built from a session's stored messages,
+//! then kept current from the server's events, which arrive in small pieces (text deltas, tool input, tool results).
+
+use serde::Serialize;
+use serde_json::Value;
+use std::collections::HashMap;
+
+/// The most of a tool's output the timeline keeps; the rest is a click away in opencode's own session
+pub const OUTPUT_LIMIT: usize = 12_000;
+
+#[derive(Debug, Clone, Serialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Item {
+    pub id: String,
+    /// user | text | reasoning | tool | context | skill | shell | error | notice
+    pub kind: String,
+    pub time: f64,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// for a tool or a shell command: streaming | running | completed | error
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    /// a tool's one-line description: the command, the file, the pattern, the URL
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub streaming: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ended: Option<f64>,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// A change the UI applies: a whole item (new or changed), or text appended to one
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(tag = "op", rename_all = "camelCase")]
+pub enum Change {
+    Upsert { item: Item },
+    Append { id: String, text: String },
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct Timeline {
+    pub items: Vec<Item>,
+    index: HashMap<String, usize>,
+}
+
+fn s(v: &Value, k: &str) -> String {
+    v.get(k).and_then(Value::as_str).unwrap_or_default().to_string()
+}
+
+fn now_ms() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0)
+}
+
+fn created(v: &Value) -> f64 {
+    v.pointer("/time/created").and_then(Value::as_f64).unwrap_or_else(now_ms)
+}
+
+fn clip(mut t: String) -> String {
+    if t.len() > OUTPUT_LIMIT {
+        let mut cut = OUTPUT_LIMIT;
+        while !t.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        let rest = t.len() - cut;
+        t.truncate(cut);
+        t.push_str(&format!("\n… {rest} more bytes"));
+    }
+    t
+}
+
+/// A tool result's content (a list of text and file parts) as text
+fn content_text(v: Option<&Value>) -> Option<String> {
+    let parts = v?.as_array()?;
+    let text: Vec<String> = parts
+        .iter()
+        .map(|p| match p.get("type").and_then(Value::as_str) {
+            Some("text") => s(p, "text"),
+            _ => format!("[{}]", p.get("name").or_else(|| p.get("uri")).and_then(Value::as_str).unwrap_or("file")),
+        })
+        .collect();
+    Some(clip(text.join("\n")))
+}
+
+/// What a tool call is about, in one line, from its input
+pub fn tool_title(name: &str, input: &Value) -> String {
+    let pick = |keys: &[&str]| keys.iter().find_map(|k| input.get(*k).and_then(Value::as_str)).map(str::to_string);
+    let base = name.rsplit(['_', '.']).next().unwrap_or(name).to_lowercase();
+    let t = match base.as_str() {
+        "bash" | "shell" | "exec" => pick(&["command", "cmd"]),
+        "read" | "write" | "edit" | "patch" | "view" | "multiedit" => pick(&["filePath", "file_path", "path", "file"]),
+        "grep" | "glob" | "search" | "find" => pick(&["pattern", "query", "glob"]).map(|p| match pick(&["path", "include"]) {
+            Some(w) => format!("{p}  in {w}"),
+            None => p,
+        }),
+        "webfetch" | "fetch" => pick(&["url"]),
+        "websearch" => pick(&["query"]),
+        "task" | "agent" => pick(&["description", "prompt"]),
+        // opencode's Code Mode: the code that calls the tools; its first line that does something
+        "execute" | "code" => input.get("code").or_else(|| input.get("script")).and_then(Value::as_str).map(|c| {
+            c.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with("//") && !l.starts_with('#')).unwrap_or_default().to_string()
+        }),
+        "todowrite" | "todo" => Some("to-do list".into()),
+        _ => None,
+    };
+    let t = t.or_else(|| pick(&["command", "filePath", "path", "url", "query", "pattern", "description", "text", "method"])).unwrap_or_default();
+    let line = t.lines().next().unwrap_or_default().trim().to_string();
+    if line.chars().count() > 160 {
+        line.chars().take(159).collect::<String>() + "…"
+    } else {
+        line
+    }
+}
+
+impl Timeline {
+    fn put(&mut self, item: Item) -> Change {
+        match self.index.get(&item.id) {
+            Some(&i) => self.items[i] = item.clone(),
+            None => {
+                self.index.insert(item.id.clone(), self.items.len());
+                self.items.push(item.clone());
+            }
+        }
+        Change::Upsert { item }
+    }
+
+    fn get_mut(&mut self, id: &str) -> Option<&mut Item> {
+        self.index.get(id).copied().map(move |i| &mut self.items[i])
+    }
+
+    fn upsert_with(&mut self, id: &str, make: impl FnOnce() -> Item, edit: impl FnOnce(&mut Item)) -> Change {
+        if self.get_mut(id).is_none() {
+            let it = make();
+            self.index.insert(it.id.clone(), self.items.len());
+            self.items.push(it);
+        }
+        let it = self.get_mut(id).expect("just inserted");
+        edit(it);
+        Change::Upsert { item: it.clone() }
+    }
+
+    /// The timeline of a session's stored messages
+    pub fn from_messages(messages: &[Value]) -> Timeline {
+        let mut t = Timeline::default();
+        for m in messages {
+            t.add_message(m);
+        }
+        t
+    }
+
+    fn add_message(&mut self, m: &Value) {
+        let id = s(m, "id");
+        let time = created(m);
+        let base = |kind: &str| Item { id: id.clone(), kind: kind.into(), time, ..Default::default() };
+        match m.get("type").and_then(Value::as_str).unwrap_or_default() {
+            "user" => {
+                let mut it = base("user");
+                it.text = s(m, "text");
+                let skills: Vec<String> = m.get("skills").and_then(Value::as_array).map(|a| a.iter().map(|x| s(x, "name")).filter(|x| !x.is_empty()).collect()).unwrap_or_default();
+                if !skills.is_empty() {
+                    it.name = Some(skills.join(", "));
+                }
+                self.put(it);
+            }
+            "synthetic" | "system" => {
+                let mut it = base("context");
+                it.text = s(m, "text");
+                it.name = m.get("description").and_then(Value::as_str).map(str::to_string);
+                self.put(it);
+            }
+            "skill" => {
+                let mut it = base("skill");
+                it.name = Some(s(m, "name"));
+                self.put(it);
+            }
+            "shell" => {
+                let mut it = base("shell");
+                it.title = Some(s(m, "command"));
+                it.status = Some(s(m, "status"));
+                it.output = m.pointer("/output/output").and_then(Value::as_str).map(|o| clip(o.to_string()));
+                self.put(it);
+            }
+            "assistant" => {
+                for (n, c) in m.get("content").and_then(Value::as_array).cloned().unwrap_or_default().iter().enumerate() {
+                    match c.get("type").and_then(Value::as_str).unwrap_or_default() {
+                        "text" => {
+                            let mut it = base("text");
+                            it.id = format!("{id}:t{n}");
+                            it.text = s(c, "text");
+                            self.put(it);
+                        }
+                        "reasoning" => {
+                            let mut it = base("reasoning");
+                            it.id = format!("{id}:r{n}");
+                            it.text = s(c, "text");
+                            self.put(it);
+                        }
+                        "tool" => {
+                            let state = c.get("state").cloned().unwrap_or_default();
+                            let input = state.get("input").cloned().unwrap_or(Value::Null);
+                            let name = s(c, "name");
+                            let mut it = base("tool");
+                            it.id = s(c, "id");
+                            it.time = c.pointer("/time/created").and_then(Value::as_f64).unwrap_or(time);
+                            it.ended = c.pointer("/time/completed").and_then(Value::as_f64);
+                            it.title = Some(tool_title(&name, &input));
+                            it.name = Some(name);
+                            it.status = Some(s(&state, "status"));
+                            it.output = content_text(state.get("content"));
+                            it.error = state.pointer("/error/message").and_then(Value::as_str).map(str::to_string);
+                            it.input = Some(input);
+                            self.put(it);
+                        }
+                        _ => {}
+                    }
+                }
+                if let Some(e) = m.pointer("/error/message").and_then(Value::as_str) {
+                    let mut it = base("error");
+                    it.id = format!("{id}:error");
+                    it.text = e.to_string();
+                    self.put(it);
+                }
+            }
+            "compaction" => {
+                let mut it = base("notice");
+                it.text = "The conversation was compacted to fit the model's context".into();
+                self.put(it);
+            }
+            "agent-switched" => {
+                let mut it = base("notice");
+                it.text = format!("Agent switched to {}", s(m, "agent"));
+                self.put(it);
+            }
+            "model-switched" => {
+                let mut it = base("notice");
+                it.text = format!("Model switched to {}", m.pointer("/model/id").and_then(Value::as_str).unwrap_or_default());
+                self.put(it);
+            }
+            _ => {}
+        }
+    }
+
+    /// Applies one server event (already known to be this session's); returns what changed
+    pub fn apply(&mut self, ev: &Value) -> Vec<Change> {
+        let ty = ev.get("type").and_then(Value::as_str).unwrap_or_default();
+        let d = ev.get("data").cloned().unwrap_or(Value::Null);
+        let msg = s(&d, "assistantMessageID");
+        let ord = d.get("ordinal").and_then(Value::as_i64).unwrap_or(0);
+        let now = now_ms();
+        let mut out = Vec::new();
+        match ty {
+            "session.inbox.enqueued" => {
+                let item = d.get("item").cloned().unwrap_or_default();
+                let p = item.get("payload").cloned().unwrap_or_default();
+                let text = p.get("text").and_then(Value::as_str).map(str::to_string);
+                if let Some(text) = text {
+                    let id = s(&item, "id");
+                    if self.index.contains_key(&id) {
+                        return out; // already shown (stored, or added when it was sent)
+                    }
+                    let kind = if item.get("type").and_then(Value::as_str) == Some("synthetic") || p.get("type").and_then(Value::as_str) == Some("synthetic") { "context" } else { "user" };
+                    let name = p.get("description").and_then(Value::as_str).map(str::to_string);
+                    let queued = item.get("delivery").is_some() && ev.pointer("/data/inboxID").is_none();
+                    out.push(self.put(Item { id, kind: kind.into(), time: created(&item), text, name, status: queued.then(|| "queued".to_string()), ..Default::default() }));
+                }
+            }
+            "session.inbox.delivered" => {
+                let id = s(&d, "inboxID");
+                if let Some(it) = self.get_mut(&id) {
+                    if it.status.is_some() {
+                        it.status = None;
+                        out.push(Change::Upsert { item: it.clone() });
+                    }
+                }
+            }
+            "session.synthetic" => {
+                let id = format!("syn:{}", out.len() + self.items.len());
+                out.push(self.put(Item { id, kind: "context".into(), time: now, text: s(&d, "text"), name: d.get("description").and_then(Value::as_str).map(str::to_string), ..Default::default() }));
+            }
+            "session.text.started" | "session.reasoning.started" => {
+                let r = ty.contains("reasoning");
+                let id = format!("{msg}:{}{ord}", if r { "r" } else { "t" });
+                out.push(self.put(Item { id, kind: if r { "reasoning" } else { "text" }.into(), time: now, streaming: true, ..Default::default() }));
+            }
+            "session.text.delta" | "session.reasoning.delta" => {
+                let r = ty.contains("reasoning");
+                let id = format!("{msg}:{}{ord}", if r { "r" } else { "t" });
+                let delta = s(&d, "delta");
+                if self.get_mut(&id).is_none() {
+                    out.push(self.put(Item { id: id.clone(), kind: if r { "reasoning" } else { "text" }.into(), time: now, streaming: true, ..Default::default() }));
+                }
+                if let Some(it) = self.get_mut(&id) {
+                    it.text.push_str(&delta);
+                }
+                out.push(Change::Append { id, text: delta });
+            }
+            "session.text.ended" | "session.reasoning.ended" => {
+                let r = ty.contains("reasoning");
+                let id = format!("{msg}:{}{ord}", if r { "r" } else { "t" });
+                let text = s(&d, "text");
+                out.push(self.upsert_with(&id, || Item { id: id.clone(), kind: if r { "reasoning" } else { "text" }.into(), time: now, ..Default::default() }, |it| {
+                    if !text.is_empty() {
+                        it.text = text;
+                    }
+                    it.streaming = false;
+                    it.ended = Some(now);
+                }));
+            }
+            "session.tool.input.started" => {
+                let id = s(&d, "id");
+                let name = s(&d, "name");
+                out.push(self.upsert_with(&id, || Item { id: id.clone(), kind: "tool".into(), time: now, ..Default::default() }, |it| {
+                    it.name = Some(name);
+                    it.status = Some("streaming".into());
+                }));
+            }
+            "session.tool.called" => {
+                let id = s(&d, "id");
+                let input = d.get("input").cloned().unwrap_or(Value::Null);
+                out.push(self.upsert_with(&id, || Item { id: id.clone(), kind: "tool".into(), time: now, ..Default::default() }, |it| {
+                    let name = it.name.clone().unwrap_or_default();
+                    it.title = Some(tool_title(&name, &input));
+                    it.input = Some(input);
+                    it.status = Some("running".into());
+                }));
+            }
+            "session.tool.success" | "session.tool.failed" => {
+                let id = s(&d, "id");
+                let failed = ty.ends_with("failed");
+                let output = content_text(d.get("content"));
+                let error = d.pointer("/error/message").and_then(Value::as_str).map(str::to_string);
+                out.push(self.upsert_with(&id, || Item { id: id.clone(), kind: "tool".into(), time: now, ..Default::default() }, |it| {
+                    it.status = Some(if failed { "error" } else { "completed" }.into());
+                    it.output = output;
+                    it.error = error;
+                    it.ended = Some(now);
+                }));
+            }
+            "session.skill.activated" => {
+                let id = format!("skill:{}:{}", s(&d, "id"), self.items.len());
+                out.push(self.put(Item { id, kind: "skill".into(), time: now, name: Some(s(&d, "name")), ..Default::default() }));
+            }
+            "session.shell.started" | "session.shell.ended" => {
+                let sh = d.get("shell").cloned().unwrap_or_default();
+                let id = format!("shell:{}", sh.get("id").and_then(Value::as_str).unwrap_or_default());
+                let ended = ty.ends_with("ended");
+                let command = s(&sh, "command");
+                let output = d.get("output").and_then(|o| o.get("output").or(Some(o))).and_then(Value::as_str).map(|o| clip(o.to_string()));
+                out.push(self.upsert_with(&id, || Item { id: id.clone(), kind: "shell".into(), time: now, ..Default::default() }, |it| {
+                    if !command.is_empty() {
+                        it.title = Some(command);
+                    }
+                    it.status = Some(if ended { "completed" } else { "running" }.into());
+                    if ended {
+                        it.output = output;
+                        it.ended = Some(now);
+                    }
+                }));
+            }
+            "session.execution.failed" | "session.step.failed" => {
+                let message = d.pointer("/error/message").and_then(Value::as_str).or_else(|| d.get("error").and_then(Value::as_str)).unwrap_or("the step failed").to_string();
+                let id = format!("error:{}:{}", if msg.is_empty() { "exec".into() } else { msg.clone() }, self.items.len());
+                out.push(self.put(Item { id, kind: "error".into(), time: now, text: message, ..Default::default() }));
+                // whatever was streaming stops
+                for it in self.items.iter_mut().filter(|i| i.streaming) {
+                    it.streaming = false;
+                    out.push(Change::Upsert { item: it.clone() });
+                }
+            }
+            "session.compaction.ended" => {
+                let id = format!("compaction:{}", self.items.len());
+                out.push(self.put(Item { id, kind: "notice".into(), time: now, text: "The conversation was compacted to fit the model's context".into(), ..Default::default() }));
+            }
+            _ => {}
+        }
+        out
+    }
+}
+
+/// What an agent is doing, from the server's events: idle | working | waiting (for the examiner) | error
+#[derive(Debug, Clone, Serialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Activity {
+    pub state: String,
+    pub since: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub permission: Option<Value>,
+    /// waiting because its last answer asked the examiner something
+    #[serde(skip_serializing_if = "is_false")]
+    pub question: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    pub cost: f64,
+    pub tokens: u64,
+    pub steps: u64,
+    /// when the run began, and how long until the first thing the agent wrote or did (text, reasoning or a tool)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step_started: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_token_ms: Option<f64>,
+    #[serde(skip)]
+    awaiting_first: bool,
+}
+
+impl Activity {
+    pub fn idle() -> Activity {
+        Activity { state: "idle".into(), since: now_ms(), ..Default::default() }
+    }
+
+    /// Applies an event; true when something the UI shows changed
+    pub fn apply(&mut self, ev: &Value) -> bool {
+        let ty = ev.get("type").and_then(Value::as_str).unwrap_or_default();
+        let d = ev.get("data").cloned().unwrap_or(Value::Null);
+        let now = now_ms();
+        let set = |a: &mut Activity, state: &str| {
+            if a.state != state {
+                a.state = state.into();
+                a.since = now;
+            }
+        };
+        match ty {
+            "session.execution.started" => {
+                set(self, "working");
+                self.error = None;
+                self.question = false;
+                self.step_started = Some(now);
+                self.awaiting_first = true;
+            }
+            "session.text.delta" | "session.reasoning.delta" | "session.tool.input.started" => {
+                if self.awaiting_first {
+                    self.awaiting_first = false;
+                    self.first_token_ms = self.step_started.map(|s0| now - s0);
+                    return true;
+                }
+                return false;
+            }
+            "session.execution.succeeded" | "session.idle" => {
+                set(self, "idle");
+                self.permission = None;
+            }
+            "session.execution.interrupted" => {
+                set(self, "idle");
+                self.permission = None;
+            }
+            "session.execution.failed" => {
+                set(self, "error");
+                self.error = d.pointer("/error/message").and_then(Value::as_str).or_else(|| d.get("error").and_then(Value::as_str)).map(str::to_string);
+            }
+            "permission.asked" | "form.created" => {
+                set(self, "waiting");
+                self.permission = Some(d);
+            }
+            "permission.replied" | "form.replied" | "form.cancelled" => {
+                self.permission = None;
+                set(self, "working");
+            }
+            "session.step.started" => {
+                if self.step_started.is_none() {
+                    self.step_started = Some(now);
+                    self.awaiting_first = true;
+                }
+                set(self, "working");
+            }
+            "session.step.ended" => {
+                self.steps += 1;
+                self.cost += d.get("cost").and_then(Value::as_f64).unwrap_or(0.0);
+                let t = d.get("tokens").cloned().unwrap_or_default();
+                self.tokens += ["input", "output", "reasoning"].iter().filter_map(|k| t.get(*k).and_then(Value::as_f64)).sum::<f64>() as u64;
+            }
+            "session.usage.updated" => {
+                if let Some(c) = d.get("cost").and_then(Value::as_f64) {
+                    self.cost = c;
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
+/// The session an event belongs to, if any
+pub fn session_of(ev: &Value) -> Option<String> {
+    ev.pointer("/data/sessionID").and_then(Value::as_str).map(str::to_string)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn ev(ty: &str, data: Value) -> Value {
+        json!({ "type": ty, "data": data })
+    }
+
+    #[test]
+    fn streamed_text_becomes_one_item() {
+        let mut t = Timeline::default();
+        t.apply(&ev("session.text.started", json!({"sessionID": "s", "assistantMessageID": "m1", "ordinal": 0})));
+        let c = t.apply(&ev("session.text.delta", json!({"sessionID": "s", "assistantMessageID": "m1", "ordinal": 0, "delta": "Hel"})));
+        assert_eq!(c, vec![Change::Append { id: "m1:t0".into(), text: "Hel".into() }]);
+        t.apply(&ev("session.text.delta", json!({"sessionID": "s", "assistantMessageID": "m1", "ordinal": 0, "delta": "lo"})));
+        assert_eq!(t.items[0].text, "Hello");
+        assert!(t.items[0].streaming);
+        t.apply(&ev("session.text.ended", json!({"sessionID": "s", "assistantMessageID": "m1", "ordinal": 0, "text": "Hello."})));
+        assert_eq!(t.items.len(), 1);
+        assert_eq!(t.items[0].text, "Hello.");
+        assert!(!t.items[0].streaming);
+    }
+
+    #[test]
+    fn delta_without_start_still_lands() {
+        let mut t = Timeline::default();
+        let c = t.apply(&ev("session.text.delta", json!({"assistantMessageID": "m", "ordinal": 2, "delta": "x"})));
+        assert_eq!(c.len(), 2);
+        assert_eq!(t.items[0].id, "m:t2");
+        assert_eq!(t.items[0].text, "x");
+    }
+
+    #[test]
+    fn tool_lifecycle() {
+        let mut t = Timeline::default();
+        t.apply(&ev("session.tool.input.started", json!({"assistantMessageID": "m", "id": "call_1", "name": "bash"})));
+        assert_eq!(t.items[0].status.as_deref(), Some("streaming"));
+        t.apply(&ev("session.tool.called", json!({"assistantMessageID": "m", "id": "call_1", "input": {"command": "rg token src\nsecond line"}})));
+        assert_eq!(t.items[0].title.as_deref(), Some("rg token src"));
+        assert_eq!(t.items[0].status.as_deref(), Some("running"));
+        t.apply(&ev("session.tool.success", json!({"assistantMessageID": "m", "id": "call_1", "content": [{"type": "text", "text": "src/a.rs:1"}]})));
+        assert_eq!(t.items[0].status.as_deref(), Some("completed"));
+        assert_eq!(t.items[0].output.as_deref(), Some("src/a.rs:1"));
+        t.apply(&ev("session.tool.failed", json!({"id": "call_2", "error": {"type": "x", "message": "denied"}})));
+        assert_eq!(t.items[1].status.as_deref(), Some("error"));
+        assert_eq!(t.items[1].error.as_deref(), Some("denied"));
+    }
+
+    #[test]
+    fn stored_messages() {
+        let msgs = vec![
+            json!({"id": "u1", "type": "user", "time": {"created": 1.0}, "text": "look at the APK", "skills": [{"id": "s", "name": "frida"}]}),
+            json!({"id": "a1", "type": "assistant", "time": {"created": 2.0}, "agent": "build", "model": {}, "content": [
+                {"type": "reasoning", "text": "think"},
+                {"type": "text", "text": "Done."},
+                {"type": "tool", "id": "c1", "name": "read", "state": {"status": "completed", "input": {"filePath": "/x/AndroidManifest.xml"}, "content": [{"type": "text", "text": "<manifest/>"}]}, "time": {"created": 3.0, "completed": 4.0}}
+            ]}),
+            json!({"id": "s1", "type": "synthetic", "time": {"created": 5.0}, "text": "B found HMAC", "description": "from B"}),
+        ];
+        let t = Timeline::from_messages(&msgs);
+        let kinds: Vec<&str> = t.items.iter().map(|i| i.kind.as_str()).collect();
+        assert_eq!(kinds, ["user", "reasoning", "text", "tool", "context"]);
+        assert_eq!(t.items[0].name.as_deref(), Some("frida"));
+        assert_eq!(t.items[3].title.as_deref(), Some("/x/AndroidManifest.xml"));
+        assert_eq!(t.items[3].output.as_deref(), Some("<manifest/>"));
+        assert_eq!(t.items[4].name.as_deref(), Some("from B"));
+    }
+
+    #[test]
+    fn long_output_is_clipped() {
+        let big = "x".repeat(OUTPUT_LIMIT + 50);
+        let out = content_text(Some(&json!([{"type": "text", "text": big}]))).unwrap();
+        assert!(out.ends_with("… 50 more bytes"));
+        let multibyte = "é".repeat(OUTPUT_LIMIT);
+        assert!(content_text(Some(&json!([{"type": "text", "text": multibyte}]))).is_some());
+    }
+
+    #[test]
+    fn titles() {
+        assert_eq!(tool_title("grep", &json!({"pattern": "jwt", "path": "src"})), "jwt  in src");
+        assert_eq!(tool_title("nebula_catalog_put", &json!({"text": "x"})), "x");
+        assert_eq!(tool_title("webfetch", &json!({"url": "https://a.b/c"})), "https://a.b/c");
+        assert_eq!(tool_title("whatever", &json!({})), "");
+        assert_eq!(tool_title("execute", &json!({"code": "// call the tools\n\nawait nebula.nebula_live({text: 'x'})\nreturn 1"})), "await nebula.nebula_live({text: 'x'})");
+        assert_eq!(tool_title("bash", &json!({"command": "a".repeat(300)})).chars().count(), 160);
+    }
+
+    #[test]
+    fn activity() {
+        let mut a = Activity::idle();
+        assert!(a.apply(&ev("session.execution.started", json!({"sessionID": "s"}))));
+        assert_eq!(a.state, "working");
+        a.apply(&ev("permission.asked", json!({"id": "p1", "sessionID": "s", "action": "bash", "resources": ["rm -rf x"]})));
+        assert_eq!(a.state, "waiting");
+        assert!(a.permission.is_some());
+        a.apply(&ev("permission.replied", json!({"sessionID": "s", "requestID": "p1", "reply": "once"})));
+        assert_eq!(a.state, "working");
+        a.apply(&ev("session.step.ended", json!({"cost": 0.25, "tokens": {"input": 100, "output": 20, "reasoning": 5, "cache": {"read": 0, "write": 0}}})));
+        assert_eq!(a.tokens, 125);
+        assert_eq!(a.steps, 1);
+        a.apply(&ev("session.execution.failed", json!({"error": {"message": "rate limited"}})));
+        assert_eq!(a.state, "error");
+        assert_eq!(a.error.as_deref(), Some("rate limited"));
+        assert!(!a.apply(&ev("session.renamed", json!({}))));
+    }
+}
