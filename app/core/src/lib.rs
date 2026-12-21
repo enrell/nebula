@@ -2,6 +2,7 @@
 //! and the local server the agents (MCP) and a browser UI reach. The desktop app (src-tauri) embeds it.
 
 pub mod catalog;
+pub mod childguard;
 pub mod harness;
 pub mod mcp;
 pub mod opencode;

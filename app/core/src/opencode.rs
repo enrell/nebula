@@ -36,6 +36,40 @@ impl Default for Launch {
     }
 }
 
+/// The program to run for `opencode`: from PATH, else where its installers put it (the OpenCode desktop app's CLI on
+/// Windows, `~/.opencode/bin`, `~/.bun/bin`), so a desktop launch without a shell's PATH still finds it. Any other
+/// command is run as given.
+pub fn resolve_program(program: &str) -> std::path::PathBuf {
+    let given = std::path::PathBuf::from(program);
+    if program != "opencode" {
+        return given;
+    }
+    let exts: &[&str] = if cfg!(windows) { &[".exe", ".cmd", ".bat"] } else { &[""] };
+    if let Some(path) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path) {
+            for ext in exts {
+                let p = dir.join(format!("opencode{ext}"));
+                if p.is_file() {
+                    return p;
+                }
+            }
+        }
+    }
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(std::path::PathBuf::from);
+    let mut known = vec![];
+    if cfg!(windows) {
+        if let Some(l) = std::env::var_os("LOCALAPPDATA") {
+            known.push(std::path::PathBuf::from(l).join(r"Programs\ai.opencode.desktop\resources\opencode-cli.exe"));
+        }
+    }
+    if let Some(h) = home {
+        let exe = if cfg!(windows) { "opencode.exe" } else { "opencode" };
+        known.push(h.join(".opencode").join("bin").join(exe));
+        known.push(h.join(".bun").join("bin").join(exe));
+    }
+    known.into_iter().find(|p| p.is_file()).unwrap_or(given)
+}
+
 /// The most pages of messages a timeline loads (200 each)
 pub const MESSAGE_PAGES: usize = 25;
 
@@ -68,7 +102,7 @@ impl Server {
                 let (program, args) = command.split_first().ok_or_else(|| anyhow!("the opencode command is empty"))?;
                 let password = random_token();
                 let port = free_port()?;
-                let mut cmd = Command::new(program);
+                let mut cmd = Command::new(resolve_program(program));
                 cmd.args(args)
                     .args(["serve", "--hostname", "127.0.0.1", "--port", &port.to_string()])
                     .current_dir(dir)
@@ -82,7 +116,9 @@ impl Server {
                 for (k, v) in env {
                     cmd.env(k, v);
                 }
+                crate::childguard::prepare(&mut cmd);
                 let mut child = cmd.spawn().with_context(|| format!("cannot start {program}: is opencode installed?"))?;
+                crate::childguard::adopt(&child);
                 // what the server says while it starts, for the error if it never answers
                 let log = std::sync::Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
                 for out in [child.stdout.take().map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Send + Unpin>), child.stderr.take().map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Send + Unpin>)].into_iter().flatten() {

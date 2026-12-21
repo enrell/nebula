@@ -207,6 +207,16 @@ app-test:
     cd app && bun install --frozen-lockfile && cargo test -p nebula-core && bun run test && bun run check
     cd app && bun run build && cargo build -p nebula-core && bunx playwright test app
 
+# The Linux desktop app itself (WebKitGTK) end to end, on a headless sway: nothing opens on your screen
+app-desktop-test:
+    cd app && bun run build && cargo build --release -p nebula-app --features tauri/custom-protocol && bun tests/desktop/webkit.ts
+
+# The Windows app cross-compiled in a container with cargo-xwin (IMAGE: an image with Rust, cargo-xwin and clang, such
+# as a local winbuild image): app/target/xwin/x86_64-pc-windows-msvc/release/nebula.exe
+app-windows IMAGE="winbuild:local":
+    cd app && bun run build && mkdir -p target/xwin-registry
+    docker run --rm -v "{{justfile_directory()}}/app":/work/app -v "{{justfile_directory()}}/app/target/xwin-registry":/home/builder/.cargo/registry -w /work/app -e CARGO_TARGET_DIR=/work/app/target/xwin {{IMAGE}} cargo xwin build --release --target x86_64-pc-windows-msvc -p nebula-app --features tauri/custom-protocol
+
 # The harness against a real opencode with a real model (spends that model's tokens):
 # just app-model-test ~/.bun/bin/opencode opencode/deepseek-v4.1-flash-free
 app-model-test OPENCODE MODEL:

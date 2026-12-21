@@ -38,7 +38,9 @@ the Case and the requests always point to the agent that wrote them; archiving a
 
 ## Settings and files
 
-- Settings: `~/.config/nebula/app.json` (`NEBULA_CONFIG_DIR` overrides). Holds which opencode to start (or a server
+- Settings: `~/.config/nebula/app.json`, `%APPDATA%\nebula\app.json` on Windows (`NEBULA_CONFIG_DIR` overrides).
+  `opencode` is looked up on PATH, then where its installers put it: the OpenCode desktop app's `opencode-cli.exe` on
+  Windows, `~/.opencode/bin` and `~/.bun/bin`. Holds which opencode to start (or a server
   to attach to), the default model, the theme, and whether nebula asks each agent's model for its summary (one small
   extra request after a step, at most every 50 seconds per agent).
 - A workspace's state: `<folder>/.nebula/app/state.json` (agents, live entries, playbook runs, what was reviewed) and
@@ -67,12 +69,15 @@ just app-test
 - `just app-dev [FOLDER]`: the UI in a browser against a core with throw-away settings, using `opencode` from PATH.
 - `just app-window`: the desktop window with the UI reloading from Vite. Needs WebKitGTK 4.1 on Linux.
 - `just app-build`: release build and bundles in `app/target/release/bundle`.
+- `just app-windows [IMAGE]`: the Windows `nebula.exe` cross-compiled in a container with `cargo-xwin`.
 - `just app-test`: core unit tests, UI unit tests, type check, and the whole UI end to end against a fake opencode
   (`app/tests/fake-opencode.ts`) in Chrome.
 - `just app-model-test OPENCODE MODEL`: the harness against a real opencode and model, in a throw-away home. Spends
   the model's tokens, so it is never run by CI.
 - `just app-bench`: the core's own speed.
-- `app/tests/desktop/`: the same flow in the built desktop app, through its webview's debugging port
+- `just app-desktop-test`: the built Linux app on WebKitGTK, driven through WebKitWebDriver on a headless sway (needs
+  sway and webkit2gtk-4.1).
+- `app/tests/desktop/desktop.spec.ts`: the same flow in the built Windows app, through its webview's debugging port
   (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333` on Windows; `NEBULA_WINDOW_OFFSCREEN=1` keeps
   the window off the screen).
 
