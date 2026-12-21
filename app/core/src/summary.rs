@@ -5,13 +5,21 @@ use crate::state::Live;
 use serde_json::Value;
 
 pub const PROMPT: &str = r#"Write the status of this session for the examiner's sidebar. Answer with JSON only, no other text:
-{"doing": "...", "live": [{"text": "...", "state": "trying|failed|ok|blocked"}]}
+{"title": "...", "doing": "...", "live": [{"text": "...", "state": "trying|failed|ok|blocked"}]}
+- title: two to four words naming what this session works on (like "Login refresh 401" or "APK signing key"), in the language the examiner writes in. No quotes, no trailing period.
 - doing: two or three short sentences, in the language the examiner writes in, on what you are exploring or doing right now and what you found that matters. Concrete: name the endpoint, file, function, header or value. No preamble, no "I am an AI".
 - live: up to four of your most recent attempts, newest first, each a short line in the same language, with its state.
 If nothing happened yet, doing is one sentence on what you were asked to do."#;
 
+pub struct Summary {
+    pub doing: String,
+    pub live: Vec<Live>,
+    /// a short name for the session, for an agent opened without one
+    pub title: Option<String>,
+}
+
 /// The summary in a model's answer: the JSON object in it, or, failing that, the text itself as `doing`
-pub fn parse(answer: &str) -> Option<(String, Vec<Live>)> {
+pub fn parse(answer: &str) -> Option<Summary> {
     let answer = answer.trim();
     if answer.is_empty() {
         return None;
@@ -41,12 +49,18 @@ pub fn parse(answer: &str) -> Option<(String, Vec<Live>)> {
                         .collect()
                 })
                 .unwrap_or_default();
-            Some((clip(&doing, 420), live))
+            let title = v
+                .get("title")
+                .and_then(Value::as_str)
+                .map(|t| t.trim().trim_matches(['"', '\'', '.', '`', '*']).trim().to_string())
+                .filter(|t| !t.is_empty())
+                .map(|t| clip(&t, 40));
+            Some(Summary { doing: clip(&doing, 420), live, title })
         }
         None => {
             // a model that ignored the format: its first paragraph, as long as it is not JSON-looking noise
             let first = answer.split("\n\n").next().unwrap_or(answer).trim();
-            (!first.starts_with('{') && !first.starts_with('[')).then(|| (clip(first, 420), vec![]))
+            (!first.starts_with('{') && !first.starts_with('[')).then(|| Summary { doing: clip(first, 420), live: vec![], title: None })
         }
     }
 }
@@ -65,7 +79,8 @@ mod tests {
 
     #[test]
     fn json_answer() {
-        let (doing, live) = parse("```json\n{\"doing\": \"Comparando o refresh.\", \"live\": [{\"text\": \"refresh sem header\", \"state\": \"failed\"}, {\"text\": \"x\", \"state\": \"weird\"}, {\"text\": \" \"}]}\n```").unwrap();
+        let Summary { doing, live, title } = parse("```json\n{\"title\": \"\\\"Refresh 401.\\\"\", \"doing\": \"Comparando o refresh.\", \"live\": [{\"text\": \"refresh sem header\", \"state\": \"failed\"}, {\"text\": \"x\", \"state\": \"weird\"}, {\"text\": \" \"}]}\n```").unwrap();
+        assert_eq!(title.as_deref(), Some("Refresh 401"));
         assert_eq!(doing, "Comparando o refresh.");
         assert_eq!(live.len(), 2);
         assert_eq!(live[0].state, "failed");
@@ -75,10 +90,11 @@ mod tests {
 
     #[test]
     fn plain_and_empty_answers() {
-        assert_eq!(parse("Reading the manifest.\n\nMore.").unwrap().0, "Reading the manifest.");
+        assert_eq!(parse("Reading the manifest.\n\nMore.").unwrap().doing, "Reading the manifest.");
+        assert!(parse("{\"doing\": \"x\"}").unwrap().title.is_none());
         assert!(parse("").is_none());
         assert!(parse("{\"doing\": \"\"}").is_none());
         assert!(parse("{not json").is_none());
-        assert_eq!(parse(&"a".repeat(600)).unwrap().0.chars().count(), 420);
+        assert_eq!(parse(&"a".repeat(600)).unwrap().doing.chars().count(), 420);
     }
 }

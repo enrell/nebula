@@ -656,11 +656,18 @@ impl Hub {
     async fn summarize(&self, session: &str) -> Result<()> {
         self.0.summaries.lock().1.insert(session.to_string(), now_ms());
         let answer = self.client()?.generate(session, summary::PROMPT).await?;
-        let Some((doing, live)) = summary::parse(&answer) else { bail!("the model's answer had no summary") };
+        let Some(summary::Summary { doing, live, title }) = summary::parse(&answer) else { bail!("the model's answer had no summary") };
+        let mut renamed = None;
         self.with_ws(|ws| {
             // a summary that arrives after the turn ended can no longer say the agent is trying something
             let working = ws.activity.get(session).is_some_and(|a| a.state == "working");
             let a = ws.state.agent_mut(session).ok_or_else(|| anyhow!("no agent"))?;
+            // an agent opened without a name takes the one its model gives the work, once
+            if let Some(t) = title.filter(|_| a.auto_name) {
+                a.name = t;
+                a.auto_name = false;
+                renamed = Some(format!("{} · {}", a.letter, a.name));
+            }
             a.summary = doing;
             a.summary_at = now_ms();
             // the agent's own live entries stay; nebula's reading of the session replaces its previous one
@@ -674,6 +681,9 @@ impl Hub {
             Self::save_state(ws);
             Ok(())
         })?;
+        if let Some(title) = renamed {
+            let _ = self.client()?.rename(session, &title).await;
+        }
         self.emit_agent(session);
         Ok(())
     }
@@ -681,9 +691,7 @@ impl Hub {
     async fn create_agent(&self, p: &Value) -> Result<Value> {
         let name = p.get("name").and_then(Value::as_str).unwrap_or_default().trim().to_string();
         let goal = p.get("goal").and_then(Value::as_str).unwrap_or_default().trim().to_string();
-        if name.is_empty() {
-            bail!("an agent needs a name");
-        }
+        // no name: "Agent C" until its model names it from the work
         let (dir, letter, color) = self.with_ws(|ws| {
             if ws.state.open_agents() >= MAX_AGENTS {
                 bail!("{MAX_AGENTS} agents are open: archive one first");
@@ -697,6 +705,8 @@ impl Hub {
         let c = self.client()?;
         let info = c.create_session(&dir, model.as_ref(), json!({"nebula": {"letter": letter, "name": name}})).await?;
         let session = info.get("id").and_then(Value::as_str).ok_or_else(|| anyhow!("opencode returned no session id"))?.to_string();
+        let auto_name = name.is_empty();
+        let name = if auto_name { format!("Agent {letter}") } else { name };
         let _ = c.rename(&session, &format!("{letter} · {name}")).await;
         // nebula's instructions, then the examiner's goal: as session instructions where the server has them, else as context
         let mut how = vec![("nebula", AGENT_INSTRUCTIONS.to_string())];
@@ -708,7 +718,7 @@ impl Hub {
                 let _ = c.synthetic(&session, text, "nebula").await;
             }
         }
-        let agent = Agent { session: session.clone(), letter, name, goal, color, created: now_ms(), ..Default::default() };
+        let agent = Agent { session: session.clone(), letter, name, goal, color, auto_name, created: now_ms(), ..Default::default() };
         self.with_ws(|ws| {
             ws.state.agents.push(agent);
             ws.sessions.insert(session.clone(), info);
@@ -756,7 +766,19 @@ impl Hub {
             bail!("the message is empty");
         }
         let c = self.client()?;
-        self.with_ws(|ws| ws.state.agent(&session).map(|_| ()).ok_or_else(|| anyhow!("no agent {session}")))?;
+        // an agent opened without a goal takes its first task as one: the sidebar says what it is there for
+        let goal_set = self.with_ws(|ws| {
+            let a = ws.state.agent_mut(&session).ok_or_else(|| anyhow!("no agent {session}"))?;
+            if !a.goal.is_empty() {
+                return Ok(false);
+            }
+            a.goal = goal_from(&text);
+            Self::save_state(ws);
+            Ok(true)
+        })?;
+        if goal_set {
+            self.emit_agent(&session);
+        }
         let mut added = vec![];
         for from in p.get("share").and_then(Value::as_array).cloned().unwrap_or_default() {
             let from = from.as_str().unwrap_or_default();
@@ -806,6 +828,18 @@ impl Hub {
         })?;
         self.emit_agent(session);
         self.prompt(&json!({"session": session, "text": format!("Start the playbook \"{}\" now, from step 1.", pb.name)})).await
+    }
+}
+
+/// The first task as a goal: its first sentence or line, at most 160 characters
+pub fn goal_from(text: &str) -> String {
+    let line = text.trim().lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
+    let end = line.char_indices().find(|(i, c)| matches!(c, '.' | '?' | '!') && line[i + 1..].starts_with(' ')).map(|(i, _)| i + 1).unwrap_or(line.len());
+    let first = line[..end].trim();
+    if first.chars().count() <= 160 {
+        first.to_string()
+    } else {
+        first.chars().take(159).collect::<String>() + "…"
     }
 }
 
@@ -962,6 +996,9 @@ mod tests {
         assert!(ends_with_question("Which one do you prefer?**\n"));
         assert!(!ends_with_question("Done. Is it? It is."));
         assert!(!ends_with_question(""));
+        assert_eq!(goal_from("  The scraper refresh fails with 401. Find out why.\nMore."), "The scraper refresh fails with 401.");
+        assert_eq!(goal_from("descubra por que o login falha"), "descubra por que o login falha");
+        assert_eq!(goal_from(&"x".repeat(300)).chars().count(), 160);
         assert!(ends_with_question("Two ways forward. Which do you prefer?\n\n1. Hook the native call\n2. Read it from the APK"));
         assert!(ends_with_question("I found the key.\n- **A**: patch it\n- **B**: replay it\n\nWhich one?\n"));
         assert!(ends_with_question("The header is missing. Let me know if I should reproduce it here."));

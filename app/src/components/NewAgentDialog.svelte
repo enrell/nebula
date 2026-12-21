@@ -2,7 +2,6 @@
   import { app } from '../lib/app.svelte';
   import Dialog from './Dialog.svelte';
   import Button from './Button.svelte';
-  import AgentBadge from './AgentBadge.svelte';
 
   let name = $state('');
   let goal = $state('');
@@ -11,15 +10,8 @@
   let skills = $state<string[]>([]);
   let busy = $state(false);
 
-  const letter = $derived.by(() => {
-    const used = new Set(app.agents.map((a) => a.letter));
-    return 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').find((l) => !used.has(l)) ?? '?';
-  });
-  const color = $derived.by(() => {
-    const n = app.snap?.palette ?? 8;
-    const counts = Array.from({ length: n }, (_, i) => app.agents.filter((a) => a.color === i).length);
-    return counts.indexOf(Math.min(...counts));
-  });
+  let skillQuery = $state('');
+  const shownSkills = $derived((app.ws?.skills ?? []).filter((x) => !skillQuery.trim() || `${x.name} ${x.description ?? ''}`.toLowerCase().includes(skillQuery.trim().toLowerCase())));
   const models = $derived([...(app.ws?.models ?? [])].sort((a, b) => Number(!!b.free) - Number(!!a.free) || a.name.localeCompare(b.name)));
 
   $effect(() => {
@@ -29,13 +21,14 @@
       goal = p?.goal ?? '';
       prompt = '';
       skills = p?.skills ?? [];
+      skillQuery = '';
       model = app.settings?.defaultModel ?? '';
       app.newAgentPreset = null;
     }
   });
 
   async function create() {
-    if (!name.trim() || !goal.trim() || busy) return;
+    if (busy) return;
     busy = true;
     const [providerID, ...rest] = model.split('/');
     const r = await app.run<{ session: string }>('agent.create', {
@@ -48,6 +41,7 @@
     busy = false;
     if (r) {
       app.newAgent = false;
+      if (!prompt.trim()) app.focusComposer = r.session;
       app.select(r.session);
     }
   }
@@ -60,19 +54,16 @@
   }
 </script>
 
-<Dialog bind:open={app.newAgent} title="New agent" width={560}>
+<Dialog bind:open={app.newAgent} title="New agent with options" width={560}>
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <form class="form" onsubmit={(e) => (e.preventDefault(), create())} onkeydown={key}>
     <div class="field">
-      <label for="na-name">Name</label>
-      <div class="named">
-        <span class="adorn"><AgentBadge {letter} {color} size={22} /></span>
-        <!-- svelte-ignore a11y_autofocus -->
-        <input id="na-name" bind:value={name} placeholder="Native library" autofocus autocomplete="off" />
-      </div>
+      <label for="na-name">Name <span class="faint">optional: its model names it from its task</span></label>
+      <!-- svelte-ignore a11y_autofocus -->
+      <input id="na-name" bind:value={name} placeholder="Native library" autofocus autocomplete="off" />
     </div>
     <div class="field">
-      <label for="na-goal">Goal <span class="faint">what it is here to find out, shown in the sidebar</span></label>
+      <label for="na-goal">Goal <span class="faint">optional: its first task, if you leave it empty</span></label>
       <textarea id="na-goal" bind:value={goal} rows="2" placeholder="Why the scraper's token refresh returns 401 after ten minutes"></textarea>
     </div>
     <div class="row">
@@ -88,14 +79,17 @@
     </div>
     {#if app.ws?.skills.length}
       <fieldset class="field">
-        <legend>Skills to load</legend>
-        <div class="skills">
-          {#each app.ws.skills as s (s.id)}
+        <legend>Skills to load now <span class="faint">optional: every skill stays at hand for it{skills.length ? ` · ${skills.length} chosen` : ''}</span></legend>
+        <input class="skill-filter" bind:value={skillQuery} placeholder="Filter {app.ws.skills.length} skills" aria-label="Filter skills" autocomplete="off" spellcheck="false" />
+        <div class="skills scroll">
+          {#each shownSkills as s (s.id)}
             <label class="skill" class:on={skills.includes(s.id)} title={s.description ?? ''}>
               <input type="checkbox" bind:group={skills} value={s.id} class="visually-hidden" />
               {#if skills.includes(s.id)}<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>{:else}<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 6v12M6 12h12" /></svg>{/if}
               {s.name}
             </label>
+          {:else}
+            <span class="faint none">No skill matches.</span>
           {/each}
         </div>
       </fieldset>
@@ -107,26 +101,22 @@
     <div class="actions">
       <span class="faint">The agent is an opencode session in {app.ws?.name}.</span>
       <Button variant="ghost" onclick={() => (app.newAgent = false)}>Cancel</Button>
-      <Button variant="primary" type="submit" kbd="Ctrl ⏎" disabled={!name.trim() || !goal.trim() || busy} title={!goal.trim() ? 'Give it a goal: what it is here to find out' : undefined}>{busy ? 'Creating…' : 'Create agent'}</Button>
+      <Button variant="primary" type="submit" kbd="Ctrl ⏎" disabled={busy}>{busy ? 'Creating…' : 'Create agent'}</Button>
     </div>
   </form>
 </Dialog>
 
 <style>
-  .named {
-    position: relative;
-  }
-  .adorn {
-    position: absolute;
-    left: 8px;
-    top: 50%;
-    transform: translateY(-50%);
-    display: flex;
-    pointer-events: none;
-  }
-  .named input {
+  .skill-filter {
     width: 100%;
-    padding-left: 38px;
+    margin-bottom: 8px;
+  }
+  .skills.scroll {
+    max-height: 132px;
+    overflow-y: auto;
+  }
+  .none {
+    font-size: var(--text-sm);
   }
   .form {
     display: flex;

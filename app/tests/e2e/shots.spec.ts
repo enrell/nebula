@@ -75,7 +75,7 @@ test('screens', async ({ page }) => {
   await page.waitForTimeout(300);
   await shot('08-palette');
   await page.keyboard.press('Escape');
-  await page.keyboard.press('Control+n');
+  await page.keyboard.press('Control+Shift+n');
   await page.waitForTimeout(300);
   await shot('09-new-agent');
   await page.keyboard.press('Escape');

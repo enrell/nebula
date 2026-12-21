@@ -13,8 +13,8 @@ test('the desktop app runs an agent through Tauri', async () => {
   expect(await page.evaluate(() => '__TAURI_INTERNALS__' in window)).toBe(true);
   const shot = (name: string) => page.screenshot({ path: `${process.env.NEBULA_DESKTOP_SHOTS ?? '.'}/desktop-${name}.png` });
 
-  await page.keyboard.press('Control+n');
-  const dialog = page.getByRole('dialog', { name: 'New agent' });
+  await page.keyboard.press('Control+Shift+n');
+  const dialog = page.getByRole('dialog', { name: 'New agent with options' });
   await dialog.getByLabel('Name').fill('Login and session');
   await dialog.getByLabel(/^Goal/).fill("Why the scraper's refresh returns 401 after ten minutes");
   await dialog.getByLabel(/^First message/).fill('The scraper refresh fails with 401 after ten minutes. Find out why.');

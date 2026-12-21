@@ -14,6 +14,13 @@
   const others = $derived(app.agents.filter((a) => a.session !== agent.session));
   const working = $derived(agent.activity.state === 'working');
   let area: HTMLTextAreaElement | undefined = $state();
+  // a new agent: its message box is where its task goes
+  $effect(() => {
+    if (area && app.focusComposer === agent.session) {
+      area.focus();
+      app.focusComposer = null;
+    }
+  });
   // a draft that follows the examiner to this agent makes the recipient blink once
   // svelte-ignore state_referenced_locally
   let flash = $state(!!app.composer(agent.session).text.trim());
@@ -121,7 +128,7 @@
       bind:value={c.text}
       onkeydown={key}
       rows="1"
-      placeholder={working ? 'It is working: your message waits its turn' : 'Message'}
+      placeholder={working ? 'It is working: your message waits its turn' : !agent.goal ? 'Its task: what should it find out or do?' : 'Message'}
       spellcheck="true"
     ></textarea>
     {#if !c.text.trim()}<span class="hint faint" aria-hidden="true"><kbd>Enter</kbd> send · <kbd>⇧ Enter</kbd> line</span>{/if}

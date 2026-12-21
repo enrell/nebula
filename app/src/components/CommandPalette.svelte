@@ -28,7 +28,8 @@
       app.agents.forEach((a, i) =>
         out.push({ id: `agent:${a.session}`, group: 'Agents', label: `${a.letter} · ${a.name}`, hint: a.summary || a.goal, letter: { l: a.letter, c: a.color }, kbd: `${/Mac/.test(navigator.platform) ? '⌥' : 'Alt '}${i + 1}`, run: () => app.select(a.session) }),
       );
-      out.push({ id: 'new-agent', group: 'Agents', label: 'New agent', icon: 'plus', kbd: 'Ctrl N', run: () => (app.newAgent = true) });
+      out.push({ id: 'new-agent', group: 'Agents', label: 'New agent', hint: 'its first message is its task', icon: 'plus', kbd: 'Ctrl N', run: () => app.quickAgent() });
+      out.push({ id: 'new-agent-options', group: 'Agents', label: 'New agent with options…', hint: 'name, goal, model, skills', icon: 'plus', kbd: 'Ctrl Shift N', run: () => (app.newAgent = true) });
       VIEWS.forEach((v) => out.push({ id: `view:${v.id}`, group: 'Go to', label: v.label, icon: 'arrow', kbd: `Ctrl ${v.key}`, run: () => (app.view = v.id) }));
       const a = app.agent;
       if (a) {

@@ -69,6 +69,9 @@ pub struct Agent {
     pub playbook: Option<PlaybookRun>,
     #[serde(default)]
     pub archived: bool,
+    /// opened without a name: its model names it in its first summary
+    #[serde(default)]
+    pub auto_name: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

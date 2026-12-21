@@ -57,9 +57,11 @@
       app.selectIndex(Number(e.key) - 1);
       return;
     }
-    if (mod && e.key.toLowerCase() === 'n' && !e.shiftKey) {
+    // Ctrl+N: an agent at once, its first message its task; Ctrl+Shift+N: one with a name, goal, model and skills
+    if (mod && e.key.toLowerCase() === 'n') {
       e.preventDefault();
-      app.newAgent = true;
+      if (e.shiftKey) app.newAgent = true;
+      else void app.quickAgent();
       return;
     }
     if (!typing(e.target) && !mod && !e.altKey && e.key === '/') {

@@ -54,6 +54,8 @@ class AppState {
   connecting = $state<string | null>(null);
   /** hosts connected to before, most recent first (kept in this window's storage) */
   remoteHosts = $state<string[]>([]);
+  /** the agent whose message box takes the focus when it shows (a new agent: type its task) */
+  focusComposer = $state<string | null>(null);
   /** a playbook to show in the right panel's preview (from the command palette), before it starts */
   playbookPreview = $state<string | null>(null);
   /** the entry the Case screen highlights after a jump from elsewhere */
@@ -405,6 +407,19 @@ class AppState {
     if (!w.length) return undefined;
     const i = this.agents.findIndex((a) => a.session === this.selected);
     return w.find((a) => this.agents.indexOf(a) > i) ?? w[0];
+  }
+
+  /** a new agent at once, with no dialog: every skill is there for it to load, the first message is its task, and its
+   *  model names it. A template gives it a name and goal up front. */
+  async quickAgent(preset?: { name: string; goal: string; skills?: string[] }) {
+    if ((this.ws?.agents.length ?? 0) >= 8) {
+      this.toast('warn', '8 agents are open: archive one first');
+      return;
+    }
+    const r = await this.run<{ session: string }>('agent.create', preset ? { name: preset.name, goal: preset.goal, skills: preset.skills ?? [] } : {});
+    if (!r) return;
+    this.focusComposer = r.session;
+    this.select(r.session);
   }
 
   async loadSkill(session: string, id: string) {

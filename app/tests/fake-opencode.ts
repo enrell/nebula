@@ -253,7 +253,8 @@ function summary(s: Session) {
     native: 'Reading libsession.so. The request signature is an HMAC-SHA256 over device_id and a timestamp; now following how the key is derived from ANDROID_ID.',
     load: 'Ran the 15-minute load test through the proxy: success holds at 100% until minute 10, then falls to 62%. Waiting for the refresh fix to run it again.',
   };
-  return JSON.stringify({ doing: s.turns ? doing[script(s, '')] : `Getting started on: ${s.instructions['nebula-goal'] ?? 'its goal'}`, live: sc.live.slice(0, 2).map(([text, state]) => ({ text, state })) });
+  const title: Record<string, string> = { login: 'Refresh 401', native: 'libsession signature', load: 'Refresh load test' };
+  return JSON.stringify({ title: title[script(s, '')], doing: s.turns ? doing[script(s, '')] : `Getting started on: ${s.instructions['nebula-goal'] ?? 'its goal'}`, live: sc.live.slice(0, 2).map(([text, state]) => ({ text, state })) });
 }
 
 Bun.serve({

@@ -38,17 +38,20 @@
     <div class="empty-wrap">
       <div class="empty">
         <h2>Open your first agent</h2>
-        <p class="muted">An agent is an opencode session with a goal. Open one for each line of the investigation; they work side by side, and each one keeps you posted on what it tries.</p>
+        <p class="muted">An agent is an opencode session, with every skill at hand. Open one and give it its task: it names itself from it. Open one for each line of the investigation; they work side by side and keep you posted on what they try.</p>
         <div class="templates">
           {#each TEMPLATES as t (t.name)}
-            <button class="tpl" onclick={() => ((app.newAgentPreset = t), (app.newAgent = true))}>
+            <button class="tpl" onclick={() => app.quickAgent(t)}>
               <Icon name={t.icon} size={15} />
               <span class="tt"><strong>{t.name}</strong><span class="faint">{t.goal}</span></span>
               <Icon name="arrow" size={13} />
             </button>
           {/each}
         </div>
-        <Button variant="primary" icon="plus" kbd="Ctrl N" onclick={() => (app.newAgent = true)}>New agent</Button>
+        <div class="start">
+          <Button variant="primary" icon="plus" kbd="Ctrl N" onclick={() => app.quickAgent()}>New agent</Button>
+          <Button variant="ghost" kbd="Ctrl Shift N" onclick={() => (app.newAgent = true)}>With options…</Button>
+        </div>
       </div>
     </div>
   {/if}
@@ -75,6 +78,10 @@
     align-items: flex-start;
     gap: var(--space-3);
     width: min(480px, 100%);
+  }
+  .start {
+    display: flex;
+    gap: 8px;
   }
   .templates {
     width: 100%;

@@ -21,7 +21,7 @@
   <div class="head">
     <span class="label">Agents</span>
     {#if app.agents.length}<span class="faint count" title="nebula runs up to {MAX} agents at once">{app.agents.length} · max {MAX}</span>{/if}
-    <button class="add" aria-label="New agent" title="New agent (Ctrl+N)" onclick={() => (app.newAgent = true)} disabled={app.agents.length >= MAX}>
+    <button class="add" aria-label="New agent" title="New agent (Ctrl+N); with options: Ctrl+Shift+N" onclick={() => app.quickAgent()} disabled={app.agents.length >= MAX}>
       <Icon name="plus" size={15} />
     </button>
   </div>
@@ -40,7 +40,7 @@
           {#if a.goal}<span class="goal ellipsis" title={a.goal}>{a.goal}</span>{/if}
           {#key a.summary}
             <span class="doing" class:open={on} class:placeholder={!a.summary} in:fly={{ y: 3, duration: 260, easing: cubicOut }}>
-              {a.summary || (a.goal ? 'Waiting for its first message.' : 'No goal yet. Open it and tell it what to find out.')}
+              {a.summary || (a.goal ? 'Waiting for its first message.' : 'New: give it its task.')}
             </span>
           {/key}
           {#if a.playbook}
@@ -60,7 +60,7 @@
     {/each}
   </ul>
   {#if app.agents.length && app.agents.length < MAX}
-    <button class="new" onclick={() => (app.newAgent = true)}>
+    <button class="new" onclick={() => app.quickAgent()} title="Its first message is its task; with options: Ctrl+Shift+N">
       <Icon name="plus" size={14} /> New agent <kbd>Ctrl N</kbd>
     </button>
   {/if}

@@ -10,7 +10,7 @@ C++ engine. `nebula mcp`, `nebula fx ...` and the other forensic subcommands run
 
 | Screen | What it is for |
 |---|---|
-| **Agents** (`Ctrl+1`) | Up to eight agents (A–H), each with a goal. The sidebar shows what each one is doing in a few lines, written by its own model after each step, with its state: *Working*, *Needs you* (a permission), *Asked you* (its answer ended on a question), *Done*, *Stopped*, *Error*. The session streams reasoning, tool calls and text. The composer always shows who the message goes to. |
+| **Agents** (`Ctrl+1`) | Up to eight agents at once. `Ctrl+N` opens one at once, with every skill at hand: its first message is its task and becomes its goal, and its model names it. `Ctrl+Shift+N` opens one with a name, goal, model and skills to load up front. The sidebar shows what each one is doing in a few lines, written by its own model after each step, with its state: *Working*, *Needs you* (a permission), *Asked you* (its answer ended on a question), *Done*, *Stopped*, *Error*. The session streams reasoning, tool calls and text. The composer always shows who the message goes to. |
 | **Live working** (right panel) | What the agent is trying, written by the agent itself (`nebula_live`) as it works: *trying*, *ok*, *failed*, *blocked*, *note*. Attempts still running when its turn ends show as *left open*. |
 | **Playbooks** (right panel) | Procedures you start with one click, step by step: *New investigation*, *Load test*, *Review*, *Deploy*. A playbook that changes production asks first. The agent marks each step done; you can mark one done or blocked yourself. |
 | **Case** (`Ctrl+2`) | The case's source of truth, written by the agents (`nebula_catalog_put`) and editable by you: credentials and session cookies, tokens (JWTs decoded, with their expiry), protections (anti-tamper, pinning, signing), cryptography, routes, hypotheses and measurements. Secrets are masked until you reveal them. Changes since you last looked are marked. |
@@ -18,7 +18,7 @@ C++ engine. `nebula mcp`, `nebula fx ...` and the other forensic subcommands run
 | **Tests** (`Ctrl+4`) | Hypotheses (open, confirmed, rejected: you decide) and the measurements, drawn as charts. |
 | **Review** (`Ctrl+5`) | What each agent changed in the folder, file by file. `J`/`K` move between files, `R` marks one reviewed, and **Ask** sends a question about a hunk to the agent that wrote it. |
 
-Other keys: `Ctrl+K` opens the command palette, `Ctrl+N` a new agent, `Alt+1`…`Alt+8` jumps to an agent, `Ctrl+J`
+Other keys: `Ctrl+K` opens the command palette, `Ctrl+N` a new agent (`Ctrl+Shift+N` with options), `Alt+1`…`Alt+8` jumps to an agent, `Ctrl+J`
 to the next agent waiting for you, `Ctrl+.` interrupts the current one, `Y`/`N` answers its permission.
 
 When an agent starts waiting for you and the window is not in front, nebula sends a system notification ("C wants to

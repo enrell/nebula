@@ -8,8 +8,8 @@ import { expect, test, type Page } from '@playwright/test';
 const url = () => process.env.NEBULA_E2E_URL!;
 
 async function createAgent(page: Page, name: string, goal: string, first?: string) {
-  await page.keyboard.press('Control+n');
-  const dialog = page.getByRole('dialog', { name: 'New agent' });
+  await page.keyboard.press('Control+Shift+n');
+  const dialog = page.getByRole('dialog', { name: 'New agent with options' });
   await expect(dialog).toBeVisible();
   await dialog.getByLabel('Name').fill(name);
   await dialog.getByLabel(/^Goal/).fill(goal);
@@ -227,6 +227,19 @@ test('a whole investigation', async ({ page }) => {
   await lume.hover();
   await lume.getByRole('button', { name: 'Open' }).click();
   await expect(page.locator('.sidebar .card')).toHaveCount(3);
+
+  // --- an agent at once: Ctrl+N, its first message is its task, its goal, and its model names it
+  await page.keyboard.press('Control+n');
+  const d = page.getByRole('region', { name: 'D · Agent D' });
+  await expect(d).toBeVisible();
+  const dBox = page.getByLabel('Message to D · Agent D');
+  await expect(dBox).toBeFocused();
+  await expect(dBox).toHaveAttribute('placeholder', /Its task/);
+  await dBox.fill('The scraper refresh fails with 401 after ten minutes. Find out why.');
+  await dBox.press('Enter');
+  const dCard = page.locator('.sidebar .card', { hasText: 'The scraper refresh fails with 401 after ten minutes.' });
+  await expect(dCard.locator('.goal')).toHaveText('The scraper refresh fails with 401 after ten minutes.');
+  await expect(dCard.locator('.name')).toHaveText('Refresh 401', { timeout: 20_000 });
 
   expect(errors, errors.join('\n')).toEqual([]);
 });

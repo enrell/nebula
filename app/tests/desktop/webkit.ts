@@ -91,7 +91,8 @@ async function main() {
     writeFileSync(join(shots, `webkit-${name}.png`), Buffer.from(r.value, 'base64'));
   };
   const text = (sel: string) => js<string | null>(`const e = document.querySelector(arguments[0]); return e ? e.textContent : null`, sel);
-  const key = (k: string, mods: { ctrlKey?: boolean } = {}) => js(`window.dispatchEvent(new KeyboardEvent('keydown', { key: arguments[0], ctrlKey: !!arguments[1], bubbles: true }))`, k, mods.ctrlKey);
+  const key = (k: string, mods: { ctrlKey?: boolean; shiftKey?: boolean } = {}) =>
+    js(`window.dispatchEvent(new KeyboardEvent('keydown', { key: arguments[0], ctrlKey: !!arguments[1], shiftKey: !!arguments[2], bubbles: true }))`, k, mods.ctrlKey, mods.shiftKey);
   const fill = (sel: string, v: string) =>
     js(`const e = document.querySelector(arguments[0]); const p = Object.getPrototypeOf(e); Object.getOwnPropertyDescriptor(p, 'value').set.call(e, arguments[1]); e.dispatchEvent(new Event('input', { bubbles: true }));`, sel, v);
   const click = (sel: string, hasText = '') =>
@@ -103,7 +104,7 @@ async function main() {
     await until('the empty agents screen', async () => (await text('h1, h2'))?.includes('Open your first agent'));
     await shot('empty');
 
-    await key('n', { ctrlKey: true });
+    await key('N', { ctrlKey: true, shiftKey: true });
     await until('the New agent dialog', async () => text('#na-name').then((v) => v !== null));
     await fill('#na-name', 'Login and session');
     await fill('#na-goal', "Why the scraper's refresh returns 401 after ten minutes");

@@ -32,8 +32,8 @@ test('a workspace on another machine over SSH', async () => {
   await expect(page).toHaveTitle(new RegExp(`nebula — .+ on ${host}$`));
 
   // an agent there: its answer streams back through the tunnel
-  await page.keyboard.press('Control+n');
-  const dialog = page.getByRole('dialog', { name: 'New agent' });
+  await page.keyboard.press('Control+Shift+n');
+  const dialog = page.getByRole('dialog', { name: 'New agent with options' });
   await dialog.getByLabel('Name').fill('Login and session');
   await dialog.getByLabel(/^Goal/).fill("Why the scraper's refresh returns 401 after ten minutes");
   await dialog.getByLabel(/^First message/).fill('The scraper refresh fails with 401 after ten minutes. Find out why.');

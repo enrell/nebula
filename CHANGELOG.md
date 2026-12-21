@@ -7,7 +7,7 @@ All notable changes to nebula are documented here. Release tags match `project(n
 ### Added
 
 - **The desktop app** (`app/`, Tauri 2): a new window for investigations run by several opencode agents, replacing the Qt window for that work. See [docs/app.md](docs/app.md).
-  - **Agents**: up to eight, each with a goal; the sidebar shows what each is doing, summarized by its own model, and whether it needs you (a permission) or asked you something. Sessions stream reasoning, tool calls and text; the composer always names the agent a message goes to.
+  - **Agents**: up to eight, opened with one key (`Ctrl+N`): the first message is the task and the goal, and the agent's model names it; `Ctrl+Shift+N` sets a name, goal, model and skills up front; the sidebar shows what each is doing, summarized by its own model, and whether it needs you (a permission) or asked you something. Sessions stream reasoning, tool calls and text; the composer always names the agent a message goes to.
   - **Live working**: the agent writes what it is trying as it works; attempts still running when its turn ends show as left open.
   - **Case**: the source of truth the agents keep (credentials, session cookies, JWTs decoded with their expiry, protections, cryptography, routes, hypotheses, measurements), editable, with changes since you last looked marked.
   - **Requests**, **Tests** and **Review**: the recorded requests side by side with the same route from another source; hypotheses and measurement charts; what each agent changed, with a question about a hunk sent to its author.
