@@ -77,7 +77,7 @@ QVariantList Launcher::presets() const {
 
 QString Launcher::currentCwd() const {
     auto *p = m_ws->focusedPane();
-    return p && !p->cwd().isEmpty() ? p->cwd() : QDir::homePath();
+    return p && !p->cwd().isEmpty() ? p->cwd() : Paths::home();
 }
 
 // A prompt pasted into an agent (or a shell) once it is ready: bracketed paste keeps newlines and tabs as text, but an
@@ -145,7 +145,7 @@ QVariantMap Launcher::launch(const QVariantMap &o) {
 
     QString cwd = o["cwd"].toString().trimmed();
     if (cwd.isEmpty()) cwd = currentCwd();
-    if (cwd.startsWith("~")) cwd = QDir::homePath() + cwd.mid(1);
+    if (cwd.startsWith("~")) cwd = Paths::home() + cwd.mid(1);
     if (!QFileInfo(cwd).isDir()) return err("directory does not exist: " + cwd);
 
     const QString profile = o["profile"].toString();

@@ -438,7 +438,7 @@ void Tab::toggleZoom() {
 // ---------------- Space ----------------
 
 Space::Space(const QString &cwd, QObject *parent) : QObject(parent) {
-    m_cwd = cwd.isEmpty() ? QDir::homePath() : cwd;
+    m_cwd = cwd.isEmpty() ? Paths::home() : cwd;
     addTab(m_cwd);
 }
 
@@ -468,7 +468,7 @@ QJsonObject Space::toJson() const {
 Space *Space::restore(const QJsonObject &o, const QSet<int> &live, QObject *parent) {
     auto *s = new Space(RestoreTag{}, parent);
     s->m_cwd = o["cwd"].toString();
-    if (s->m_cwd.isEmpty() || !QFileInfo(s->m_cwd).isDir()) s->m_cwd = QDir::homePath();
+    if (s->m_cwd.isEmpty() || !QFileInfo(s->m_cwd).isDir()) s->m_cwd = Paths::home();
     s->m_custom = o["name"].toString();
     s->m_profile = o["profile"].toString();
     for (const QJsonValue &v : o["tabs"].toArray())
@@ -481,7 +481,7 @@ Space *Space::restore(const QJsonObject &o, const QSet<int> &live, QObject *pare
 QString Space::name() const {
     if (!m_custom.isEmpty()) return m_custom;
     const QString dir = cwd();
-    if (dir == QDir::homePath()) return "~";
+    if (dir == Paths::home()) return "~";
     const QString n = QFileInfo(dir).fileName();
     return n.isEmpty() ? "/" : n;
 }
@@ -863,7 +863,7 @@ int Workspace::newSpace(const QString &cwd, const QString &name, const QString &
     QString dir = cwd;
     if (dir.isEmpty()) {
         auto *c = currentSpace();
-        dir = c ? c->cwd() : QDir::homePath();
+        dir = c ? c->cwd() : Paths::home();
     }
     auto *s = new Space(Space::RestoreTag{}, this);
     s->m_cwd = dir;
@@ -1114,7 +1114,7 @@ QString Workspace::spaceDir() const {
 
 QString Workspace::projectDir() const {
     Space *s = currentSpace();
-    const QString dir = s ? s->cwd() : QDir::homePath();
+    const QString dir = s ? s->cwd() : Paths::home();
     QProcess git;
     git.setWorkingDirectory(dir);
     git.start("git", {"rev-parse", "--show-toplevel"});
@@ -1135,7 +1135,7 @@ void Workspace::terminalAt(const QString &dir) {
 QString Workspace::currentDir() const {
     Space *s = currentSpace();
     Tab *t = s ? s->currentTab() : nullptr;
-    if (!t) return QDir::homePath();
+    if (!t) return Paths::home();
     if (TerminalSession *ts = t->focusedSession()) return ts->cwd();
     if (EditorPane *e = t->editorById(t->focusedId())) return e->baseDir();
     return s->cwd();

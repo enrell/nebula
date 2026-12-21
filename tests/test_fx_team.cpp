@@ -3,6 +3,9 @@
 #include "forensics/runner.h"
 #include "forensics/team.h"
 #include "tools.h"
+#include "paths.h"
+#include "platform.h"
+#include "testenv.h"
 #include <QCoreApplication>
 #include <QDate>
 #include <QDir>
@@ -321,7 +324,7 @@ static const QStringList kHiddenFromOpencode{"activity.record", "case.create", "
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     QTemporaryDir tmp;
-    qputenv("HOME", tmp.path().toUtf8());
+    TestEnv::setHome(tmp.path());
     qputenv("NEBULA_SOCKET", "/nonexistent");
     qputenv("NEBULA_CASES_DIR", (tmp.path() + "/cases").toUtf8());
     const QString dir = tmp.path() + "/case-team";
@@ -682,7 +685,7 @@ int main(int argc, char **argv) {
         installCaseKit(*c, "examiner");
         CHECK_EQ(QString::fromUtf8(readAll(dir + "/AGENTS.md")), "edited by the lead\n");
         CHECK(countAction(*c, "kit.installed") == 1);   // nothing written, nothing recorded
-        QFile::remove(dir + "/.nebula/playbooks/reporting.md");
+        TestEnv::unlink(dir + "/.nebula/playbooks/reporting.md");
         installCaseKit(*c, "examiner");
         CHECK(countAction(*c, "kit.installed") == 2);
         const QJsonObject d = lastAction(*c, "kit.installed")["details"].toObject();
@@ -1031,7 +1034,7 @@ int main(int argc, char **argv) {
         QJsonObject theirs = QJsonDocument::fromJson(nebulaV1).object();
         theirs["model"] = "anthropic/claude";
         writeV1(QJsonDocument(theirs).toJson());
-        QFile::remove(v1->path("GEMINI.md"));
+        TestEnv::unlink(v1->path("GEMINI.md"));
         const QStringList kept = installCaseKit(*v1, "examiner");
         CHECK(QFile::exists(v1->path("opencode.json")));
         CHECK(!lastAction(*v1, "kit.installed")["details"].toObject().contains("removed"));
@@ -1058,9 +1061,9 @@ int main(int argc, char **argv) {
         CHECK(outside.open(QIODevice::WriteOnly));
         outside.write("# the user's file\n");
         outside.close();
-        CHECK(QFile::link(tmp.path() + "/elsewhere/shellrc", lk->path("AGENTS.md")));          // a link at a kit file
-        CHECK(QFile::link(tmp.path() + "/elsewhere/missing", lk->path("CLAUDE.md")));          // a dangling one
-        CHECK(QFile::link(tmp.path() + "/elsewhere/dir", lk->path(".opencode")));              // a link on the way
+        CHECK(TestEnv::link(tmp.path() + "/elsewhere/shellrc", lk->path("AGENTS.md")));          // a link at a kit file
+        CHECK(TestEnv::link(tmp.path() + "/elsewhere/missing", lk->path("CLAUDE.md")));          // a dangling one
+        CHECK(TestEnv::link(tmp.path() + "/elsewhere/dir", lk->path(".opencode")));              // a link on the way
         installCaseKit(*lk, "examiner");
         CHECK_EQ(QString::fromUtf8(readAll(tmp.path() + "/elsewhere/shellrc")), "# the user's file\n");
         CHECK(!QFile::exists(tmp.path() + "/elsewhere/missing"));
@@ -1118,19 +1121,23 @@ int main(int argc, char **argv) {
         const QByteArray savedPath = qgetenv("PATH");
         const QString bin = tmp.path() + "/toolbin";
         QDir().mkpath(bin);
-        QDir().mkpath(tmp.path() + "/.config/nebula");
+        QDir().mkpath(Paths::configDir());
+        // a stand-in that does nothing: a sh script, or a .cmd on Windows (a program there needs an extension PATHEXT lists)
+        const auto fakeTool = [&](const QString &name) {
+            QFile f(bin + "/" + name + (Platform::isWindows ? ".cmd" : ""));
+            CHECK(f.open(QIODevice::WriteOnly));
+            f.write(Platform::isWindows ? "@echo off\r\nexit /b 0\r\n" : "#!/bin/sh\nexit 0\n");
+            f.close();
+            f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        };
         // jadx is there; apktool is pinned to a file that does not exist; nothing else is installed
-        QFile jadx(bin + "/jadx");
-        CHECK(jadx.open(QIODevice::WriteOnly));
-        jadx.write("#!/bin/sh\nexit 0\n");
-        jadx.close();
-        jadx.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
-        QFile cfg(tmp.path() + "/.config/nebula/forensics.json");
+        fakeTool("jadx");
+        QFile cfg(Paths::configDir() + "/forensics.json");
         CHECK(cfg.open(QIODevice::WriteOnly | QIODevice::Truncate));
         cfg.write(QJsonDocument(QJsonObject{{"tools", QJsonObject{{"apktool", tmp.path() + "/nowhere/apktool"}}}}).toJson());
         cfg.close();
         qputenv("PATH", bin.toUtf8());
-        qputenv("NEBULA_FX_TOOL_DIRS", "");
+        TestEnv::noToolDirs();
 
         FakeNebula up;
         Ctx ms;
@@ -1144,7 +1151,7 @@ int main(int argc, char **argv) {
         CHECK(text.contains("## This machine\n"));
         CHECK(text.indexOf("## This machine") < text.indexOf("## Rules that always hold"));
         CHECK(text.contains("- Tools your methods use that this machine lacks:"));
-        CHECK(text.contains("  - apktool (") && text.contains("): unusable: " + tmp.path() + "/.config/nebula/forensics.json sets \"apktool\""));
+        CHECK(text.contains("  - apktool (") && text.contains("): unusable: " + Paths::configDir() + "/forensics.json sets \"apktool\""));
         CHECK(text.contains("`apk_decode` needs it."));
         CHECK(text.contains("  - java (") && text.contains("missing. `apk_decode`, `apk_decompile` need it."));
         CHECK(text.contains("missing. `apk_triage` works without it and says what could not be checked."));
@@ -1201,14 +1208,8 @@ int main(int argc, char **argv) {
         CHECK(call("team.context", {{"role", "web"}}, bare).toObject()["text"].toString().contains("The nebula window is not running"));
 
         // everything installed (as far as the role's methods go) and the window up: no section at all
-        for (const char *t : {"apktool", "java", "apksigner", "aapt2", "unzip", "rizin", "rz-bin", "binwalk", "file", "strings", "yara"}) {
-            QFile f(bin + "/" + t);
-            CHECK(f.open(QIODevice::WriteOnly));
-            f.write("#!/bin/sh\nexit 0\n");
-            f.close();
-            f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
-        }
-        CHECK(QFile::remove(cfg.fileName()));
+        for (const char *t : {"apktool", "java", "apksigner", "aapt2", "unzip", "rizin", "rz-bin", "binwalk", "file", "strings", "yara"}) fakeTool(t);
+        CHECK(TestEnv::unlink(cfg.fileName()));
         ms.api = up.api();
         mc = call("team.context", {{"role", "mobile-static"}}, ms).toObject();
         CHECK(!mc["text"].toString().contains("## This machine"));
@@ -1270,12 +1271,12 @@ int main(int argc, char **argv) {
         CHECK(has(st["warnings"].toArray(), "Delete opencode.jsonc and .opencode/plugins/nebula.js from the case folder"));
         CHECK(has(call("team.launch", {{"role", "network"}}, lead3).toObject()["warnings"].toArray(), "does not deny MCP servers"));
         CHECK(call("team.context", {{"role", "web"}}, w3).toObject()["text"].toString().contains("does not deny MCP servers"));
-        QFile::remove(iso->path("GEMINI.md"));   // a kit install that keeps it says so too
+        TestEnv::unlink(iso->path("GEMINI.md"));   // a kit install that keeps it says so too
         CHECK(installCaseKit(*iso, "examiner").filter("does not deny MCP servers").size() == 1);
         CHECK(has(lastAction(*iso, "kit.installed")["details"].toObject()["warnings"].toArray(), "does not deny MCP servers"));
         // deleted as the warning says: the next launch writes it again, with the policies
-        CHECK(QFile::remove(iso->path("opencode.jsonc")));
-        CHECK(QFile::remove(iso->path(".opencode/plugins/nebula.js")));
+        CHECK(TestEnv::unlink(iso->path("opencode.jsonc")));
+        CHECK(TestEnv::unlink(iso->path(".opencode/plugins/nebula.js")));
         CHECK(!call("team.launch", {{"role", "network"}}, lead3).toObject().contains("warnings"));
         CHECK(readObject(iso->path("opencode.jsonc"))["policies"].toArray().size() == 4);
         CHECK(iso->verify()["ok"].toBool());

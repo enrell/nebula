@@ -215,14 +215,20 @@ int main(int argc, char **argv) {
         }
     }
 
-    // 5. secrets
+    // 5. secrets. A logon without a password (an SSH key, a service) has no credential store: Windows refuses with
+    // ERROR_NO_SUCH_LOGON_SESSION, and there is nothing to check
     {
         const std::wstring target = L"nebula-probe/test";
         std::string got;
-        CHECK(winsecret::set(target, "s3cret-\xc3\xa9"), "secret set");
-        CHECK(winsecret::get(target, &got) && got == "s3cret-\xc3\xa9", "secret get '%s'", got.c_str());
-        CHECK(winsecret::remove(target), "secret remove");
-        CHECK(!winsecret::get(target, &got), "secret still there");
+        const bool stored = winsecret::set(target, "s3cret-\xc3\xa9");
+        if (!stored && GetLastError() == ERROR_NO_SUCH_LOGON_SESSION) {
+            std::printf("SKIP secrets: this logon has no credential store (signed in without a password, as over SSH with a key)\n");
+        } else {
+            CHECK(stored, "secret set");
+            CHECK(winsecret::get(target, &got) && got == "s3cret-\xc3\xa9", "secret get '%s'", got.c_str());
+            CHECK(winsecret::remove(target), "secret remove");
+            CHECK(!winsecret::get(target, &got), "secret still there");
+        }
     }
 
     std::printf(failures ? "win_probe: %d failure(s)\n" : "win_probe: ok\n", failures);

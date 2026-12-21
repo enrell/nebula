@@ -162,7 +162,8 @@ private:
     QString m_root, m_rel, m_path, m_failedAt, m_error, m_canonical;
     Status m_status = Status::Failed;
     bool m_open = false, m_noLinks = false;
-    int m_fd = -1;   // POSIX: the folder's descriptor
+    int m_fd = -1;          // POSIX: the folder's descriptor
+    QList<void *> m_pins;   // Windows: the folders from the root down, held open so none can be moved or deleted
 };
 
 // What a hook handed this process on stdin (an agent's JSON payload), read for at most `timeoutMs`. Empty when stdin

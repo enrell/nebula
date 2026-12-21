@@ -1,4 +1,5 @@
 #include "casemodel.h"
+#include "paths.h"
 #include "case.h"
 #include "team.h"
 #include <QCoreApplication>
@@ -312,7 +313,7 @@ int CaseModel::run(const QString &method, const QVariantMap &params) {
         try {
             Fx::Ctx ctx;
             ctx.actor = actor;
-            ctx.cwd = dir.isEmpty() ? QDir::homePath() : dir;
+            ctx.cwd = dir.isEmpty() ? Paths::home() : dir;
             ctx.api = api;
             if (!dir.isEmpty()) ctx.setCase(Fx::Case::open(dir));
             reply = {{"ok", true}, {"result", Fx::call(method, p, ctx).toVariant()}};

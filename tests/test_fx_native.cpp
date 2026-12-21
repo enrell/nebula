@@ -3,6 +3,8 @@
 #include "forensics/native.h"
 #include "forensics/patterns.h"
 #include "forensics/runner.h"
+#include "paths.h"
+#include "testenv.h"
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
@@ -664,13 +666,13 @@ int main(int argc, char **argv) {
     QTemporaryDir tmp;
     const QString home = tmp.path() + "/home";
     QDir().mkpath(home);
-    qputenv("HOME", home.toUtf8());   // before anything reads paths: the tool config is ~/.config/nebula/forensics.json
+    TestEnv::setHome(home);   // before anything reads paths: the tool config is ~/.config/nebula/forensics.json
     qputenv("APPDATA", (home + "/AppData/Roaming").toUtf8());
     qputenv("NEBULA_SOCKET", (tmp.path() + "/none.sock").toUtf8());
     for (const char *v : {"ANDROID_HOME", "ANDROID_SDK_ROOT", "ANDROID_NDK_HOME", "ANDROID_NDK_ROOT", "ANDROID_NDK", "GHIDRA_INSTALL_DIR", "FAKE_ADB_FAIL"})
         qunsetenv(v);
     // the pane commands checked below are quoted for a POSIX shell: the pane shell is pinned, whatever $SHELL says
-    write(home + "/.config/nebula/settings.json", R"({"shell": "/bin/sh"})");
+    write(Paths::configDir() + "/settings.json", R"({"shell": "/bin/sh"})");
 
     testHelpers();
     testFixtures();
@@ -688,13 +690,14 @@ int main(int argc, char **argv) {
     else if (!python) std::puts("skip: python3 is missing: native.yara and native.lldb are not tested");
 
     // The tools are the fakes named in forensics.json and nothing else: a file, strings, rz-bin or binwalk installed
-    // on this machine would change the answers. PATH keeps only python3, for the fakes written in Python.
-    if (posix) {
+    // on this machine would change the answers. PATH keeps only python3, for the fakes written in Python (none where
+    // the fakes do not run).
+    {
         const QString onlyPython = tmp.path() + "/path";
         QDir().mkpath(onlyPython);
-        if (python) QFile::link(python3, onlyPython + "/python3");
+        if (fakes && python) TestEnv::link(python3, onlyPython + "/python3");
         qputenv("PATH", onlyPython.toUtf8());
-        qputenv("NEBULA_FX_TOOL_DIRS", "");
+        TestEnv::noToolDirs();
     }
 
     // fake tools in the temporary HOME, and a fake SDK with two NDKs
@@ -716,7 +719,7 @@ int main(int argc, char **argv) {
             install("fake_adb.py", "adb", "adb");
             install("fake_yara.py", "yara", "yara");
         }
-        write(home + "/.config/nebula/forensics.json", QJsonDocument(QJsonObject{{"tools", toolMap}}).toJson());
+        write(Paths::configDir() + "/forensics.json", QJsonDocument(QJsonObject{{"tools", toolMap}}).toJson());
     }
     const QString sdk = tmp.path() + "/sdk";
     write(sdk + "/ndk/25.2.9519653/toolchains/llvm/prebuilt/linux-x86_64/lib64/clang/14.0.7/lib/linux/aarch64/lldb-server", "old lldb-server");
@@ -796,11 +799,13 @@ int main(int argc, char **argv) {
         // with no strings(1) on PATH the built-in extraction stands in
         CHECK(readAll(dir + "/triage.json").contains("built-in printable ASCII runs"));
         // file(1)'s answer carries a password: masked in what nebula returns and writes, its own output included
-        CHECK(t["file"].toString().startsWith("ELF 64-bit LSB shared object"));
         CHECK(!result.contains(filePassword));
-        CHECK(QFileInfo(dir + "/file.stdout.txt").isFile());
-        CHECK(!readAll(dir + "/file.stdout.txt").contains(filePassword));
-        CHECK(readAll(dir + "/file.stdout.txt").contains("password="));
+        if (fakes) {
+            CHECK(t["file"].toString().startsWith("ELF 64-bit LSB shared object"));
+            CHECK(QFileInfo(dir + "/file.stdout.txt").isFile());
+            CHECK(!readAll(dir + "/file.stdout.txt").contains(filePassword));
+            CHECK(readAll(dir + "/file.stdout.txt").contains("password="));
+        }
         CHECK_EQ(outcome("native.triage"), "ok");
 
         const QJsonObject again = call("native.triage", {{"evidence", "E-0001"}}, ctx).toObject();
@@ -818,7 +823,7 @@ int main(int argc, char **argv) {
         CHECK(strs["masked"].toInt() == strings.count("chars, fp "));
         CHECK(readAll(dir + "/triage.md").contains(QString("%1 value(s) masked").arg(strs["masked"].toInt()).toUtf8()));
         // the tools it lacked are recorded: once one is there, the triage is not reused
-        CHECK_EQ(names(kase->derivedItem(triageId)["tools_missing"].toArray()).join(','), "strings,rz-bin,binwalk");
+        CHECK_EQ(names(kase->derivedItem(triageId)["tools_missing"].toArray()).join(','), fakes ? "strings,rz-bin,binwalk" : "file,strings,rz-bin,binwalk");
         // a sealed triage whose triage.json changed is not reused: it is done again, and the reason said
         {
             const QString latest = forced["derived"].toString();
@@ -936,7 +941,7 @@ int main(int argc, char **argv) {
             write(tmp.path() + "/outside/notes.txt", "not part of the case");
             const QString d = kase->beginDerived("apk-decode", {{"inputs", QJsonArray{"E-0001"}}});
             write(d + "/res/values.xml", "<resources/>");
-            QFile::link(tmp.path() + "/outside/notes.txt", d + "/res/notes.txt");
+            TestEnv::link(tmp.path() + "/outside/notes.txt", d + "/res/notes.txt");
             const QString linked = kase->sealDerived(d, {{"summary", "with a link out"}}, "examiner")["id"].toString();
             CHECK_THROWS(call("native.yara", {{"rules", fixtures + "/rules"}, {"target", linked}}, ctx), "outside the artifact");
             CHECK_EQ(outcome("native.yara"), "refused");
@@ -985,14 +990,14 @@ int main(int argc, char **argv) {
         CHECK_THROWS(call("native.yara", {{"rules", key}, {"target", "E-0001"}}, ctx), ".nebula");
         CHECK_EQ(outcome("native.yara"), "refused");
         CHECK_THROWS(call("native.yara", {{"rules", kase->dir() + "/.nebula"}, {"target", "E-0001"}}, ctx), ".nebula");
-        QFile::link(key, tmp.path() + "/sneaky.yar");
+        TestEnv::link(key, tmp.path() + "/sneaky.yar");
         CHECK_THROWS(call("native.yara", {{"rules", tmp.path() + "/sneaky.yar"}, {"target", "E-0001"}}, ctx), ".nebula");
         write(tmp.path() + "/notes.txt", "rule A { condition: true }");
         CHECK_THROWS(call("native.yara", {{"rules", tmp.path() + "/notes.txt"}, {"target", "E-0001"}}, ctx), "is not one");
         CHECK_EQ(outcome("native.yara"), "refused");
         write(tmp.path() + "/linkrules/a.yar", "rule A { condition: true }");
         write(tmp.path() + "/elsewhere/b.yar", "rule B { condition: true }");
-        QFile::link(tmp.path() + "/elsewhere/b.yar", tmp.path() + "/linkrules/b.yar");
+        TestEnv::link(tmp.path() + "/elsewhere/b.yar", tmp.path() + "/linkrules/b.yar");
         CHECK_THROWS(call("native.yara", {{"rules", tmp.path() + "/linkrules"}, {"target", "E-0001"}}, ctx), "leads out of it");
         CHECK(kase->derived().size() == before);
 
@@ -1226,7 +1231,7 @@ int main(int argc, char **argv) {
         const auto adbCalls = [&] { return QString::fromUtf8(readAll(adbLog)); };
 
         // refusals come before any adb call
-        QFile::remove(adbLog);
+        TestEnv::unlink(adbLog);
         rec.calls.clear();
         CHECK_THROWS(call("native.lldb", {{"serial", "R58M12345"}, {"package", "com.example.app"}}, ctx), "out of scope");
         CHECK_EQ(outcome("native.lldb"), "refused");
@@ -1240,7 +1245,7 @@ int main(int argc, char **argv) {
         CHECK(rec.calls.isEmpty());
 
         // a release build: refused once run-as says so, before anything is pushed
-        QFile::remove(adbLog);
+        TestEnv::unlink(adbLog);
         const int before = kase->derived().size();
         CHECK_THROWS(call("native.lldb", {{"serial", "emulator-5554"}, {"package", "com.example.release"}}, ctx), "not debuggable");
         CHECK_EQ(outcome("native.lldb"), "refused");
@@ -1269,7 +1274,7 @@ int main(int argc, char **argv) {
         CHECK(!kase->state().contains("native.lldb"));
         CHECK(rec.calls.isEmpty());
 
-        QFile::remove(adbLog);
+        TestEnv::unlink(adbLog);
         rec.calls.clear();
         const QJsonObject l = call("native.lldb", {{"serial", "emulator-5554"}, {"package", "com.example.app"}}, ctx).toObject();
         CHECK_EQ(l["abi"].toString(), "arm64-v8a");
@@ -1300,7 +1305,7 @@ int main(int argc, char **argv) {
         CHECK(l["device_changes"].toArray().size() == 3);
         CHECK(QJsonDocument(kase->custody(10)).toJson().contains("native.lldb.device_changes"));
 
-        QFile::remove(adbLog);
+        TestEnv::unlink(adbLog);
         const QJsonObject st = call("native.lldb_stop", {}, ctx).toObject();
         CHECK(st["failed"].toArray().isEmpty());
         CHECK(st["done"].toArray().size() == 4);

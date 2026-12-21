@@ -2,6 +2,8 @@
 #include "forensics/fx.h"
 #include "forensics/patterns.h"
 #include "forensics/web.h"
+#include "paths.h"
+#include "testenv.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QDirIterator>
@@ -101,9 +103,9 @@ int main(int argc, char **argv) {
     const QString fx = QDir(QString::fromLocal8Bit(argv[1])).absoluteFilePath("web");
     QTemporaryDir tmp;
     // before anything reads paths: the tool configuration (forensics.json) lives under HOME
-    qputenv("HOME", tmp.path().toUtf8());
+    TestEnv::setHome(tmp.path());
     qputenv("NEBULA_SOCKET", "/nonexistent");
-    qputenv("NEBULA_FX_TOOL_DIRS", "");   // tools come from PATH and the test's own forensics.json, nothing else
+    TestEnv::noToolDirs();   // tools come from PATH and the test's own forensics.json, nothing else
     for (const char *v : {"http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "all_proxy"}) qunsetenv(v);
 
     // --- source map paths --------------------------------------------------------------------------------------
@@ -784,7 +786,7 @@ int main(int argc, char **argv) {
         if (posix) {
             write(tmp.path() + "/bin/fake_curl", "#!/bin/sh\ntouch '" + marker.toUtf8() + "'\necho '{}'\n");
             QFile::setPermissions(tmp.path() + "/bin/fake_curl", QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
-            write(tmp.path() + "/.config/nebula/forensics.json", QJsonDocument(QJsonObject{{"tools", QJsonObject{{"curl", tmp.path() + "/bin/fake_curl"}}}}).toJson());
+            write(Paths::configDir() + "/forensics.json", QJsonDocument(QJsonObject{{"tools", QJsonObject{{"curl", tmp.path() + "/bin/fake_curl"}}}}).toJson());
         }
 #endif
         const int runsBefore = countAction(c, "tool.run");
@@ -841,11 +843,11 @@ int main(int argc, char **argv) {
         CHECK(countAction(c, "tool.run") == runsBefore);
         CHECK(!QFileInfo::exists(marker));
         // the scope comes before the tool: a broken curl override is reported only for a target that may be reached
-        write(tmp.path() + "/.config/nebula/forensics.json", QJsonDocument(QJsonObject{{"tools", QJsonObject{{"curl", tmp.path() + "/bin/missing-curl"}}}}).toJson());
+        write(Paths::configDir() + "/forensics.json", QJsonDocument(QJsonObject{{"tools", QJsonObject{{"curl", tmp.path() + "/bin/missing-curl"}}}}).toJson());
         attempt({{"url", "https://evil.example.org/"}}, "out of scope", "refused");
         attempt({{"url", "https://app.example.com/"}}, "missing-curl", "error");
         CHECK(countAction(c, "tool.run") == runsBefore);
-        write(tmp.path() + "/.config/nebula/forensics.json", "{\"tools\": {}}");
+        write(Paths::configDir() + "/forensics.json", "{\"tools\": {}}");
         if (!posix) std::printf("skip: no POSIX shell for the fake curl (the refusals were still checked against the custody log)\n");
     }
 

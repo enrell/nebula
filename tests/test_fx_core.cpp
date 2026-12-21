@@ -5,6 +5,8 @@
 #include "forensics/patterns.h"
 #include "forensics/runner.h"
 #include "platform.h"
+#include "paths.h"
+#include "testenv.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
@@ -40,6 +42,25 @@ static void write(const QString &path, const QByteArray &data, bool executable =
     f.write(data);
     f.close();
     if (executable) QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+}
+
+// A stand-in tool that prints `out` (and `err` on stderr) and exits with `code`: a sh script, or on Windows a .cmd (a
+// program there needs an extension PATHEXT lists). Returns its path, the .cmd included.
+static QString fakeTool(const QString &path, const QString &out, const QString &err = {}, int code = 0) {
+    if (Platform::isWindows) {
+        QByteArray s = "@echo off\r\n";
+        if (!out.isEmpty()) s += "echo " + out.toUtf8() + "\r\n";
+        if (!err.isEmpty()) s += "echo " + err.toUtf8() + " 1>&2\r\n";
+        s += "exit /b " + QByteArray::number(code) + "\r\n";
+        write(path + ".cmd", s, true);
+        return path + ".cmd";
+    }
+    QByteArray s = "#!/bin/sh\n";
+    if (!out.isEmpty()) s += "echo '" + out.toUtf8() + "'\n";
+    if (!err.isEmpty()) s += "echo '" + err.toUtf8() + "' >&2\n";
+    s += "exit " + QByteArray::number(code) + "\n";
+    write(path, s, true);
+    return path;
 }
 
 static QByteArray readAll(const QString &path) {
@@ -718,7 +739,7 @@ static void testRedactionGaps() {
 
 // --- platform ---------------------------------------------------------------------------------------------------
 
-static void testPlatform(const QString &home) {
+static void testPlatform() {
     CHECK(Platform::hasControlChars(QStringLiteral("a\tb")) && Platform::hasControlChars(QStringLiteral("x\x15y")) && Platform::hasControlChars(QString(QChar(0x7f))) &&
           Platform::hasControlChars(QString(QChar(0x85))));
     CHECK(!Platform::hasControlChars(QStringLiteral("é€ ’ plain")));
@@ -748,11 +769,12 @@ static void testPlatform(const QString &home) {
     CHECK(Platform::shellKind("/bin/zsh") == ShellKind::Posix);
 
     // no Settings in this process (like nebula-fx and `nebula mcp`): the pane shell comes from settings.json
-    const QString settings = home + "/.config/nebula/settings.json";
+    const QString settings = Paths::configDir() + "/settings.json";
     const QByteArray shellBefore = qgetenv("SHELL");
     qputenv("SHELL", "/bin/bash");
-    QFile::remove(settings);
-    CHECK(Platform::paneShellKind() == ShellKind::Posix);
+    TestEnv::unlink(settings);
+    // with no setting: $SHELL, or PowerShell on Windows (which has no $SHELL)
+    CHECK(Platform::paneShellKind() == (Platform::isWindows ? ShellKind::PowerShell : ShellKind::Posix));
     write(settings, R"({"shell": "/usr/bin/pwsh", "fontSize": 12})");
     CHECK(Platform::paneShellKind() == ShellKind::PowerShell);
     CHECK(paneCommand({"mitmdump", "-w", "/case/flows"}, {"K=v"}).startsWith("$env:K='v'; & 'mitmdump'"));
@@ -760,8 +782,8 @@ static void testPlatform(const QString &home) {
     CHECK(Platform::paneShellKind() == ShellKind::Fish);
     write(settings, R"({"shell": ""})");
     qputenv("SHELL", "/usr/bin/fish");
-    CHECK(Platform::paneShellKind() == ShellKind::Fish);
-    QFile::remove(settings);
+    CHECK(Platform::paneShellKind() == (Platform::isWindows ? ShellKind::PowerShell : ShellKind::Fish));
+    TestEnv::unlink(settings);
     qputenv("SHELL", shellBefore);
 }
 
@@ -779,8 +801,9 @@ static QString shellRun(const QString &shell, const QStringList &shellArgs, cons
 static void testPaneCommands(const QString &tmp) {
     const QStringList words{"plain", "a b", "it's", "x\\", "y'z", "a\\\\b", "end\\", "; touch ./PWN; echo ", "$HOME", "`id`", "$(id)", "*", "~",
                             "=ls", "a\"b", QString::fromUtf8("€uro ’q’"), "{a,b}", "%self", "#c", "", "-n", "x=y"};
-    // the same arguments come out of each shell, and nothing runs
-    const QString bash = QStandardPaths::findExecutable("bash"), fish = QStandardPaths::findExecutable("fish");
+    // the same arguments come out of each shell, and nothing runs (on Windows "bash" is WSL's launcher: not this system's)
+    const QString bash = TestEnv::posix ? QStandardPaths::findExecutable("bash") : QString();
+    const QString fish = TestEnv::posix ? QStandardPaths::findExecutable("fish") : QString();
     QString expected;
     for (const QString &w : words) expected += w + "\n";
     const QString dir = tmp + "/shells";
@@ -867,6 +890,18 @@ static void testCommandRecords() {
 // --- running tools ----------------------------------------------------------------------------------------------
 
 static void testRun(const QString &tmp) {
+    if (Platform::isWindows) {
+        // the same through cmd.exe and PowerShell: what a step runs on Windows
+        const RunResult r = run("cmd", {"/d", "/c", "echo hi&echo oops>&2"});
+        CHECK(r.ok() && r.out == "hi\r\n" && r.err == "oops\r\n" && r.outBytes == 4 && r.errBytes == 6 && !r.truncated);
+        RunOptions o;
+        o.timeoutMs = 4000;
+        o.timeoutEndsRun = true;
+        const RunResult t = run("powershell", {"-NoProfile", "-NonInteractive", "-Command", "Write-Output started; Start-Sleep 30"}, o);
+        CHECK(t.stoppedAtTimeout && !t.timedOut && t.exitCode == 0 && t.ok() && t.error.isEmpty());
+        CHECK(t.out == "started\r\n");
+        return;
+    }
     {
         const RunResult r = run("sh", {"-c", "echo hi; echo oops >&2"});
         CHECK(r.ok() && r.out == "hi\n" && r.err == "oops\n" && r.outBytes == 3 && r.errBytes == 5 && !r.truncated);
@@ -913,38 +948,41 @@ static void testRun(const QString &tmp) {
 }
 
 static void testTools(const QString &tmp, const QString &home) {
-    const QString config = home + "/.config/nebula/forensics.json";
+    const QString config = Paths::configDir() + "/forensics.json";
     const auto pin = [&](const QJsonObject &tools) { write(config, QJsonDocument(QJsonObject{{"tools", tools}}).toJson()); };
 
     // versions: asked again when the file changes, is re-pointed, or gave no answer
-    const QString yara = tmp + "/bin/yara", yara2 = tmp + "/bin2/yara";
-    write(yara, "#!/bin/sh\necho yara-test 1.0\n", true);
+    const QString ext = Platform::isWindows ? ".cmd" : "";
+    const QString yara = fakeTool(tmp + "/bin/yara", "yara-test 1.0"), yara2 = tmp + "/bin2/yara" + ext;
     pin({{"yara", yara}});
     CHECK_EQ(findTool("yara"), yara);
     CHECK_EQ(toolVersion("yara"), "yara-test 1.0");
-    write(yara, "#!/bin/sh\necho yara-test 2.0 upgraded\n", true);
+    fakeTool(tmp + "/bin/yara", "yara-test 2.0 upgraded");
     CHECK_EQ(toolVersion("yara"), "yara-test 2.0 upgraded");
-    write(yara2, "#!/bin/sh\necho yara-two\n", true);
+    fakeTool(tmp + "/bin2/yara", "yara-two");
     pin({{"yara", yara2}});
     CHECK_EQ(toolVersion("yara"), "yara-two");
     const QString flag = tmp + "/yara-ready";
-    write(yara2, ("#!/bin/sh\n[ -f '" + flag + "' ] && echo yara-three\nexit 0\n").toUtf8(), true);
+    if (Platform::isWindows) write(yara2, ("@echo off\r\nif exist \"" + QDir::toNativeSeparators(flag) + "\" echo yara-three\r\nexit /b 0\r\n").toUtf8(), true);
+    else write(yara2, ("#!/bin/sh\n[ -f '" + flag + "' ] && echo yara-three\nexit 0\n").toUtf8(), true);
     CHECK_EQ(toolVersion("yara"), "");
     write(flag, "");
     CHECK_EQ(toolVersion("yara"), "yara-three");
 
     // overrides: ~ and relative paths; one that leads nowhere is an error, never a silent fallback to PATH
-    write(home + "/bin/file-custom", "#!/bin/sh\necho custom-file 9.9\n", true);
-    pin({{"file", "~/bin/file-custom"}});
-    CHECK_EQ(findTool("file"), home + "/bin/file-custom");
+    fakeTool(home + "/bin/file-custom", "custom-file 9.9");
+    pin({{"file", "~/bin/file-custom" + ext}});
+    CHECK_EQ(findTool("file"), home + "/bin/file-custom" + ext);
     CHECK_EQ(toolVersion("file"), "custom-file 9.9");
-    write(home + "/.config/nebula/tools/file-rel", "#!/bin/sh\necho rel\n", true);
-    pin({{"file", "tools/file-rel"}});
-    CHECK_EQ(findTool("file"), home + "/.config/nebula/tools/file-rel");
-    pin({{"file", "sh"}});
-    CHECK_EQ(findTool("file"), QStandardPaths::findExecutable("sh"));
-    write(home + "/bin/not-exec", "#!/bin/sh\n");
-    pin({{"file", "~/bin/not-exec"}});
+    fakeTool(Paths::configDir() + "/tools/file-rel", "rel");
+    pin({{"file", "tools/file-rel" + ext}});
+    CHECK_EQ(findTool("file"), Paths::configDir() + "/tools/file-rel" + ext);
+    const QString onPath = Platform::isWindows ? "cmd" : "sh";
+    pin({{"file", onPath}});
+    CHECK_EQ(findTool("file"), QStandardPaths::findExecutable(onPath));
+    // not executable: no execute bit, or on Windows no program extension
+    write(home + "/bin/not-exec" + (Platform::isWindows ? ".txt" : ""), "#!/bin/sh\n");
+    pin({{"file", "~/bin/not-exec" + QString(Platform::isWindows ? ".txt" : "")}});
     CHECK(findTool("file").isEmpty());
     CHECK(toolProblem("file").contains("not executable"));
     CHECK_THROWS(requireTool("file"), "not executable");
@@ -1045,12 +1083,14 @@ static void testTools(const QString &tmp, const QString &home) {
     {
         const QByteArray pathBefore = qgetenv("PATH");
         qputenv("PATH", (tmp + "/nobin").toLocal8Bit());
-        qputenv("NEBULA_FX_TOOL_DIRS", "");
-        const QString apktool = tmp + "/broken/apktool", jadx = tmp + "/broken/jadx", aapt2 = tmp + "/broken/aapt2";
-        write(apktool, "#!/bin/sh\necho 'Error: Unable to access jarfile /opt/apktool/apktool.jar' >&2\nexit 1\n", true);
-        write(jadx, "#!/bin/sh\necho jadx 1.5.1\n", true);
-        // what a broken tool prints ends up in a script: it must stay inside a comment
-        write(aapt2, "#!/bin/sh\nprintf 'bad\\rrm -rf ~/ x --password=hunter2hunter2\\n' >&2\nexit 2\n", true);
+        TestEnv::noToolDirs();
+        const QString apktool = fakeTool(tmp + "/broken/apktool", {}, "Error: Unable to access jarfile /opt/apktool/apktool.jar", 1);
+        const QString jadx = fakeTool(tmp + "/broken/jadx", "jadx 1.5.1");
+        // what a broken tool prints ends up in a script: it must stay inside a comment (a carriage return included,
+        // which a .cmd cannot print)
+        QString aapt2 = tmp + "/broken/aapt2";
+        if (Platform::isWindows) aapt2 = fakeTool(aapt2, {}, "bad rm -rf ~/ x --password=hunter2hunter2", 2);
+        else write(aapt2, "#!/bin/sh\nprintf 'bad\\rrm -rf ~/ x --password=hunter2hunter2\\n' >&2\nexit 2\n", true);
         pin({{"apktool", apktool}, {"jadx", jadx}, {"aapt2", aapt2}});
         const ToolProbe probe = probeTool("apktool");
         CHECK(probe.broken && probe.path == apktool && probe.version.isEmpty());
@@ -1105,15 +1145,15 @@ static void testTools(const QString &tmp, const QString &home) {
     }
 
     // NEBULA_FX_TOOL_DIRS replaces the known places (PATH stays)
-    write(home + "/.local/bin/nebula-probe-tool", "#!/bin/sh\n", true);
-    write(tmp + "/dirs/nebula-probe-tool", "#!/bin/sh\n", true);
+    fakeTool(home + "/.local/bin/nebula-probe-tool", {});
+    fakeTool(tmp + "/dirs/nebula-probe-tool", {});
     qunsetenv("NEBULA_FX_TOOL_DIRS");
-    CHECK_EQ(findTool("nebula-probe-tool"), home + "/.local/bin/nebula-probe-tool");
+    CHECK_EQ(findTool("nebula-probe-tool"), home + "/.local/bin/nebula-probe-tool" + ext);
     qputenv("NEBULA_FX_TOOL_DIRS", (tmp + "/nowhere" + QDir::listSeparator() + tmp + "/dirs").toLocal8Bit());
-    CHECK_EQ(findTool("nebula-probe-tool"), tmp + "/dirs/nebula-probe-tool");
-    qputenv("NEBULA_FX_TOOL_DIRS", "");
+    CHECK_EQ(findTool("nebula-probe-tool"), tmp + "/dirs/nebula-probe-tool" + ext);
+    TestEnv::noToolDirs();
     CHECK(findTool("nebula-probe-tool").isEmpty());
-    CHECK_EQ(findTool("sh"), QStandardPaths::findExecutable("sh"));
+    CHECK_EQ(findTool(onPath), QStandardPaths::findExecutable(onPath));
     qunsetenv("NEBULA_FX_TOOL_DIRS");
 
     // lab run 2, J: dexdump is a toolkit tool (the agents run it on a decoded copy's DEX files instead of writing a
@@ -1122,12 +1162,10 @@ static void testTools(const QString &tmp, const QString &home) {
         const QByteArray pathBefore = qgetenv("PATH");
         qputenv("PATH", (tmp + "/empty-path").toLocal8Bit());
         qputenv("ANDROID_HOME", (tmp + "/sdk").toLocal8Bit());
-        write(tmp + "/sdk/build-tools/9.0.0/dexdump", "#!/bin/sh\n", true);
-        write(tmp + "/sdk/build-tools/36.0.0/dexdump", "#!/bin/sh\n", true);
-        write(tmp + "/sdk/build-tools/34.0.0/dexdump", "#!/bin/sh\n", true);
+        for (const char *v : {"9.0.0", "36.0.0", "34.0.0"}) fakeTool(tmp + "/sdk/build-tools/" + v + "/dexdump", {});
         const Tool *dexdump = toolInfo("dexdump");
         CHECK(dexdump && dexdump->category == "android" && dexdump->methods.isEmpty() && dexdump->install.contains("build-tools"));
-        CHECK_EQ(findTool("dexdump"), tmp + "/sdk/build-tools/36.0.0/dexdump");
+        CHECK_EQ(findTool("dexdump"), tmp + "/sdk/build-tools/36.0.0/dexdump" + ext);
         qunsetenv("ANDROID_HOME");
         CHECK(findTool("dexdump").isEmpty() || !findTool("dexdump").startsWith(tmp + "/sdk"));
         qputenv("PATH", pathBefore);
@@ -1135,6 +1173,10 @@ static void testTools(const QString &tmp, const QString &home) {
 }
 
 static void testRunTool(const QString &tmp) {
+    if (!TestEnv::posix) {
+        std::printf("skip: the tool-run records are checked with POSIX tools (head, sh, true); run() itself is checked on this system above\n");
+        return;
+    }
     auto c = Case::create(tmp + "/case", {{"title", "Core"}},
                           {{"authorization", QJsonObject{{"authorized_by", "Ana Lima (CISO, Example Ltd)"}, {"reference", "ENG-2026-041"}}}}, "examiner");
     Ctx ctx;
@@ -1199,7 +1241,7 @@ static void testRunTool(const QString &tmp) {
 
     // G13: paths outside the case are not repeated in errors, custody or reports; the tool's own and the case's are
     {
-        const QString home = QDir::homePath();
+        const QString home = Paths::home();
         CHECK_EQ(scrubPaths("Unable to access jarfile " + home + "/Work/client-x/apktool.jar.", {}), "Unable to access jarfile <path>.");
         CHECK_EQ(scrubPaths("cannot open ~/Work/client-x/a.bin: denied"), "cannot open <path>: denied");
         CHECK_EQ(scrubPaths("Unable to access jarfile /opt/x.jar"), "Unable to access jarfile <path>");
@@ -1207,6 +1249,8 @@ static void testRunTool(const QString &tmp) {
                  "/opt/tools/apktool: Unable to access jarfile <path>");
         CHECK_EQ(scrubPaths("jarfile:/srv/clients/acme/x.jar"), "jarfile:<path>");
         CHECK_EQ(scrubPaths("load C:\\Users\\bob\\Work\\acme\\x.dll failed"), "load <path> failed");
+        CHECK_EQ(scrubPaths("load C:/Users/bob/Work/acme/x.dll failed"), "load <path> failed");
+        CHECK_EQ(scrubPaths("C:/Tools/yara.exe: cannot open C:/Users/bob/x.bin", {"C:/Tools/yara.exe"}), "C:/Tools/yara.exe: cannot open <path>");
         CHECK_EQ(scrubPaths("/usr/bin/apktool: /dev/kvm busy, see https://example.org/a/b and a/b/c"),
                  "/usr/bin/apktool: /dev/kvm busy, see https://example.org/a/b and a/b/c");
         CHECK_EQ(scrubPaths(c->dir() + "/evidence/E-0001/a.so: bad ELF; /opt/x/y: no", {c->dir()}), c->dir() + "/evidence/E-0001/a.so: bad ELF; <path>: no");
@@ -1228,7 +1272,7 @@ static void testRunTool(const QString &tmp) {
               " timesync-status) printf '       Server: 192.0.2.7 (ntp.example.org)\\n       Offset: +1.204ms\\n';;\n"
               " *) echo \"refusing $*\" >&2; touch '" + (tmp + "/clock-was-set").toUtf8() + "'; exit 1;;\nesac\n", true);
         qputenv("PATH", bin.toLocal8Bit());
-        qputenv("NEBULA_FX_TOOL_DIRS", "");
+        TestEnv::noToolDirs();
         const QJsonObject k = call("toolkit.clock", {}, ctx).toObject();
         CHECK(k["timezone"] == "America/Recife" && k["ntp_enabled"] == "yes" && k["ntp_synchronized"] == "yes" && k["rtc_in_local_time"] == "no");
         CHECK(k["ntp_service"] == "systemd-timesyncd" && k["ntp_server"] == "192.0.2.7 (ntp.example.org)" && k["ntp_offset"] == "+1.204ms");
@@ -1250,12 +1294,12 @@ static void testRunTool(const QString &tmp) {
         const QStringList runs = clockRuns("timedatectl");
         CHECK(runs.size() == 2 && runs.value(0).endsWith("/timedatectl show") && runs.value(1).endsWith("/timedatectl timesync-status"));
         // chrony instead, and nothing at all: what is not known is said to be unknown
-        QFile::remove(bin + "/timedatectl");
+        TestEnv::unlink(bin + "/timedatectl");
         write(bin + "/chronyc", "#!/bin/sh\nprintf 'Reference ID    : C0000207 (ntp.example.org)\\nSystem time     : 0.000012 seconds fast of NTP time\\nLeap status     : Normal\\n'\n", true);
         const QJsonObject ch = call("toolkit.clock", {}, ctx).toObject();
         CHECK(ch["ntp_service"] == "chronyd" && ch["ntp_synchronized"] == "yes" && ch["ntp_offset"] == "0.000012 seconds fast of NTP time");
         CHECK(clockRuns("chronyc").size() == 1 && clockRuns("chronyc").value(0).endsWith("/chronyc tracking") && clockRuns("timedatectl").size() == 2);
-        QFile::remove(bin + "/chronyc");
+        TestEnv::unlink(bin + "/chronyc");
         const QJsonObject none = call("toolkit.clock", {}, ctx).toObject();
         CHECK(none["ntp_synchronized"] == "unknown" && none["ntp_service"] == "unknown" && none["ntp_server"] == "unknown" && none["sources"].toArray().isEmpty());
         CHECK(!none["timezone"].toString().isEmpty());
@@ -1278,7 +1322,7 @@ static void testRunTool(const QString &tmp) {
     CHECK(c->verify()["ok"].toBool());
 }
 
-static void testOpenPane(const QString &tmp, const QString &home) {
+static void testOpenPane(const QString &tmp) {
     auto c = Case::create(tmp + "/case-panes", {{"title", "Panes"}},
                           {{"authorization", QJsonObject{{"authorized_by", "Ana Lima (CISO, Example Ltd)"}, {"reference", "ENG-2026-041"}}}}, "examiner");
     QList<QPair<QString, QJsonObject>> api;
@@ -1292,7 +1336,7 @@ static void testOpenPane(const QString &tmp, const QString &home) {
         if (method == "pane.split" || method == "agent.launch") return QJsonObject{{"pane", 7}};
         return QJsonObject();
     };
-    const QString settings = home + "/.config/nebula/settings.json";
+    const QString settings = Paths::configDir() + "/settings.json";
     write(settings, R"({"shell": "/bin/bash"})");
     const QString dir = tmp + "/a dir";
     QDir().mkpath(dir);
@@ -1319,16 +1363,18 @@ static void testOpenPane(const QString &tmp, const QString &home) {
     api.clear();
     openPane(ctx, {"frida", "end\\"}, dir + "\\x");
     if (api.size() == 2) CHECK_EQ(api[1].second["text"].toString(), "cd '" + dir + "\\x'; frida 'end\\\\'");
-    QFile::remove(settings);
+    TestEnv::unlink(settings);
 }
 
 int main(int argc, char **argv) {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);   // the FAIL lines before an uncaught exception still show
+    TestEnv::reportUncaught();
     QCoreApplication app(argc, argv);
     QTemporaryDir tmpDir;
     const QString tmp = tmpDir.path(), home = tmp + "/home";
     QDir().mkpath(home);
     // every path the core reads (forensics.json, settings.json, ~/.local/bin) lives in the throw-away HOME
-    qputenv("HOME", home.toLocal8Bit());
+    TestEnv::setHome(home);
     qputenv("APPDATA", (home + "/AppData/Roaming").toLocal8Bit());
     qputenv("NEBULA_SOCKET", (tmp + "/none.sock").toLocal8Bit());
     for (const char *v : {"ANDROID_HOME", "ANDROID_SDK_ROOT", "GHIDRA_INSTALL_DIR", "NEBULA_FX_TOOL_DIRS", "NEBULA_CASE", "NEBULA_ROLE"}) qunsetenv(v);
@@ -1343,13 +1389,13 @@ int main(int argc, char **argv) {
     testRegister();
     testRegisterPrefixes();
     testSessionIds();
-    testPlatform(home);
+    testPlatform();
     testPaneCommands(tmp);
     testCommandRecords();
     testRun(tmp);
     testTools(tmp, home);
     testRunTool(tmp);
-    testOpenPane(tmp, home);
+    testOpenPane(tmp);
 
     std::printf(failures ? "%d failure(s)\n" : "ok\n", failures);
     return failures ? 1 : 0;

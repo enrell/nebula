@@ -7,6 +7,7 @@
 #include "integrations.h"
 #include "opencode.h"
 #include "platform.h"
+#include "testenv.h"
 #include "tools.h"
 #include <QCoreApplication>
 #include <QDir>
@@ -52,7 +53,7 @@ static QStringList through(const QString &shell, const QStringList &shellArgs, c
 int main(int argc, char **argv) {
     QTemporaryDir tmp;
     // nothing here may reach a real nebula, the user's opencode config or the user's cases
-    qputenv("HOME", tmp.path().toUtf8());
+    TestEnv::setHome(tmp.path());
     qputenv("XDG_CONFIG_HOME", (tmp.path() + "/.config").toUtf8());
     qputenv("NEBULA_SOCKET", (tmp.path() + "/no-nebula.sock").toUtf8());
     qputenv("NEBULA_CASES_DIR", (tmp.path() + "/cases").toUtf8());
@@ -183,11 +184,14 @@ int main(int argc, char **argv) {
         const QStringList words = {"printf", "%s\\n", "plain", "with space", "it's", "a\\b", "\\'", "trailing\\", "$(id)", "`id`", "*", "~", "{a,b}",
                                    "x=y", "-x", "ünï", "a\"b", "!!", "50%", "#hash", "a;b|c&d", "provider/model#high"};
         const QStringList expect = words.mid(2);
-        CHECK(through("/bin/sh", {"-c"}, Platform::commandLine(words, Platform::ShellKind::Posix)) == expect);
-        const QString bash = QStandardPaths::findExecutable("bash");
-        if (!bash.isEmpty()) CHECK(through(bash, {"--norc", "--noprofile", "-c"}, Platform::commandLine(words, Platform::ShellKind::Posix)) == expect);
-        const QString fish = QStandardPaths::findExecutable("fish");
-        if (!fish.isEmpty()) CHECK(through(fish, {"--no-config", "-c"}, Platform::commandLine(words, Platform::ShellKind::Fish)) == expect);
+        // (on Windows "bash" is WSL's launcher, and there is no /bin/sh)
+        if (TestEnv::posix) {
+            CHECK(through("/bin/sh", {"-c"}, Platform::commandLine(words, Platform::ShellKind::Posix)) == expect);
+            const QString bash = QStandardPaths::findExecutable("bash");
+            if (!bash.isEmpty()) CHECK(through(bash, {"--norc", "--noprofile", "-c"}, Platform::commandLine(words, Platform::ShellKind::Posix)) == expect);
+            const QString fish = QStandardPaths::findExecutable("fish");
+            if (!fish.isEmpty()) CHECK(through(fish, {"--no-config", "-c"}, Platform::commandLine(words, Platform::ShellKind::Fish)) == expect);
+        }
         CHECK_EQ(Platform::commandLine({"C:/Program Files/nebula/nebula.exe", "opencode-start", "it's"}, Platform::ShellKind::PowerShell),
                  "& 'C:/Program Files/nebula/nebula.exe' 'opencode-start' 'it''s'");
         CHECK(Platform::commandLine({"C:/Program Files/nebula/nebula-fx.exe", "x"}, Platform::ShellKind::Cmd).startsWith("\"C:/Program Files/nebula/nebula-fx.exe\" "));
@@ -376,14 +380,18 @@ exit 7
         const QString dot = tmp.path() + "/dotfiles/opencode.json";
         write(dot, R"({"provider":{"x":{"options":{"apiKey":"sk-secret"}}}})");
         QFile::setPermissions(dot, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-        CHECK(QFile::link(dot, cfg));
-        CHECK_EQ(integ.install("opencode", "mcp"), "");
-        CHECK(QFileInfo(cfg).isSymLink());
-        CHECK(json(readAll(dot))["mcp"].toObject()["servers"].toObject().contains("nebula"));
-        CHECK(json(readAll(dot))["provider"].toObject().contains("x"));
-        CHECK(QFile::permissions(dot) == (QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ReadUser | QFileDevice::WriteUser));
-        CHECK(QDir(tmp.path() + "/dotfiles").entryList(QDir::Files | QDir::Hidden).size() == 1);   // no temporary left
-        QFile::remove(cfg);
+        if (TestEnv::link(dot, cfg)) {
+            CHECK_EQ(integ.install("opencode", "mcp"), "");
+            CHECK(QFileInfo(cfg).isSymbolicLink());
+            CHECK(json(readAll(dot))["mcp"].toObject()["servers"].toObject().contains("nebula"));
+            CHECK(json(readAll(dot))["provider"].toObject().contains("x"));
+            if (TestEnv::posix)   // Windows has no group and others bits to keep
+                CHECK(QFile::permissions(dot) == (QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ReadUser | QFileDevice::WriteUser));
+            CHECK(QDir(tmp.path() + "/dotfiles").entryList(QDir::Files | QDir::Hidden).size() == 1);   // no temporary left
+            TestEnv::unlink(cfg);
+        } else {
+            std::printf("note: no symbolic links here; the symlinked-dotfile check was skipped\n");
+        }
         QFile::remove(cfg + ".nebula-bak");
         // a file nebula cannot read is not taken as empty, and one it cannot replace is left as it was
         const QByteArray theirs = R"({"theme":"z"})";

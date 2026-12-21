@@ -635,7 +635,8 @@ clock.
 
 Tools are found on `PATH`, then in `~/.local/bin`, in the Android SDK (`ANDROID_HOME`, `ANDROID_SDK_ROOT` or
 `~/Android/Sdk`) and in Ghidra's folder (`GHIDRA_INSTALL_DIR`). `NEBULA_FX_TOOL_DIRS`, a list of folders separated
-like `PATH`, replaces those extra folders whenever it is set, even when empty; `PATH` is still searched. In the SDK
+like `PATH`, replaces those extra folders whenever it is set, even when empty (Windows cannot hold an empty variable:
+name a folder that does not exist there); `PATH` is still searched. In the SDK
 the newest `build-tools` version is searched first (`apksigner`, `aapt2`, `dexdump`).
 
 `dexdump` is a toolkit tool that no method runs: agents run it on the DEX files of a decoded copy (`apk.decode`),

@@ -1497,7 +1497,7 @@ QString avdHome() {
     if (!user.isEmpty()) return user + "/avd";
     const QString legacy = qEnvironmentVariable("ANDROID_SDK_HOME");
     if (!legacy.isEmpty()) return legacy + "/.android/avd";
-    return QDir::homePath() + "/.android/avd";
+    return Paths::home() + "/.android/avd";
 }
 
 QString readText(const QString &path) { return QString::fromUtf8(readCapped(path, 1 << 20)); }

@@ -106,8 +106,9 @@ QString toolLocale() {
 
 QString scrubPaths(const QString &text, const QStringList &keep) {
     if (!text.contains('/') && !text.contains('\\')) return text;
-    // a path starts a word (after a space, a quote, '=', '(', ':' not followed by "//"); a URL's path is not one
-    static const QRegularExpression re("(?<![\\w.~/\\\\:-])(~?/[^\\s'\"`<>|;,(){}\\[\\]]+|[A-Za-z]:\\\\[^\\s'\"`<>|;,(){}\\[\\]]+)"
+    // a path starts a word (after a space, a quote, '=', '(', ':' not followed by "//"); a URL's path is not one. A
+    // Windows path has either separator: Qt writes C:/Users/..., Windows C:\Users\...
+    static const QRegularExpression re("(?<![\\w.~/\\\\:-])(~?/[^\\s'\"`<>|;,(){}\\[\\]]+|[A-Za-z]:[\\\\/][^\\s'\"`<>|;,(){}\\[\\]]+)"
                                        "|(?<=[\\w-]:)(/[^/\\s'\"`<>|;,(){}\\[\\]][^\\s'\"`<>|;,(){}\\[\\]]*)");
     static const QStringList system{"/usr/", "/etc/", "/dev/", "/proc/", "/sys/", "/bin/", "/sbin/", "/lib/", "/lib32/", "/lib64/"};
     QStringList kept;
@@ -115,7 +116,7 @@ QString scrubPaths(const QString &text, const QStringList &keep) {
         if (k.isEmpty()) continue;
         kept << QDir::cleanPath(QDir::fromNativeSeparators(k));
     }
-    const QString home = QDir::homePath();
+    const QString home = Paths::home();
     QString out;
     int pos = 0;
     for (auto it = re.globalMatch(text); it.hasNext();) {
@@ -133,7 +134,9 @@ QString scrubPaths(const QString &text, const QStringList &keep) {
         for (const QString &s : system) keepIt |= full.startsWith(s);
         // /dev/shm and /dev/mqueue hold files of anyone's making, not devices
         if (full.startsWith(QLatin1String("/dev/shm/")) || full.startsWith(QLatin1String("/dev/mqueue/"))) keepIt = false;
-        for (const QString &k : std::as_const(kept)) keepIt |= full == k || full.startsWith(k + "/");
+        // Windows paths name the same file in any case
+        const Qt::CaseSensitivity cs = Platform::isWindows ? Qt::CaseInsensitive : Qt::CaseSensitive;
+        for (const QString &k : std::as_const(kept)) keepIt |= full.compare(k, cs) == 0 || full.startsWith(k + "/", cs);
         if (keepIt) continue;
         out += QStringView(text).mid(pos, m.capturedStart(g) - pos);
         out += QStringLiteral("<path>");
@@ -387,7 +390,7 @@ QString androidSdk() {
         const QString d = qEnvironmentVariable(qPrintable(v));
         if (!d.isEmpty() && QFileInfo(d).isDir()) return d;
     }
-    for (const QString &d : {QDir::homePath() + "/Android/Sdk", QDir::homePath() + "/Library/Android/sdk", QStringLiteral("/opt/android-sdk")})
+    for (const QString &d : {Paths::home() + "/Android/Sdk", Paths::home() + "/Library/Android/sdk", QStringLiteral("/opt/android-sdk")})
         if (QFileInfo(d).isDir()) return d;
     return {};
 }
@@ -398,7 +401,7 @@ QStringList extraDirs() {
     // set (even empty): these folders replace the known places, so a test or a pinned setup sees only what it names
     if (qEnvironmentVariableIsSet("NEBULA_FX_TOOL_DIRS"))
         return qEnvironmentVariable("NEBULA_FX_TOOL_DIRS").split(QDir::listSeparator(), Qt::SkipEmptyParts);
-    QStringList dirs{QDir::homePath() + "/.local/bin"};
+    QStringList dirs{Paths::home() + "/.local/bin"};
     const QString sdk = androidSdk();
     if (!sdk.isEmpty()) {
         dirs << sdk + "/platform-tools" << sdk + "/emulator" << sdk + "/cmdline-tools/latest/bin";
@@ -450,7 +453,7 @@ Override toolOverride(const QString &id) {
         problem(where + ", which is not a path");
         return o;
     }
-    if (p == "~" || p.startsWith("~/") || (Platform::isWindows && p.startsWith("~\\"))) p = QDir::homePath() + p.mid(1);
+    if (p == "~" || p.startsWith("~/") || (Platform::isWindows && p.startsWith("~\\"))) p = Paths::home() + p.mid(1);
     if (!p.contains('/') && !p.contains('\\')) {
         // a bare name: another executable to look for the same way ("python3.12", "gdb-multiarch")
         o.path = searchExecutable(p);

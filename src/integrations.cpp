@@ -17,7 +17,7 @@ namespace {
 const char *kMarker = "pane.report_state";
 const QStringList kAgents = {"claude", "opencode", "codex", "gemini", "devin"};
 
-QString home() { return QDir::homePath(); }
+QString home() { return Paths::home(); }
 QString bin() { return Paths::selfExe(); }
 
 // Windows has no `sh` to rely on: nebula itself is the hook (`ctl --hook` stays silent and succeeds when it is not
@@ -166,7 +166,7 @@ QString codexConfig() { return home() + "/.codex/config.toml"; }
 QString geminiSettings() { return home() + "/.gemini/settings.json"; }
 QString devinConfigDir() {
 #ifdef Q_OS_WIN
-    return QDir::fromNativeSeparators(qEnvironmentVariable("APPDATA", QDir::homePath() + "/AppData/Roaming")) + "/devin";
+    return QDir::fromNativeSeparators(qEnvironmentVariable("APPDATA", Paths::home() + "/AppData/Roaming")) + "/devin";
 #else
     return home() + "/.config/devin";
 #endif

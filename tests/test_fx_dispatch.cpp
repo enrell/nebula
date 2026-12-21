@@ -8,6 +8,8 @@
 #include "forensics/fx.h"
 #include "forensics/patterns.h"
 #include "settings.h"
+#include "paths.h"
+#include "testenv.h"
 #include <QAbstractItemModel>
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -95,7 +97,7 @@ static QString markdownOf(const QString &doc) {
 int main(int argc, char **argv) {
     QTemporaryDir tmp;
     // nothing here may reach a real nebula, a real settings.json or the user's cases
-    qputenv("HOME", tmp.path().toUtf8());
+    TestEnv::setHome(tmp.path());
     qputenv("NEBULA_SOCKET", (tmp.path() + "/no-nebula.sock").toUtf8());
     qputenv("NEBULA_CASES_DIR", (tmp.path() + "/cases").toUtf8());
     qunsetenv("NEBULA_ROLE");
@@ -1055,7 +1057,7 @@ int main(int argc, char **argv) {
         CHECK(!e["details"].toObject()["result"].toObject()["ok"].toBool());
         QJsonArray problems = e["details"].toObject()["problems"].toArray();
         CHECK(!problems.isEmpty() && problems[0].toString().contains("planted.txt"));
-        QFile::remove(bdir + "/planted.txt");
+        TestEnv::unlink(bdir + "/planted.txt");
         // a changed original
         write(v->path(v->evidenceItem("E-0001")["file"].toString()), "changed\n");
         CHECK(runCli({"case.verify"}, nullptr) == 4);
@@ -1142,7 +1144,8 @@ int main(int argc, char **argv) {
         // the register: fingerprints and lengths of what the scanner masked, owner-only, never a value
         CHECK(reg.contains((fpPass + " 17 found").toLatin1()) && reg.contains((fpJwt + " " + QString::number(jwt.size()) + " found").toLatin1()));
         CHECK(!reg.contains("Zq9") && !reg.contains("eyJ"));
-        CHECK((QFile(rdir + "/.nebula/register").permissions() & (QFileDevice::ReadGroup | QFileDevice::ReadOther)) == 0);
+        if (TestEnv::posix)   // Windows has no group and others bits: the profile folder's access rules apply
+            CHECK((QFile(rdir + "/.nebula/register").permissions() & (QFileDevice::ReadGroup | QFileDevice::ReadOther)) == 0);
 
         // pasted into a command the harness records: masked with the same fingerprint, though no rule knows the word
         ctx.actor = "lead";
@@ -1202,8 +1205,8 @@ int main(int argc, char **argv) {
             CHECK(refused && lastEntry(*k)["details"].toObject()["outcome"].toString() == "refused");
         }
         // what the examiner gave (a test account's token) goes on: here to curl, which is pinned to nowhere
-        QDir().mkpath(tmp.path() + "/.config/nebula");
-        write(tmp.path() + "/.config/nebula/forensics.json", R"({"tools": {"curl": "/nonexistent/curl-for-the-test"}})");
+        QDir().mkpath(Paths::configDir());
+        write(Paths::configDir() + "/forensics.json", R"({"tools": {"curl": "/nonexistent/curl-for-the-test"}})");
         const auto sentOn = [&](const QJsonObject &p) {
             try {
                 call("web.acquire", p, ctx);
@@ -1254,7 +1257,7 @@ int main(int argc, char **argv) {
         CHECK(sentOn({{"url", "https://app.example.com/admin"}}));
         // the scope still comes first: an out-of-scope host is refused whatever the rules say
         CHECK_REFUSED(call("web.acquire", {{"url", "https://evil.example.org/admin"}}, ctx), "out of scope");
-        QFile::remove(tmp.path() + "/.config/nebula/forensics.json");
+        TestEnv::unlink(Paths::configDir() + "/forensics.json");
         CHECK(k->verify(false)["ok"].toBool());
     }
 
@@ -1313,7 +1316,7 @@ int main(int argc, char **argv) {
         CHECK(changed);
         write(kdir + "/" + b, "short\n");
         CHECK(!k->verify(false)["ok"].toBool());
-        QFile::remove(kdir + "/" + a);
+        TestEnv::unlink(kdir + "/" + a);
         v = k->verify(false);
         bool missing = false;
         for (const QJsonValue &pr : v["problems"].toArray()) missing |= pr.toString() == "kept result " + a + ": is missing (the harness recorded keeping it)";

@@ -1,4 +1,5 @@
 #include "ptyprocess.h"
+#include "paths.h"
 #include "win/conpty.h"
 #include "win/winproc.h"
 #include <QDir>
@@ -60,7 +61,7 @@ Pty::Pty(QObject *parent) : QObject(parent), d(new Impl) {}
 
 Pty *Pty::start(const Spec &spec, QString *error, QObject *parent) {
     QString cwd = spec.cwd;
-    if (cwd.isEmpty() || !QDir(cwd).exists()) cwd = QDir::homePath();
+    if (cwd.isEmpty() || !QDir(cwd).exists()) cwd = Paths::home();
     std::wstring why;
     conpty::Session *s = conpty::start(spec.shell.toStdWString(), QDir::toNativeSeparators(cwd).toStdWString(), environmentBlock(spec.env),
                                        spec.rows, spec.cols, &why);

@@ -63,6 +63,11 @@ comes from `settings.json` or else from `$SHELL`, and some tests run the quoted 
 `SHELL=/bin/bash ctest ...` and `SHELL=/usr/bin/fish ctest ...` (with fish installed) before a change to quoting,
 launching or pane commands.
 
+**A test never writes in the real home folder.** A unit test that needs a home folder calls
+`TestEnv::setHome(dir)` from `tests/testenv.h`. It sets `HOME`, plus `USERPROFILE`, `APPDATA` and `LOCALAPPDATA` on
+Windows, and ends the test if nebula's home or config folder did not move. Links in tests are made with
+`TestEnv::link`, since `QFile::link` makes a `.lnk` shortcut on Windows, not a link.
+
 **Build id.** Every build writes `build*/generated/nebula_build.h`, which defines `NEBULA_BUILD`: `git describe` of
 the tree, with `-dirty` when it has uncommitted or untracked changes, or `unknown` outside a git checkout. It is worked
 out at every build, not at configure time, and rewritten only when it changes, so a changed id recompiles what uses

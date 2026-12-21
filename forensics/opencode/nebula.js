@@ -980,7 +980,9 @@ function pathOfWord(word, { home, cwd }) {
 // path, ~ or $HOME, up to the next quote, space or bracket.
 function homeMentions(text, home) {
   if (!home) return [];
-  const esc = home.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // on Windows the home folder is found written either way: C:\Users\me or C:/Users/me
+  const spellings = path.sep === "\\" ? [home, home.replace(/\\/g, "/")] : [home];
+  const esc = spellings.map((h) => h.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
   const re = new RegExp(`(?:^|[^\\w.~/-])(${esc}|~|\\$\\{?HOME\\}?)(?=$|[/\\s'"\`;,)\\]}])([^\\s'"\`;,)\\]}]*)`, "g");
   const out = [];
   let m;
@@ -1078,13 +1080,19 @@ const escapeRe = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 function scrubPaths(text, root, home) {
   let t = String(text);
   const end = "(?=$|[\\s'\"`;:,|&()<>=\\]}])";
+  // the rest of a path after the folder; on Windows its separators are written as / (as on every other system), and
+  // the folder is found written either way (C:\Users\... or C:/Users/...)
+  const rest = "([^\\s'\"`;:,|&()<>=\\]}]*)";
+  const windows = path.sep === "\\";
+  const slashes = (s) => (windows ? s.replace(/\\/g, "/") : s);
+  const either = (p) => (windows ? `(?:${escapeRe(p)}|${escapeRe(p.replace(/\\/g, "/"))})` : escapeRe(p));
   if (root) {
-    const r = path.resolve(root);
-    t = t.replace(new RegExp(escapeRe(r) + "[\\\\/]", "g"), "").replace(new RegExp(escapeRe(r) + end, "g"), ".");
+    const r = either(path.resolve(root));
+    t = t.replace(new RegExp(r + "[\\\\/]" + rest, "g"), (_, p) => slashes(p)).replace(new RegExp(r + end, "g"), ".");
   }
   if (home) {
     const h = path.resolve(home);
-    if (h !== path.parse(h).root) t = t.replace(new RegExp(escapeRe(h) + "(?=$|[\\\\/\\s'\"`;:,|&()<>=\\]}])", "g"), "~");
+    if (h !== path.parse(h).root) t = t.replace(new RegExp(either(h) + "(?=$|[\\\\/\\s'\"`;:,|&()<>=\\]}])" + rest, "g"), (_, p) => "~" + slashes(p));
   }
   return t;
 }
@@ -1416,7 +1424,7 @@ export default {
         }
       };
       for (const t of targets) {
-        const rel = path.relative(root, t);
+        const rel = path.relative(root, t).split(path.sep).join("/");
         const no = (why) => ({ ok: false, path: rel, reason: why });
         const parts = path.relative(derivedDir, t).split(path.sep);
         const id = /^(D-\d+)-/.exec(parts[0] ?? "")?.[1];
@@ -2041,6 +2049,11 @@ export default {
       if (!ac.signal.aborted) warn(`the event stream stopped: ${err?.message ?? err}`);
     });
 
-    return () => ac.abort();
+    // teardown: the event stream stops; the custody records already queued are still written, and the promise returned
+    // says when (a nebula-fx call is a process working in the case folder, which Windows does not let anyone remove)
+    return () => {
+      ac.abort();
+      return chain.then(() => {});
+    };
   },
 };

@@ -72,16 +72,16 @@ QStringList strList(const QJsonObject &p, const QString &key) {
 
 QString absPath(const Ctx &ctx, const QString &p) {
     QString s = p.trimmed();
-    if (s == "~") s = QDir::homePath();
-    else if (s.startsWith("~/")) s = QDir::homePath() + s.mid(1);
+    if (s == "~") s = Paths::home();
+    else if (s.startsWith("~/")) s = Paths::home() + s.mid(1);
     return QFileInfo(s).isRelative() ? QDir::cleanPath(QDir(ctx.cwd.isEmpty() ? QDir::currentPath() : ctx.cwd).absoluteFilePath(s)) : QDir::cleanPath(s);
 }
 
 namespace {
 QString casesRoot() {
     const QString env = qEnvironmentVariable("NEBULA_CASES_DIR").trimmed();
-    if (env.isEmpty()) return QDir::homePath() + "/cases";
-    if (env == "~" || env.startsWith("~/")) return QDir::cleanPath(QDir::homePath() + env.mid(1));
+    if (env.isEmpty()) return Paths::home() + "/cases";
+    if (env == "~" || env.startsWith("~/")) return QDir::cleanPath(Paths::home() + env.mid(1));
     return QDir::cleanPath(QDir(env).absolutePath());
 }
 } // namespace

@@ -1,4 +1,5 @@
 #include "apiserver.h"
+#include "paths.h"
 #include "restore.h"
 #include "integrations.h"
 #include "launcher.h"
@@ -191,7 +192,7 @@ QJsonObject ApiServer::showView(const QJsonObject &p, ViewPane **out) {
     if (cwd.isEmpty()) {
         if (TerminalSession *t = m_ws->findPane(anchor)) cwd = t->cwd();
         else if (ViewPane *av = m_ws->findView(anchor)) cwd = av->baseDir();
-        if (cwd.isEmpty()) cwd = QDir::homePath();
+        if (cwd.isEmpty()) cwd = Paths::home();
     }
     if (!QFileInfo(cwd).isDir()) throw ApiError("cwd is not a directory");
 

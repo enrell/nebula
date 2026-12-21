@@ -1,4 +1,5 @@
 #include "report.h"
+#include "paths.h"
 #include "case.h"
 #include "fx.h"
 #include "patterns.h"
@@ -307,7 +308,7 @@ QString shortPaths(const QString &text, const QString &caseRoot) {
         out.replace(QRegularExpression("(?<![\\w.~-])" + r + "/?(?![\\w.-])"), QStringLiteral("."));   // the folder itself
     }
     QStringList homes;
-    for (const QString &h : {QDir::homePath(), qEnvironmentVariable("HOME"), QDir(QDir::homePath()).canonicalPath()}) {
+    for (const QString &h : {Paths::home(), qEnvironmentVariable("HOME"), QDir(Paths::home()).canonicalPath()}) {
         const QString c = QDir::cleanPath(h);
         if (c.size() > 1 && c != "/" && !homes.contains(c)) homes << c;
     }

@@ -1,4 +1,5 @@
 #include "theme.h"
+#include "paths.h"
 #include "settings.h"
 #include <QDir>
 #include <QFile>
@@ -8,7 +9,7 @@
 
 Theme::Theme(Settings *settings, QObject *parent) : QObject(parent), m_settings(settings) {
     connect(settings, &Settings::fontChanged, this, &Theme::changed);
-    m_dir = QDir::homePath() + "/.local/state/omarchy/current";
+    m_dir = Paths::home() + "/.local/state/omarchy/current";
     m_file = m_dir + "/theme/colors.toml";
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(150);
@@ -35,7 +36,7 @@ void Theme::loadFont() {
     for (const char *f : {"Cascadia Mono", "Cascadia Code", "Consolas"})
         if (installed.contains(f)) { m_fontFamily = f; break; }
 #endif
-    const QString home = QDir::homePath();
+    const QString home = Paths::home();
     struct Src { QString path; QRegularExpression rx; };
     const Src srcs[] = {
         {home + "/.config/ghostty/config", QRegularExpression(R"re(^\s*font-family\s*=\s*"?([^"\n]+)"?)re", QRegularExpression::MultilineOption)},

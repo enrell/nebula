@@ -106,7 +106,7 @@ void HostClient::spawn(int id, const QString &cwd, const QString &shell, int row
     env.append("AINEBULA_BIN=" + Paths::selfExe());
     for (const QString &e : extraEnv) env.append(e);
     send(HostProto::Spawn, id,
-         QJsonDocument(QJsonObject{{"cwd", cwd.isEmpty() ? QDir::homePath() : cwd}, {"shell", Platform::shellCommandLine(shell)},
+         QJsonDocument(QJsonObject{{"cwd", cwd.isEmpty() ? Paths::home() : cwd}, {"shell", Platform::shellCommandLine(shell)},
                                    {"rows", rows}, {"cols", cols}, {"env", env}}).toJson(QJsonDocument::Compact));
 }
 

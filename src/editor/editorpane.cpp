@@ -77,7 +77,7 @@ bool EditorPane::open(const QString &path, QString *error) {
 
 QString EditorPane::fileName() const { return m_path.isEmpty() ? QString("untitled") : QFileInfo(m_path).fileName(); }
 QString EditorPane::label() const { return fileName() + (dirty() ? "  •" : ""); }
-QString EditorPane::baseDir() const { return m_path.isEmpty() ? QDir::homePath() : QFileInfo(m_path).absolutePath(); }
+QString EditorPane::baseDir() const { return m_path.isEmpty() ? Paths::home() : QFileInfo(m_path).absolutePath(); }
 
 bool EditorPane::previewable() const {
     const QString ext = QFileInfo(m_path).suffix().toLower();

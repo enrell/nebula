@@ -480,6 +480,7 @@ QByteArray Platform::readPipedStdin(int timeoutMs) {
 // --- DirHandle ----------------------------------------------------------------------------------------------------
 
 #ifdef Q_OS_WIN
+#include <algorithm>
 #include <filesystem>
 #else
 #include <fcntl.h>
@@ -655,8 +656,12 @@ bool DirHandle::stillThere() const {
 
 #else
 
-// Windows: by path, as before. The folders on the way are checked for links (symbolic links, junctions) when the
-// handle is opened, and again by stillThere(); CREATE_NEW (QIODevice::NewOnly) never opens anything at a name.
+// Windows: each folder from the root down is opened without following a link (FILE_FLAG_OPEN_REPARSE_POINT: a
+// symbolic link or junction is opened itself, and refused) and held open without FILE_SHARE_DELETE until close(), so
+// Windows refuses to move, rename or delete any of them meanwhile: no folder on the way can be swapped for a link
+// while the handle is open. Names inside are then used by path, which stays where it was. A new file is made with
+// CREATE_NEW and FILE_FLAG_OPEN_REPARSE_POINT, so a link at the name, a dangling one included, makes it fail instead
+// of creating the file where the link leads.
 
 namespace {
 bool isLinkPath(const QString &p) {
@@ -665,9 +670,33 @@ bool isLinkPath(const QString &p) {
 }
 std::filesystem::path fsPath(const QString &p) { return std::filesystem::path(p.toStdU16String()); }
 QString fsError(const std::error_code &ec) { return QString::fromLocal8Bit(ec.message()); }
+const wchar_t *wide(const QString &native) { return reinterpret_cast<const wchar_t *>(native.utf16()); }
+// Windows lets another program hold a file open for a moment so that it cannot be replaced or removed (an antivirus
+// or the search indexer reading a file just written): such a step is tried again, for a little over a second
+template <typename Step>
+bool retryBusy(Step step, std::error_code &ec) {
+    for (DWORD wait = 5;; wait *= 2) {
+        ec.clear();
+        step(ec);
+        if (!ec) return true;
+        const int e = ec.value();
+        if ((e != ERROR_ACCESS_DENIED && e != ERROR_SHARING_VIOLATION && e != ERROR_LOCK_VIOLATION) || wait > 640) return false;
+        Sleep(wait);
+    }
+}
+// A folder opened as it is (not followed when it is a link, unless follow), shared for reading and writing only
+HANDLE openFolder(const QString &path, bool follow) {
+    const QString native = QDir::toNativeSeparators(path);
+    return CreateFileW(wide(native), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                       FILE_FLAG_BACKUP_SEMANTICS | (follow ? 0 : FILE_FLAG_OPEN_REPARSE_POINT), nullptr);
+}
 } // namespace
 
-void DirHandle::close() { m_open = false; }
+void DirHandle::close() {
+    for (void *h : std::as_const(m_pins)) CloseHandle(h);
+    m_pins.clear();
+    m_open = false;
+}
 
 bool DirHandle::open(const QString &root, const QString &rel, bool make) {
     close();
@@ -682,25 +711,54 @@ bool DirHandle::open(const QString &root, const QString &rel, bool make) {
         m_status = Status::Outside;
         return fail(rel + " leaves the folder it should be in");
     }
-    if (!QFileInfo(root).isDir()) return fail("cannot open " + root + ": it is not a folder");
+    // the root as it is: a link above or at it is where the root lives
+    HANDLE h = openFolder(root, true);
+    if (h == INVALID_HANDLE_VALUE || !QFileInfo(root).isDir()) {
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+        return fail("cannot open " + root + ": it is not a folder");
+    }
+    m_pins << h;
     QString walk = root, sofar;
     for (const QString &part : std::as_const(parts)) {
         walk += '/' + part;
         sofar += (sofar.isEmpty() ? QString() : QStringLiteral("/")) + part;
         m_failedAt = sofar;
         if (!isLinkPath(walk) && !QFileInfo::exists(walk)) {
-            if (!make) return fail("cannot open " + sofar + ": it does not exist");
-            QDir().mkdir(walk);
+            if (!make) {
+                close();
+                return fail("cannot open " + sofar + ": it does not exist");
+            }
+            CreateDirectoryW(wide(QDir::toNativeSeparators(walk)), nullptr);
         }
-        if (isLinkPath(walk)) {
+        h = openFolder(walk, false);
+        BY_HANDLE_FILE_INFORMATION info{};
+        const bool known = h != INVALID_HANDLE_VALUE && GetFileInformationByHandle(h, &info);
+        if (known && (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+            CloseHandle(h);
+            close();
             m_status = Status::Link;
             return fail(sofar + " is a link, and nothing is written through a link");
         }
-        if (QFileInfo::exists(walk) && !QFileInfo(walk).isDir()) {
+        if (known && !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+            CloseHandle(h);
+            close();
             m_status = Status::NotFolder;
             return fail(sofar + " is in the way and is not a folder");
         }
-        if (!QFileInfo(walk).isDir()) return fail("cannot make the folder " + sofar);
+        if (!known) {
+            if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+            close();
+            if (isLinkPath(walk)) {
+                m_status = Status::Link;
+                return fail(sofar + " is a link, and nothing is written through a link");
+            }
+            if (QFileInfo::exists(walk) && !QFileInfo(walk).isDir()) {
+                m_status = Status::NotFolder;
+                return fail(sofar + " is in the way and is not a folder");
+            }
+            return fail(QFileInfo::exists(walk) ? "cannot open the folder " + sofar : "cannot make the folder " + sofar);
+        }
+        m_pins << h;
     }
     m_failedAt.clear();
     m_canonical = QFileInfo(m_path).canonicalFilePath();
@@ -713,18 +771,33 @@ bool DirHandle::open(const QString &root, const QString &rel, bool make) {
 bool DirHandle::writeNew(const QString &name, const QByteArray &data, bool readOnly) {
     if (!m_open) return fail("cannot create " + m_path + "/" + name + ": its folder is not open");
     const QString p = m_path + "/" + name;
-    QFile f(p);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::NewOnly))
-        return fail("cannot create " + p + ": " + f.errorString() + (isLinkPath(p) ? QStringLiteral(" (a link is there)") : QString()));
-    if (f.write(data) != data.size() || !syncFile(f)) {
-        const QString why = f.errorString();
-        f.close();
-        QFile::remove(p);
-        return fail("cannot write " + p + ": " + why);
+    const HANDLE h = CreateFileW(wide(QDir::toNativeSeparators(p)), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                                 FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        const DWORD e = GetLastError();
+        return fail("cannot create " + p + ": " + qt_error_string(int(e)) + (isLinkPath(p) ? QStringLiteral(" (a link is there)") : QString()));
     }
-    f.close();
+    qsizetype done = 0;
+    bool ok = true;
+    DWORD e = 0;
+    while (ok && done < data.size()) {
+        DWORD wrote = 0;
+        const DWORD chunk = DWORD(std::min<qsizetype>(data.size() - done, 1 << 30));
+        ok = WriteFile(h, data.constData() + done, chunk, &wrote, nullptr) && wrote > 0;
+        if (!ok) e = GetLastError();
+        done += wrote;
+    }
+    if (ok && !FlushFileBuffers(h)) {
+        ok = false;
+        e = GetLastError();
+    }
+    CloseHandle(h);
+    if (!ok) {
+        DeleteFileW(wide(QDir::toNativeSeparators(p)));
+        return fail("cannot write " + p + ": " + qt_error_string(int(e)));
+    }
     if (readOnly && !QFile::setPermissions(p, QFileDevice::ReadOwner | QFileDevice::ReadGroup | QFileDevice::ReadOther)) {
-        QFile::remove(p);
+        DeleteFileW(wide(QDir::toNativeSeparators(p)));
         return fail("cannot make " + p + " read-only");
     }
     return true;
@@ -759,8 +832,7 @@ bool DirHandle::rename(const QString &from, const QString &to) {
     if (readOnlyTarget) QFile::setPermissions(target, QFile::permissions(target) | QFileDevice::WriteOwner);
     std::error_code ec;
     // MoveFileEx: one step, and a link at the name is what gets replaced
-    std::filesystem::rename(fsPath(m_path + "/" + from), fsPath(target), ec);
-    if (!ec) return true;
+    if (retryBusy([&](std::error_code &e) { std::filesystem::rename(fsPath(m_path + "/" + from), fsPath(target), e); }, ec)) return true;
     if (readOnlyTarget) QFile::setPermissions(target, QFileDevice::ReadOwner | QFileDevice::ReadGroup | QFileDevice::ReadOther);
     return fail("cannot write " + target + ": " + fsError(ec));
 }
@@ -771,7 +843,9 @@ bool DirHandle::remove(const QString &name) {
     // a read-only file is not removed on Windows; a link is removed itself, never what it leads to
     if (kind(name) == Kind::File) QFile::setPermissions(p, QFile::permissions(p) | QFileDevice::WriteOwner);
     std::error_code ec;
-    return std::filesystem::remove(fsPath(p), ec) && !ec;
+    bool removed = false;
+    retryBusy([&](std::error_code &e) { removed = std::filesystem::remove(fsPath(p), e); }, ec);
+    return removed && !ec;
 }
 
 DirHandle::Kind DirHandle::kind(const QString &name) const {

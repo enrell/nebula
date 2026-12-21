@@ -4,6 +4,8 @@
 #include "forensics/web.h"
 #include "forensics/runner.h"
 #include "platform.h"
+#include "paths.h"
+#include "testenv.h"
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -259,7 +261,7 @@ static void pureHelpers(const QString &fixtures, const QString &tmp) {
     {
         write(tmp + "/har/outside.txt", "OUTSIDE-SECRET");
         const QString outsideSha = sha256Hex("OUTSIDE-SECRET");
-        QFile::link(tmp + "/har/outside.txt", bodies + "/" + outsideSha);
+        TestEnv::link(tmp + "/har/outside.txt", bodies + "/" + outsideSha);
         const QByteArray escape =
             "{\"id\":\"t1\",\"method\":\"GET\",\"url\":\"https://example.com/t\",\"request\":{\"headers\":[],\"size\":0},"
             "\"response\":{\"status\":200,\"headers\":[],\"size\":14,\"sha256\":\"../outside.txt\"}}\n"
@@ -557,11 +559,11 @@ int main(int argc, char **argv) {
     QTemporaryDir tmp;
     qputenv("NEBULA_TEST_REAL_HOME", qgetenv("HOME"));
     // a throw-away HOME: the fake tools' config, the mitmproxy CA and nebula's settings all live under it
-    qputenv("HOME", tmp.path().toUtf8());
+    TestEnv::setHome(tmp.path());
     qputenv("NEBULA_SOCKET", (tmp.path() + "/no-nebula.sock").toUtf8());
     // the text typed into panes is quoted for the pane's shell: pin a POSIX one, so the checks below hold whatever the
     // login shell of whoever runs the test (fish quotes differently)
-    write(tmp.path() + "/.config/nebula/settings.json", "{\"shell\": \"/bin/sh\"}");
+    write(Paths::configDir() + "/settings.json", "{\"shell\": \"/bin/sh\"}");
     if (!QFile::exists(fixtures + "/ca-cert.pem")) {
         std::printf("FAIL fixtures not found in %s (pass the tests/fx folder as the first argument)\n", qPrintable(fixtures));
         return 1;
@@ -607,7 +609,7 @@ int main(int argc, char **argv) {
         QFile::setPermissions(bin + "/" + t, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
         toolsConf[t] = bin + "/" + t;
     }
-    const QString forensicsConf = tmp.path() + "/.config/nebula/forensics.json";
+    const QString forensicsConf = Paths::configDir() + "/forensics.json";
     write(forensicsConf, QJsonDocument(QJsonObject{{"tools", toolsConf}}).toJson());
     // only the fake tools and PATH: no Android SDK or ~/.local/bin of this machine
     qputenv("NEBULA_FX_TOOL_DIRS", bin.toUtf8());
@@ -706,8 +708,8 @@ int main(int argc, char **argv) {
     // from inside a case or not, by its path or through a link, there or not
     {
         QDir().mkpath(dir + "/notes");
-        QFile::link(dir + "/.nebula/secret.key", tmp.path() + "/innocent.pem");
-        QFile::link(dir + "/.nebula", tmp.path() + "/innocent-dir");
+        TestEnv::link(dir + "/.nebula/secret.key", tmp.path() + "/innocent.pem");
+        TestEnv::link(dir + "/.nebula", tmp.path() + "/innocent-dir");
         const int custodyBefore = c->custody(0).size();
         CHECK_REFUSED(call("proxy.ca", {{"path", dir + "/.nebula/secret.key"}}, bare), ".nebula folder");
         CHECK_REFUSED(call("proxy.ca", {{"path", tmp.path() + "/innocent.pem"}}, bare), ".nebula folder");
@@ -799,7 +801,7 @@ int main(int argc, char **argv) {
         c->secretKey();
         write(dir + "/.nebula/evil.js", "console.log(1);\n");
         QDir().mkpath(dir + "/notes");
-        QFile::link(dir + "/.nebula/secret.key", dir + "/notes/key.js");
+        TestEnv::link(dir + "/.nebula/secret.key", dir + "/notes/key.js");
         CHECK_THROWS(call("frida.run", {{"device", "emulator-5554"}, {"package", "com.example.app"}, {"script", ".nebula/evil.js"}}, ctx), ".nebula folder");
         CHECK_THROWS(call("frida.run", {{"device", "emulator-5554"}, {"package", "com.example.app"}, {"script", "notes/key.js"}}, ctx), ".nebula folder");
         CHECK_THROWS(call("frida.run", {{"device", "emulator-5554"}, {"package", "com.example.app"}, {"script", otherDir + "/.nebula/secret.key"}}, ctx), ".nebula folder");
@@ -1011,7 +1013,7 @@ int main(int argc, char **argv) {
         // a log that is a link elsewhere is not the session's log: not acquired, not followed
         write(tmp.path() + "/elsewhere.txt", "{\"kind\":\"call\",\"data\":{\"args\":[\"ELSEWHERE\"]}}\n");
         const QJsonObject linked = call("frida.run", {{"device", "emulator-5554"}, {"package", "com.example.app"}, {"script", "enumerate-classes"}}, ctx).toObject();
-        QFile::link(tmp.path() + "/elsewhere.txt", c->derivedDir(linked["derived"].toString()) + "/session.log");
+        TestEnv::link(tmp.path() + "/elsewhere.txt", c->derivedDir(linked["derived"].toString()) + "/session.log");
         const int evidenceBefore = c->evidence().size();
         paneRuns("frida", fridaPrompt);
         const QJsonObject refusedLog = call("frida.stop", {}, ctx).toObject();
@@ -1025,7 +1027,7 @@ int main(int argc, char **argv) {
         const QString hd = c->derivedDir(held["derived"].toString());
         write(hd + "/session.log", "{\"t\":\"held\",\"kind\":\"class\",\"data\":{}}\n");
         write(tmp.path() + "/summary-target.json", "UNTOUCHED");
-        QFile::link(tmp.path() + "/summary-target.json", hd + "/summary.json");
+        TestEnv::link(tmp.path() + "/summary-target.json", hd + "/summary.json");
         const int evidenceHeld = c->evidence().size();
         paneRuns("frida", fridaPrompt);
         CHECK_THROWS(call("frida.stop", {}, ctx), "symbolic link");
@@ -1033,7 +1035,7 @@ int main(int argc, char **argv) {
         CHECK(c->evidence().size() == evidenceHeld);
         CHECK(read(tmp.path() + "/summary-target.json") == "UNTOUCHED");
         CHECK(c->state().contains("frida"));
-        QFile::remove(hd + "/summary.json");
+        TestEnv::unlink(hd + "/summary.json");
         const QJsonObject released = call("frida.stop", {}, ctx).toObject();
         CHECK(released["sealed"].toBool());
         CHECK(c->evidence().size() == evidenceHeld + 1);
@@ -1384,12 +1386,12 @@ int main(int argc, char **argv) {
         writeCapture(capturing, {{"stopped", "2026-12-17T15:00:00.000Z"}});
         paneRuns("sh", "$ ");
         // as with frida.stop: a link where the summary goes stops the step before it acquires or seals anything
-        QFile::link(tmp.path() + "/summary-target.json", c->derivedDir(emptyCapture) + "/summary.md");
+        TestEnv::link(tmp.path() + "/summary-target.json", c->derivedDir(emptyCapture) + "/summary.md");
         CHECK_THROWS(call("proxy.stop", {{"wait", 0}}, ctx), "symbolic link");
         CHECK_EQ(outcomes("proxy.stop").last(), "refused");
         CHECK(c->state().contains("proxy") && read(tmp.path() + "/summary-target.json") == "UNTOUCHED");
         CHECK_EQ(c->derivedItem(emptyCapture)["status"].toString(), "open");
-        QFile::remove(c->derivedDir(emptyCapture) + "/summary.md");
+        TestEnv::unlink(c->derivedDir(emptyCapture) + "/summary.md");
         const QJsonObject s = call("proxy.stop", {{"wait", 0}}, ctx).toObject();
         CHECK(s["evidence"].isNull());
         CHECK(s["note"].toString().contains("no flows"));
@@ -1449,7 +1451,7 @@ int main(int argc, char **argv) {
         const QString mkfifo = QStandardPaths::findExecutable("mkfifo");
         if (!mkfifo.isEmpty() && run(mkfifo, {odd + "/fifo.pem"}).ok()) {
             CHECK_THROWS(call("proxy.ca", {{"path", odd + "/fifo.pem"}}, ctx), "not a regular file");
-            QFile::link(odd + "/fifo.pem", odd + "/link.pem");
+            TestEnv::link(odd + "/fifo.pem", odd + "/link.pem");
             CHECK_THROWS(call("proxy.ca", {{"path", odd + "/link.pem"}}, ctx), "not a regular file");
         }
         write(odd + "/big.pem", read(fixtures + "/ca-cert.pem") + QByteArray(2 << 20, 'A'));

@@ -1,4 +1,5 @@
 #include "instrument.h"
+#include "paths.h"
 #include "case.h"
 #include "patterns.h"
 #include "runner.h"
@@ -943,7 +944,7 @@ QString proxyAddress(const QString &listen, int port) {
     return (host.contains(':') ? "[" + host + "]" : host) + ":" + QString::number(port);
 }
 
-QString mitmCaPath() { return QDir::homePath() + "/.mitmproxy/mitmproxy-ca-cert.pem"; }
+QString mitmCaPath() { return Paths::home() + "/.mitmproxy/mitmproxy-ca-cert.pem"; }
 
 // A URL as an agent may see it: no user info, query or fragment (they can hold tokens), and the rest redacted (a key
 // in a path)

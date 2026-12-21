@@ -447,8 +447,8 @@ void refuseLinks(const QString &root, const QString &rel) {
 // synced, then renamed over the name within it. A link that took the name's place after the caller's check is
 // replaced, not followed (QSaveFile would write to its target), and a folder on the way swapped for a link after the
 // caller's check (refuseLinks) leads nothing out of the case: the write stays in the folder that was opened. readOnly:
-// the file is read-only (an evidence record) from the moment it has its name. On Windows the folders are checked by
-// path when they are opened, as before (see DirHandle).
+// the file is read-only (an evidence record) from the moment it has its name. On Windows the folders on the way are
+// held open instead, so none of them can be moved or swapped for a link until the write is done (see DirHandle).
 void writeBytes(const QString &root, const QString &rel, const QByteArray &bytes, bool readOnly = false, bool makeFolders = false) {
     const QString clean = QDir::cleanPath(rel);
     const QString name = clean.section('/', -1);

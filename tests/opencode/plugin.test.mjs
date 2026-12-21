@@ -158,6 +158,24 @@ function mockCtx(directory, { sessions = {}, deny = false, throwing = {}, mcp = 
   return m;
 }
 
+// A path as a bash command line on Windows writes it, and as nebula-fx reports it there: with / (a backslash is an
+// escape to the shell)
+const fwd = (p) => p.replace(/\\/g, "/");
+
+// A test's folder, removed. Windows does not remove a folder that a process still works in (a fake nebula-fx call that
+// is finishing) or a file another program holds for a moment: Node tries again for a second.
+const rmTree = (dir) => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+
+// The home folder of one test: HOME, and USERPROFILE on Windows, where Node's os.homedir() reads it
+const homeVars = (dir) => (process.platform === "win32" ? { HOME: dir, USERPROFILE: dir } : { HOME: dir });
+// /home and /root hold people's files on POSIX ("is outside the case"); on Windows they are folders like any other, and
+// listing one is a look through folders outside the case
+const othersFolder = (dir) =>
+  process.platform === "win32" ? new RegExp(`ls ${dir} looks through folders outside the case`) : new RegExp(`${dir} is outside the case`);
+
+// The temporary folder of one test: TMPDIR, and TEMP and TMP on Windows, where Node's os.tmpdir() reads them
+const tmpVars = (dir) => (process.platform === "win32" ? { TMPDIR: dir, TEMP: dir, TMP: dir } : { TMPDIR: dir });
+
 // The NEBULA_* and FAKE_FX_* variables a test sets, cleared before each test so one cannot leak into the next.
 function cleanEnv(extra = {}) {
   for (const k of Object.keys(process.env)) if (k.startsWith("NEBULA_") || k.startsWith("FAKE_FX_")) delete process.env[k];
@@ -175,7 +193,17 @@ async function start(opts = {}, { methodsJson = false, env = {} } = {}) {
   const mod = await import(pathToFileURL(c.file).href);
   const m = mockCtx(opts.directory ?? path.join(c.root, "work", "deep"), opts);
   const dispose = await mod.default.setup(m.ctx);
-  return { ...c, m, mod, dispose, cleanup: () => (dispose?.(), rmSync(c.top, { recursive: true, force: true })) };
+  // cleanup waits for the custody records the plugin still has queued: they run nebula-fx in the case folder
+  return {
+    ...c,
+    m,
+    mod,
+    dispose,
+    cleanup: async () => {
+      await dispose?.();
+      rmTree(c.top);
+    },
+  };
 }
 
 const readLog = (log) =>
@@ -236,7 +264,7 @@ test("one tool per method in the nebula namespace, without the hidden ones and w
     assert.equal(listed.cwd, t.root);
     assert.equal(warnings.length, 0, warnings.join("\n"));
   } finally {
-    t.cleanup();
+    await t.cleanup();
   }
 });
 
@@ -278,7 +306,7 @@ test("a call carries the caller's identity from opencode, never the server's env
     assert.equal(unknown.env.NEBULA_ROLE, "lead");
     assert.equal(unknown.env.NEBULA_AGENT, "forensic/lead");
   } finally {
-    t.cleanup();
+    await t.cleanup();
   }
 });
 
@@ -305,14 +333,14 @@ test("a live step asks nebula_active first; a refusal or a denial is an error", 
     // nebula-fx refused it: the tool fails with its reason
     await assert.rejects(t.m.tool("finding_review").execute({ id: "F-001", verdict: "bad" }, ctx), /reviewed by someone other than its author/);
   } finally {
-    t.cleanup();
+    await t.cleanup();
   }
   const d = await start({ sessions: SESSIONS, deny: true });
   try {
     await assert.rejects(d.m.tool("web_acquire").execute({ url: "https://app.example.com/" }, callContext()), /PermissionRejected/);
     assert.equal(callsOf(d.log, "web.acquire").length, 0, "a denied step never reaches nebula-fx");
   } finally {
-    d.cleanup();
+    await d.cleanup();
   }
 });
 
@@ -339,7 +367,7 @@ test("widening the scope or touching the authorization asks nebula_authority and
       ["case.scope:add_hosts=cdn.example.net", "case.scope:granted=2026-12-01", "case.adopt_state:file=scope.json reason=edited by hand"],
     );
   } finally {
-    t.cleanup();
+    await t.cleanup();
   }
 });
 
@@ -402,16 +430,15 @@ test("the permission hook blocks in-scope fetches, nebula-fx and tools aimed at 
     assert.equal(recs[0].env.NEBULA_MESSAGE, "msg_2");
     assert.equal(recs[0].env.NEBULA_TOOL_CALL, "call_2");
   } finally {
-    t.cleanup();
+    await t.cleanup();
   }
 });
 
 test("shell commands that look outside the case are blocked and recorded; work on the case's files is not", async () => {
   // the home folder holds the cases (as it usually does): the case is fine, the rest of the home folder is not
   const t = await start({ sessions: SESSIONS });
-  const saved = { HOME: process.env.HOME, TMPDIR: process.env.TMPDIR };
-  process.env.HOME = t.top;
-  process.env.TMPDIR = path.join(t.top, "tmp");
+  const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, TMPDIR: process.env.TMPDIR, TEMP: process.env.TEMP, TMP: process.env.TMP };
+  Object.assign(process.env, homeVars(t.top), tmpVars(path.join(t.top, "tmp")));
   try {
     const evaluate = t.m.hooks["permission.evaluate"];
     const before = t.m.hooks["tool.execute.before"];
@@ -424,7 +451,7 @@ test("shell commands that look outside the case are blocked and recorded; work o
       await evaluate(e);
       return e;
     };
-    const home = t.top;
+    const home = fwd(t.top);
     const blocked = [
       ["ls ~/.config", /~\/.config is outside the case, in a home folder/],
       ["cat ~/.bash_history | head", /outside the case, in a home folder/],
@@ -436,8 +463,9 @@ test("shell commands that look outside the case are blocked and recorded; work o
       ["grep -r token ~/Documents", /outside the case, in a home folder/],
       ["~/tools/jadx/bin/jadx -d work/out evidence/app.apk", /outside the case, in a home folder/],
       ["cd && ls", /outside the case, in a home folder/],
-      ["ls /home", /\/home is outside the case/],
-      ["cat /root/.bashrc", /outside the case, in a home folder/],
+      ["ls /home", othersFolder("/home")],
+      // root's home on POSIX; on Windows /root is no one's home
+      ...(process.platform === "win32" ? [] : [["cat /root/.bashrc", /outside the case, in a home folder/]]),
       ["find / -name jadx", /find \/ looks through folders outside the case/],
       ["ls /opt", /ls \/opt looks through folders outside the case/],
       ["ls -la /usr/share/java", /looks through folders outside the case/],
@@ -464,7 +492,7 @@ test("shell commands that look outside the case are blocked and recorded; work o
     assert.match(lead.message, /ask the examiner/);
     const allowed = [
       "python3 -I work/parse.py evidence/app.apk",
-      `python3 -I ${path.join(t.root, "work", "parse.py")} ${path.join(t.root, "evidence", "app.apk")}`,
+      `python3 -I ${fwd(path.join(t.root, "work", "parse.py"))} ${fwd(path.join(t.root, "evidence", "app.apk"))}`,
       "sha256sum evidence/*",
       "jq . findings.json",
       "file evidence/app.apk",
@@ -481,7 +509,7 @@ test("shell commands that look outside the case are blocked and recorded; work o
       "cd work && ls ..",
       "cat /etc/os-release",
       "/usr/bin/python3 -I work/x.py",
-      `ls ${path.join(t.top, "tmp", "opencode", "scratch")}`,
+      `ls ${fwd(path.join(t.top, "tmp", "opencode", "scratch"))}`,
       "which jadx",
     ];
     for (const command of allowed) assert.equal((await check(command)).effect, "allow", command);
@@ -493,7 +521,7 @@ test("shell commands that look outside the case are blocked and recorded; work o
   } finally {
     for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k];
     else process.env[k] = v;
-    t.cleanup();
+    await t.cleanup();
   }
 });
 
@@ -547,7 +575,7 @@ test("in the case only nebula's tools and opencode's own stay, no MCP server is 
     await sleep(200);
     assert.equal(records(t.log).filter((r) => r.kind === "isolation").length, 1);
   } finally {
-    t.cleanup();
+    await t.cleanup();
   }
 });
 
@@ -574,7 +602,7 @@ test("a rule that lets the team request leads or use found credentials asks nebu
     assert.equal(calls[1].env.NEBULA_APPROVAL, "opencode nebula_authority case.scope:add_rules=Leads may be requested: the two robots.txt paths, GET only");
     assert.equal(calls[4].env.NEBULA_APPROVAL, undefined);
   } finally {
-    t.cleanup();
+    await t.cleanup();
   }
 });
 
@@ -622,7 +650,7 @@ test("a session another opencode process worked on is recorded as resumed here, 
     assert.equal(root.details.previous_process, "");
     mineId = r.details.process.id;
   } finally {
-    t.cleanup();
+    await t.cleanup();
   }
   // a session that has only this process's entries, or none, is not
   const again = await start({ sessions: SESSIONS }, { env: { FAKE_FX_CUSTODY: JSON.stringify({ ses_child: [{ seq: 1, details: { via: { session: "ses_child", process: mineId } } }] }) } });
@@ -633,7 +661,7 @@ test("a session another opencode process worked on is recorded as resumed here, 
     assert.equal(records(again.log).filter((x) => x.kind === "session").length, 0);
     assert.equal(callsOf(again.log, "case.custody").length, 2);
   } finally {
-    again.cleanup();
+    await again.cleanup();
   }
 });
 
@@ -660,7 +688,7 @@ test("a plugin the case could not keep out is named in the isolation record; a c
     assert.match(iso.summary, /MCP servers probez are connected in the case although its opencode.jsonc denies them/);
     assert.ok(warnings.some((w) => w.startsWith("[nebula] WARN ") && w.includes("plugins globplug") && w.includes("team.status shows this")));
   } finally {
-    t.cleanup();
+    await t.cleanup();
   }
   const c = await start({ sessions: SESSIONS });
   try {
@@ -670,7 +698,7 @@ test("a plugin the case could not keep out is named in the isolation record; a c
     assert.deepEqual([iso.details.plugins, iso.details.mcp_kept_out, iso.details.mcp_connected], [[], 0, []]);
     assert.equal(warnings.length, 0, warnings.join("\n"));
   } finally {
-    c.cleanup();
+    await c.cleanup();
   }
 });
 
@@ -724,7 +752,7 @@ test("a forensic agent's system prompt keeps no Code Mode catalog, MCP instructi
     await t.m.hooks["session.compaction"](comp);
     assert.ok(!comp.system[0].text.includes("MARKER-MCP-INSTRUCTIONS"));
   } finally {
-    t.cleanup();
+    await t.cleanup();
   }
 });
 
@@ -742,7 +770,7 @@ test("the scope the checks use follows scope.json", async () => {
     await evaluate(e2);
     assert.equal(e2.effect, "deny");
   } finally {
-    t.cleanup();
+    await t.cleanup();
   }
 });
 
@@ -770,7 +798,7 @@ test("the agent's own shell commands run without nebula's identity variables", a
     assert.deepEqual(e.env, { PATH: "/usr/bin", NEBULA_CASE: t.root });
     await before({ command: "true" }); // no env: nothing to do, no error
   } finally {
-    t.cleanup();
+    await t.cleanup();
   }
 });
 
@@ -802,7 +830,7 @@ test("opencode's own tools are recorded in custody, nebula's are not recorded tw
     assert.equal(recs[0].env.NEBULA_TOOL_CALL, "c1");
     assert.equal(recs[0].env.NEBULA_ROLE, "web");
   } finally {
-    t.cleanup();
+    await t.cleanup();
   }
 });
 
@@ -821,7 +849,7 @@ test("records are queued one at a time and never hold up opencode", async () => 
     );
     for (let i = 1; i < done.length; i++) assert.ok(done[i].start >= done[i - 1].end, "one record at a time, in order");
   } finally {
-    t.cleanup();
+    await t.cleanup();
   }
 });
 
@@ -859,7 +887,7 @@ test("the examiner's answers to approvals and new subagent sessions are recorded
     assert.equal(s.env.NEBULA_ROLE, "reviewer");
     assert.equal(s.env.NEBULA_PANE, undefined, "a session opencode does not know yet has no pane");
   } finally {
-    t.cleanup();
+    await t.cleanup();
   }
 });
 
@@ -892,7 +920,7 @@ test("the case context is in every session's prompt and follows scope changes", 
     await waitFor(() => t.m.entries.length >= before + 2, "both sessions refreshed");
     assert.ok(t.m.entries.slice(before).every((e) => e.value.includes("img.example.net")));
   } finally {
-    t.cleanup();
+    await t.cleanup();
   }
 });
 
@@ -934,7 +962,7 @@ test("instruction files above the case folder are dropped from the system prompt
     await t.m.hooks["session.compaction"](comp);
     assert.doesNotMatch(comp.system[0].text, /PRIVATE_PARENT_MARKER/);
   } finally {
-    t.cleanup();
+    await t.cleanup();
   }
 });
 
@@ -952,7 +980,7 @@ test("setup never throws: a broken nebula-fx leaves one tool that says why", asy
     assert.match(t.m.entries[0].value, /^nebula could not give this case's context/);
     assert.match(t.m.entries[0].value, /never edit evidence\//);
   } finally {
-    t.cleanup();
+    await t.cleanup();
   }
   // the kit's copy of the method list stands in
   const k = await start({ sessions: SESSIONS }, { methodsJson: true, env: { FAKE_FX_BROKEN: "1" } });
@@ -960,7 +988,7 @@ test("setup never throws: a broken nebula-fx leaves one tool that says why", asy
     assert.deepEqual(k.m.tools.map((x) => x.name), ["case_info"]);
     assert.ok(warnings.some((w) => w.includes("using the kit's copy of the method list")));
   } finally {
-    k.cleanup();
+    await k.cleanup();
   }
   // NEBULA_FX names a program that is not there
   const n = await start({ sessions: SESSIONS }, { env: { NEBULA_FX: "/nonexistent/nebula-fx" } });
@@ -969,7 +997,7 @@ test("setup never throws: a broken nebula-fx leaves one tool that says why", asy
     const out = await n.m.tool("unavailable").execute({}, callContext());
     assert.match(out.content[0].text, /\/nonexistent\/nebula-fx was not found/);
   } finally {
-    n.cleanup();
+    await n.cleanup();
   }
   // an opencode without some of the hooks, and one whose tool registry throws
   const h = await start({ sessions: SESSIONS, throwing: { permission: true, shell: true, transform: true } });
@@ -979,7 +1007,7 @@ test("setup never throws: a broken nebula-fx leaves one tool that says why", asy
     assert.ok(warnings.some((w) => w.includes("the evaluate hook could not be registered")));
     assert.ok(h.m.hooks["session.prompt"], "the other hooks are still registered");
   } finally {
-    h.cleanup();
+    await h.cleanup();
   }
 });
 
@@ -995,9 +1023,9 @@ test("outside a case folder the plugin does nothing", async () => {
     assert.equal(m.tools.length, 0);
     assert.equal(Object.keys(m.hooks).length, 0);
     assert.ok(warnings.some((w) => w.includes("is not inside a nebula case")));
-    rmSync(c.top, { recursive: true, force: true });
+    rmTree(c.top);
   } finally {
-    rmSync(top, { recursive: true, force: true });
+    rmTree(top);
   }
 });
 
@@ -1029,10 +1057,10 @@ function shellChecker(t, { agent = "forensic/web", sessionID = "ses_child" } = {
 
 test("the shell screen reads a command as the shell does: quoted text, patterns, filters, programs and here-documents are not paths", async () => {
   const t = await start({ sessions: SESSIONS });
-  const restore = withEnv({ HOME: t.top, TMPDIR: path.join(t.top, "tmp") });
+  const restore = withEnv({ ...homeVars(t.top), ...tmpVars(path.join(t.top, "tmp")) });
   try {
     const check = shellChecker(t);
-    const home = t.top;
+    const home = fwd(t.top);
     // the commands the second lab's agents were wrongly stopped at (opencode 2.5.1, a real model)
     const lab = [
       `jq -r '.findings[] | select(.review_stale != null and .review_stale != false) | .id' findings.json; echo "---tasks---"; jq -r '.tasks[] | [.id, .role, .status, .title, (.result // ""), (.reason // "")] | @tsv' tasks.json; echo "---reports---"; ls -la reports 2>/dev/null || echo "no reports dir"`,
@@ -1106,7 +1134,7 @@ PY`,
       ['ls "/opt"', /ls \/opt looks through folders outside the case/],
       ['rg token "$HOME/.config"', /\$HOME\/.config is outside the case/],
       ["echo hi > ~/x.txt", /~\/x.txt is outside the case/],
-      ["sudo -u root ls /root", /\/root is outside the case/],
+      ["sudo -u root ls /root", othersFolder("/root")],
       ["chmod -R 755 /", /chmod \/ looks through folders outside the case/],
       ['bash -lc "nebula-fx call case.info"', /nebula-fx is not run from the shell/],
       ["python3 -c 'print(1)'; mitmdump -w work/flows.mitm", /mitmdump aimed at the case's target/],
@@ -1116,7 +1144,7 @@ PY`,
       const e = await check(command);
       assert.equal(e.effect, "deny", command);
       assert.match(e.message, why, command);
-      assert.ok(!e.message.includes(t.top), `the message names the home folder as ~: ${e.message}`);
+      assert.ok(!e.message.includes(t.top) && !e.message.includes(home), `the message names the home folder as ~: ${e.message}`);
     }
     // recorded with the whole command as the agent wrote it (opencode checked it in pieces), without the home folder
     const recs = await waitFor(() => (records(t.log).length >= blocked.length ? records(t.log) : null), "the blocked records");
@@ -1125,15 +1153,15 @@ PY`,
     assert.ok(recs.every((r) => !JSON.stringify(r).replace(JSON.stringify(r.env), "").includes(t.top)), "no record names the home folder");
   } finally {
     restore();
-    t.cleanup();
+    await t.cleanup();
   }
 });
 
 test("a program the toolkit knows runs by its own path, with the case's files; its folder is not listed", async () => {
   const t = await start({ sessions: SESSIONS });
-  const sdk = path.join(t.top, "Android", "Sdk");
-  const apkanalyzer = path.join(sdk, "cmdline-tools", "latest", "bin", "apkanalyzer");
-  const aapt2 = path.join(sdk, "build-tools", "37.0.0", "aapt2");
+  const sdk = fwd(path.join(t.top, "Android", "Sdk"));
+  const apkanalyzer = `${sdk}/cmdline-tools/latest/bin/apkanalyzer`;
+  const aapt2 = `${sdk}/build-tools/37.0.0/aapt2`;
   for (const f of [apkanalyzer, aapt2, path.join(sdk, "build-tools", "37.0.0", "dexdump")]) {
     mkdirSync(path.dirname(f), { recursive: true });
     writeFileSync(f, "#!/bin/sh\n", { mode: 0o755 });
@@ -1143,14 +1171,14 @@ test("a program the toolkit knows runs by its own path, with the case's files; i
     { tool: "aapt2", found: true, status: "ok", path: aapt2 },
     { tool: "jadx", found: false, status: "missing" },
   ];
-  const restore = withEnv({ HOME: t.top, TMPDIR: path.join(t.top, "tmp"), FAKE_FX_TOOLS: JSON.stringify(tools) });
+  const restore = withEnv({ ...homeVars(t.top), ...tmpVars(path.join(t.top, "tmp")), FAKE_FX_TOOLS: JSON.stringify(tools) });
   try {
     const check = shellChecker(t);
     const allowed = [
       `${apkanalyzer} manifest print evidence/app.apk`,
       "~/Android/Sdk/cmdline-tools/latest/bin/apkanalyzer --help 2>&1 | head -20",
       "$HOME/Android/Sdk/build-tools/37.0.0/aapt2 dump badging evidence/app.apk",
-      `timeout 120 ${aapt2} dump permissions ${path.join(t.root, "evidence", "app.apk")} > work/perms.txt`,
+      `timeout 120 ${aapt2} dump permissions ${fwd(path.join(t.root, "evidence", "app.apk"))} > work/perms.txt`,
       `command -v dexdump; ${apkanalyzer} --help 2>&1 | head -20`,
       `JAVA_OPTS=-Xmx2g sh ${apkanalyzer} apk summary evidence/app.apk`,
     ];
@@ -1177,7 +1205,7 @@ test("a program the toolkit knows runs by its own path, with the case's files; i
     assert.deepEqual(JSON.parse(asked[0].input), { versions: false });
   } finally {
     restore();
-    t.cleanup();
+    await t.cleanup();
   }
 });
 
@@ -1201,8 +1229,11 @@ test("a large tool result stays in the case: the agent gets its head and where t
     assert.equal(e1.result.metadata.truncated, true, "opencode does not cut it again (nor save it in its data folder)");
     assert.equal(e1.result.metadata.outputPath, file);
     assert.equal(readFileSync(file, "utf8"), big);
-    assert.equal(statSync(file).mode & 0o777, 0o600);
-    assert.equal(statSync(path.dirname(file)).mode & 0o777, 0o700);
+    if (process.platform !== "win32") {
+      // owner-only (Windows has no such mode bits: the profile folder's access rules apply)
+      assert.equal(statSync(file).mode & 0o777, 0o600);
+      assert.equal(statSync(path.dirname(file)).mode & 0o777, 0o700);
+    }
     const rec = await waitFor(() => records(t.log).find((r) => r.kind === "result"), "the result record");
     assert.deepEqual(
       { tool: rec.tool, path: rec.path, details: rec.details },
@@ -1260,7 +1291,7 @@ test("a large tool result stays in the case: the agent gets its head and where t
     assert.ok(!shown.includes(dataOut) && !e6.result.output.output.includes(dataOut));
     assert.equal(e6.result.output.fullOutputPath, path.join(t.root, copy[1]));
     assert.equal(readFileSync(path.join(t.root, copy[1]), "utf8"), whole);
-    assert.equal(statSync(path.join(t.root, copy[1])).mode & 0o777, 0o600);
+    if (process.platform !== "win32") assert.equal(statSync(path.join(t.root, copy[1])).mode & 0o777, 0o600);   // no mode bits on Windows
     assert.equal(e6.result.metadata.exit, 0);
     const kept = await waitFor(() => records(t.log).find((r) => r.kind === "result" && r.tool === "shell"), "the shell result record");
     assert.deepEqual(kept.details, { bytes: Buffer.byteLength(whole), sha256: createHash("sha256").update(whole).digest("hex") });
@@ -1272,7 +1303,7 @@ test("a large tool result stays in the case: the agent gets its head and where t
     assert.equal(JSON.stringify(e7.result), before7);
     assert.deepEqual(readdirSync(path.join(t.root, ".nebula", "results")).length, 4);
   } finally {
-    t.cleanup();
+    await t.cleanup();
   }
 });
 
@@ -1288,7 +1319,7 @@ test("an agent writes into the open derived artifact its role began, and nowhere
   };
   for (const d of Object.values(items)) mkdirSync(d.path, { recursive: true });
   symlinkSync(path.join(t.root, "notes"), path.join(folder("D-0001", "tshark"), "out"));
-  const restore = withEnv({ HOME: t.top, FAKE_FX_DERIVED: JSON.stringify(items) });
+  const restore = withEnv({ ...homeVars(t.top), FAKE_FX_DERIVED: JSON.stringify(items) });
   try {
     const evaluate = t.m.hooks["permission.evaluate"];
     let n = 0;
@@ -1340,14 +1371,14 @@ test("an agent writes into the open derived artifact its role began, and nowhere
     assert.ok(callsOf(t.log, "derived.get").every((c) => /^\{"id":"D-\d{4}"\}$/.test(c.input)));
   } finally {
     restore();
-    t.cleanup();
+    await t.cleanup();
   }
 });
 
 test("opencode's own copies of tool results (its data folder) are not read in the case", async () => {
   const t = await start({ sessions: SESSIONS });
   const data = path.join(t.top, "data");
-  const restore = withEnv({ HOME: t.top, XDG_DATA_HOME: data });
+  const restore = withEnv({ ...homeVars(t.top), XDG_DATA_HOME: data });
   try {
     const evaluate = t.m.hooks["permission.evaluate"];
     const e = { sessionID: "ses_child", agent: "forensic/web", action: "external_directory", resources: [path.join(data, "opencode", "tool-output", "*")], source: { messageID: "m", id: "c1" }, effect: "ask" };
@@ -1362,18 +1393,19 @@ test("opencode's own copies of tool results (its data folder) are not read in th
     assert.equal(rec.path, "~/data/opencode/tool-output/*");
   } finally {
     restore();
-    t.cleanup();
+    await t.cleanup();
   }
 });
 
 test("teardown stops the event stream", async () => {
   const t = await start({ sessions: SESSIONS });
   assert.equal(typeof t.dispose, "function");
-  t.dispose();
+  const done = t.dispose();
   t.m.bus.push({ type: "session.created", data: { sessionID: "ses_late", parentID: "ses_root", agent: "forensic/web" } });
   await sleep(300);
   assert.equal(records(t.log).length, 0);
-  rmSync(t.top, { recursive: true, force: true });
+  await done;
+  rmTree(t.top);
 });
 
 after(() => {

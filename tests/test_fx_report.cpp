@@ -11,6 +11,8 @@
 #include "forensics/patterns.h"
 #include "forensics/report.h"
 #include "views/viewengine.h"
+#include "platform.h"
+#include "testenv.h"
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
@@ -136,6 +138,8 @@ static CheckResult checkDoc(const QString &path) {
 }
 
 int main(int argc, char **argv) {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);   // the FAIL lines before an uncaught exception still show
+    TestEnv::reportUncaught();
     QCoreApplication app(argc, argv);
     QTemporaryDir tmp;
     // FX_REPORT_KEEP=1 keeps the cases and their reports, to read them
@@ -145,9 +149,9 @@ int main(int argc, char **argv) {
     }
     // hermetic: no user configuration, no running nebula, no tools found outside PATH (the report runs none, but it
     // names tools, and toolkit lookups must not depend on this machine)
-    qputenv("HOME", tmp.path().toUtf8());
+    TestEnv::setHome(tmp.path());
     qputenv("NEBULA_SOCKET", (tmp.path() + "/no-socket").toUtf8());
-    qputenv("NEBULA_FX_TOOL_DIRS", QByteArray());
+    TestEnv::noToolDirs();
 
     // --- the escapers on their own ---------------------------------------------------------------------------------
     {
@@ -208,7 +212,7 @@ int main(int argc, char **argv) {
         CHECK_EQ(QString::fromUtf8(read(d + "/a.txt")), "two");
         const QString p = partName(d + "/x.neb");
         CHECK(p.startsWith(d + "/.x.neb.") && p.endsWith(".part") && p != partName(d + "/x.neb"));
-        if (QFile::link(outside + "/target.txt", d + "/dangling.txt") && QFile::link(outside, d + "/out")) {
+        if (TestEnv::link(outside + "/target.txt", d + "/dangling.txt") && TestEnv::link(outside, d + "/out")) {
             writeNew(d + "/c.part", "three");
             CHECK_THROWS(commitNew(d + "/c.part", d + "/dangling.txt"), "already there");   // a link to nowhere is something
             CHECK_THROWS(writeNew(d + "/dangling.txt", "x"), "a link is there");
@@ -535,15 +539,15 @@ int main(int argc, char **argv) {
         const QString outside = tmp.path() + "/outside.txt";
         write(outside, "keep me");
         QDir().mkpath(tmp.path() + "/elsewhere");
-        if (QFile::link(outside, dir + "/reports/linked.neb") && QFileInfo(dir + "/reports/linked.neb").isSymLink()) {
+        if (TestEnv::link(outside, dir + "/reports/linked.neb") && QFileInfo(dir + "/reports/linked.neb").isSymLink()) {
             CHECK_THROWS(call("report.build", {{"path", "linked"}}, plain), "is a link");
             CHECK_EQ(lastDetails(*c)["outcome"].toString(), "refused");
-            CHECK(QFile::link(outside, dir + "/reports/twin.json"));
+            CHECK(TestEnv::link(outside, dir + "/reports/twin.json"));
             CHECK_THROWS(call("report.build", {{"path", "twin"}}, plain), "JSON twin");
             CHECK(!QFileInfo::exists(dir + "/reports/twin.neb"));
-            CHECK(QFile::link(tmp.path() + "/elsewhere", dir + "/reports/sub"));
+            CHECK(TestEnv::link(tmp.path() + "/elsewhere", dir + "/reports/sub"));
             CHECK_THROWS(call("report.build", {{"path", "reports/sub/x"}}, plain), "is a link");
-            CHECK(QFile::link(tmp.path() + "/nowhere", dir + "/reports/dangling.neb"));   // a link to nothing yet
+            CHECK(TestEnv::link(tmp.path() + "/nowhere", dir + "/reports/dangling.neb"));   // a link to nothing yet
             CHECK_THROWS(call("report.build", {{"path", "dangling"}}, plain), "is a link");
             CHECK(!QFileInfo::exists(tmp.path() + "/nowhere"));
             CHECK_EQ(QString::fromUtf8(read(outside)), "keep me");
@@ -623,7 +627,7 @@ int main(int argc, char **argv) {
         // a folder under reports/ swapped for a link while the case is re-hashed (after the first check of the path)
         const auto swap = [&] {
             QDir(sub).removeRecursively();
-            return QFile::link(elsewhere, sub);
+            return TestEnv::link(elsewhere, sub);
         };
         bool linked = false;
         Report::setTestHook([&](const QString &stage) {
@@ -637,7 +641,7 @@ int main(int argc, char **argv) {
             CHECK_EQ(lastDetails(*c)["outcome"].toString(), "refused");
             CHECK(entries(elsewhere).isEmpty());
             // and swapped right before the files are written, every check done: what was written through it is taken back
-            QFile::remove(sub);
+            TestEnv::unlink(sub);
             QDir().mkpath(sub);
             linked = false;
             Report::setTestHook([&](const QString &stage) {
@@ -648,7 +652,7 @@ int main(int argc, char **argv) {
             CHECK(late.contains("changed while the report was written") && late.contains("nothing was kept"));
             CHECK_EQ(lastDetails(*c)["outcome"].toString(), "refused");
             CHECK(entries(elsewhere).isEmpty());
-            QFile::remove(sub);
+            TestEnv::unlink(sub);
         } else {
             std::printf("note: no symbolic links here; the race checks were skipped\n");
         }
@@ -678,7 +682,7 @@ int main(int argc, char **argv) {
         rc.actor = "reporter";
         rc.cwd = dir;
         const QString final = dir + "/reports/final.neb", finalTwin = dir + "/reports/final.json";
-        const QByteArray before = read(final), beforeTwin = read(finalTwin);
+        QByteArray before = read(final), beforeTwin = read(finalTwin);
         CHECK(!before.isEmpty() && !beforeTwin.isEmpty());
         const auto leftovers = [&] {
             QStringList l;
@@ -705,7 +709,10 @@ int main(int argc, char **argv) {
         Report::setTestHook({});
         QFile::setPermissions(dir + "/reports", perms);
         if (readOnly == "NOT FAILED") {
-            std::printf("note: a read-only folder is writable here (root?); that replace check was skipped\n");
+            std::printf("note: a read-only folder is writable here (root, or Windows); that replace check was skipped\n");
+            // the report was replaced: what the next checks compare with is the new one
+            before = read(final);
+            beforeTwin = read(finalTwin);
         } else {
             CHECK(readOnly.contains("Nothing was kept") && readOnly.contains("The earlier files are as they were"));
             CHECK_EQ(lastDetails(*c)["outcome"].toString(), "error");
@@ -751,7 +758,7 @@ int main(int argc, char **argv) {
         QDir().mkpath(sub + "/deep");
         bool swapped = false;
         Report::setTestHook([&](const QString &stage) {
-            if (stage == "commit" && !swapped) swapped = QDir().rename(sub, moved) && QFile::link(elsewhere, sub);
+            if (stage == "commit" && !swapped) swapped = QDir().rename(sub, moved) && TestEnv::link(elsewhere, sub);
         });
         const QString why = refusal({{"path", "reports/moving/deep/race"}}, rc);
         Report::setTestHook({});
@@ -760,7 +767,12 @@ int main(int argc, char **argv) {
             CHECK(entries(elsewhere + "/deep").isEmpty());
             CHECK(entries(moved + "/deep").isEmpty());
             CHECK_EQ(lastDetails(*c)["outcome"].toString(), "refused");
-            QFile::remove(sub);
+            TestEnv::unlink(sub);
+        } else if (Platform::isWindows) {
+            // Windows: the folders on the way are held open while the report is written, so the move is refused and
+            // the report lands in the folder that was opened
+            CHECK(!QFileInfo::exists(moved) && QFileInfo::exists(sub + "/deep/race.neb") && QFileInfo::exists(sub + "/deep/race.json"));
+            CHECK(entries(elsewhere + "/deep").isEmpty());
         } else {
             std::printf("note: no symbolic links here; the moved-folder check was skipped\n");
         }
@@ -948,7 +960,7 @@ int main(int argc, char **argv) {
         QDir().mkpath(dh + "/notes/sub");
         write(dh + "/notes/plan.md", "# Plan\nH1: the token leaks\n");
         write(dh + "/notes/sub/lab.md", "AVD: lab-34\n");
-        const bool noteLink = QFile::link(tmp.path() + "/outside.txt", dh + "/notes/link.md");
+        const bool noteLink = TestEnv::link(tmp.path() + "/outside.txt", dh + "/notes/link.md");
 
         Ctx hc;
         hc.actor = "reporter";
@@ -1171,7 +1183,7 @@ int main(int argc, char **argv) {
         for (const QString &e : entries(dd + "/.nebula")) CHECK(!e.endsWith(".part"));
         const QString outside = tmp.path() + "/dash-outside.txt";
         write(outside, "keep me");
-        if (QFile::remove(dash) && QFile::link(outside, dash)) {
+        if (TestEnv::unlink(dash) && TestEnv::link(outside, dash)) {
             // a link planted at the dashboard: it counts as never opened, and the next steps do not write through it
             call("task.add", {{"title", "second task"}, {"role", "web"}}, lead);
             CHECK_EQ(QString::fromUtf8(read(outside)), "keep me");
@@ -1186,18 +1198,18 @@ int main(int argc, char **argv) {
             CHECK(refused);
             CHECK_EQ(QString::fromUtf8(read(outside)), "keep me");
             // a link to nowhere: nothing is made where it points
-            QFile::remove(dash);
-            CHECK(QFile::link(tmp.path() + "/dash-nowhere.txt", dash));
+            TestEnv::unlink(dash);
+            CHECK(TestEnv::link(tmp.path() + "/dash-nowhere.txt", dash));
             CHECK_THROWS(writeDashboard(*dc), "link");
             call("task.add", {{"title", "third task"}, {"role", "web"}}, lead);
             CHECK(!QFileInfo::exists(tmp.path() + "/dash-nowhere.txt"));
             // the case's .nebula folder itself made a link (to its own contents, moved out of the case)
-            QFile::remove(dash);
+            TestEnv::unlink(dash);
             const QString moved = tmp.path() + "/dash-nebula-moved";
-            if (QDir().rename(dd + "/.nebula", moved) && QFile::link(moved, dd + "/.nebula")) {
+            if (QDir().rename(dd + "/.nebula", moved) && TestEnv::link(moved, dd + "/.nebula")) {
                 CHECK_THROWS(writeDashboard(*dc), "link");
                 CHECK(!QFileInfo::exists(moved + "/dashboard.neb"));
-                QFile::remove(dd + "/.nebula");
+                TestEnv::unlink(dd + "/.nebula");
                 CHECK(QDir().rename(moved, dd + "/.nebula"));
             }
             // and back to normal: drawn again, as a file of its own

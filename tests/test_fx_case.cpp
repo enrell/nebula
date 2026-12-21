@@ -8,6 +8,7 @@
 #include <QEventLoop>
 #include <QTimer>
 #include "views/viewengine.h"
+#include "testenv.h"
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDate>
@@ -67,7 +68,7 @@ static QByteArray readAll(const QString &path) {
 // Replaces a read-only file the way someone with write access to the folder would
 static void replace(const QString &path, const QByteArray &data) {
     QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-    QFile::remove(path);
+    TestEnv::unlink(path);
     write(path, data);
 }
 
@@ -696,9 +697,10 @@ int main(int argc, char **argv) {
         auto k = Case::create(sd, {{"title", "Scope"}}, authorized({"cdn.example.com", "staging.example.com"}), "examiner");
         auto holder = Case::open(sd), a = Case::open(sd), b = Case::open(sd);
         QThread *t1 = nullptr, *t2 = nullptr;
+        QString whyA, whyB;   // a patch that threw, said when the check fails
         holder->locked([&] {
-            t1 = QThread::create([&] { try { a->patchScope({{"remove_hosts", "staging.example.com"}}, "lead"); } catch (const std::exception &) {} });
-            t2 = QThread::create([&] { try { b->patchScope({{"add_hosts", QJsonArray{"img.example.com"}}}, "examiner"); } catch (const std::exception &) {} });
+            t1 = QThread::create([&] { try { a->patchScope({{"remove_hosts", "staging.example.com"}}, "lead"); } catch (const std::exception &e) { whyA = e.what(); } });
+            t2 = QThread::create([&] { try { b->patchScope({{"add_hosts", QJsonArray{"img.example.com"}}}, "examiner"); } catch (const std::exception &e) { whyB = e.what(); } });
             t1->start();
             t2->start();
             QThread::msleep(300);   // both wait for the lock now
@@ -711,6 +713,7 @@ int main(int argc, char **argv) {
         for (const QJsonValue &v : k->scope()["targets"].toObject()["hosts"].toArray()) hosts << v.toString();
         hosts.sort();
         CHECK_EQ(hosts.join(","), "cdn.example.com,img.example.com");
+        if (!whyA.isEmpty() || !whyB.isEmpty()) std::printf("  the patches threw: [%s] [%s]\n", qPrintable(whyA), qPrintable(whyB));
         // the rest of the patch language
         k->patchScope({{"hosts", "a.example.com,b.example.com"}, {"add_packages", "com.example.app"}, {"add_devices", "R58M1"},
                        {"lab_devices", false}, {"rules", QJsonArray{"no writes"}}, {"add_rules", "test accounts only"}, {"expires", "2099-01-01"}, {"case", sd}}, "examiner");
@@ -906,7 +909,8 @@ int main(int argc, char **argv) {
         CHECK(c->secretKey() == key);
         CHECK(Case::open(dir)->secretKey() == key);
         const QFileDevice::Permissions p = QFile::permissions(dir + "/.nebula/secret.key");
-        CHECK(!(p & (QFileDevice::ReadGroup | QFileDevice::ReadOther | QFileDevice::WriteGroup | QFileDevice::WriteOther)));
+        if (TestEnv::posix)   // Windows has no group and others bits: the profile folder's access rules apply
+            CHECK(!(p & (QFileDevice::ReadGroup | QFileDevice::ReadOther | QFileDevice::WriteGroup | QFileDevice::WriteOther)));
         CHECK(key != Case::open(tmp.path() + "/torn")->secretKey());
     }
 
@@ -1078,10 +1082,10 @@ int main(int argc, char **argv) {
     // link added, removed or pointed elsewhere after sealing is reported
     {
         QTemporaryDir lt;
-        const QByteArray oldHome = qgetenv("HOME");
-        qputenv("HOME", QFile::encodeName(lt.path() + "/home"));
-        const QString idRsa = QDir::homePath() + "/.ssh/id_rsa";
-        QDir().mkpath(QDir::homePath() + "/.ssh");
+        const TestEnv::SavedHome oldHome = TestEnv::saveHome();
+        TestEnv::setHome(lt.path() + "/home");
+        const QString idRsa = Paths::home() + "/.ssh/id_rsa";
+        QDir().mkpath(Paths::home() + "/.ssh");
         const QByteArray key = "-----BEGIN OPENSSH PRIVATE KEY-----\nnot a key: a test fixture\n-----END OPENSSH PRIVATE KEY-----\n";
         write(idRsa, key);
         QDir().mkpath(lt.path() + "/outside");
@@ -1091,8 +1095,8 @@ int main(int argc, char **argv) {
         write(d + "/real.txt", "inside");
         QDir().mkpath(d + "/sub");
         write(d + "/sub/two.txt", "two");
-        if (QFile::link(idRsa, d + "/id_rsa") && QFileInfo(d + "/id_rsa").isSymLink()) {
-            CHECK(QFile::link(lt.path() + "/outside", d + "/outside"));
+        if (TestEnv::link(idRsa, d + "/id_rsa") && QFileInfo(d + "/id_rsa").isSymLink()) {
+            CHECK(TestEnv::link(lt.path() + "/outside", d + "/outside"));
             const QJsonObject sealed = k->sealDerived(d, {{"kind", "unpack"}}, "examiner");
             CHECK(sealed["files"].toInt() == 2);
             CHECK(sealed["links"].toInt() == 2);
@@ -1117,28 +1121,28 @@ int main(int argc, char **argv) {
             CHECK_EQ(derivedProblem(), "");
             CHECK(k->verify()["ok"].toBool());
             // pointed elsewhere
-            QFile::remove(d + "/id_rsa");
-            QFile::link(lt.path() + "/outside/inner.txt", d + "/id_rsa");
+            TestEnv::unlink(d + "/id_rsa");
+            TestEnv::link(lt.path() + "/outside/inner.txt", d + "/id_rsa");
             CHECK(derivedProblem().contains("links changed"));
-            QFile::remove(d + "/id_rsa");
-            QFile::link(idRsa, d + "/id_rsa");
+            TestEnv::unlink(d + "/id_rsa");
+            TestEnv::link(idRsa, d + "/id_rsa");
             CHECK_EQ(derivedProblem(), "");
             // added
-            QFile::link(idRsa, d + "/sub/again");
+            TestEnv::link(idRsa, d + "/sub/again");
             CHECK(derivedProblem().contains("links changed"));
-            QFile::remove(d + "/sub/again");
+            TestEnv::unlink(d + "/sub/again");
             CHECK_EQ(derivedProblem(), "");
             // removed
-            QFile::remove(d + "/outside");
+            TestEnv::unlink(d + "/outside");
             CHECK(derivedProblem().contains("links changed"));
-            QFile::link(lt.path() + "/outside", d + "/outside");
+            TestEnv::link(lt.path() + "/outside", d + "/outside");
             CHECK_EQ(derivedProblem(), "");
             // a regular file that became a link to the same bytes is a change too
             write(lt.path() + "/same.txt", "inside");
-            QFile::remove(d + "/real.txt");
-            QFile::link(lt.path() + "/same.txt", d + "/real.txt");
+            TestEnv::unlink(d + "/real.txt");
+            TestEnv::link(lt.path() + "/same.txt", d + "/real.txt");
             CHECK(derivedProblem().contains("links changed"));
-            QFile::remove(d + "/real.txt");
+            TestEnv::unlink(d + "/real.txt");
             write(d + "/real.txt", "inside");
             CHECK_EQ(derivedProblem(), "");
             // nothing reads through them
@@ -1147,7 +1151,7 @@ int main(int argc, char **argv) {
             CHECK_REFUSED(k->addEvidenceFile(d + "/id_rsa", {}, "examiner"), "a link leads it outside");
             CHECK(k->addEvidenceFile(idRsa, {}, "examiner")["id"].toString() == "E-0001");   // its own path is fine
             // an artifact folder that is a link, or a link where the records are, is refused and reported
-            CHECK(QFile::link(lt.path() + "/outside", k->path("derived/D-0099-evil")));
+            CHECK(TestEnv::link(lt.path() + "/outside", k->path("derived/D-0099-evil")));
             CHECK_REFUSED(k->sealDerived(k->path("derived/D-0099-evil"), {}, "examiner"), "not a derived artifact folder");
             write(lt.path() + "/outside/derived.json", R"({"id": "D-0099", "kind": "evil", "status": "sealed"})");
             QJsonObject v = k->verify();
@@ -1155,30 +1159,30 @@ int main(int argc, char **argv) {
             CHECK(problems(QJsonObject{{"d", k->derived()}}).count("\"id\"") == 1);   // listed nowhere, never an input
             CHECK_THROWS(k->derivedItem("D-0099"), "no derived artifact");
             CHECK_THROWS(k->derivedDir("D-0099"), "no derived artifact");
-            QFile::remove(k->path("derived/D-0099-evil"));
+            TestEnv::unlink(k->path("derived/D-0099-evil"));
             const QString open = k->beginDerived("open");
-            QFile::remove(open + "/derived.json");
-            QFile::link(lt.path() + "/outside/inner.txt", open + "/derived.json");
+            TestEnv::unlink(open + "/derived.json");
+            TestEnv::link(lt.path() + "/outside/inner.txt", open + "/derived.json");
             CHECK_THROWS(k->sealDerived(open, {}, "examiner"), "is a link");
-            QFile::remove(open + "/derived.json");
+            TestEnv::unlink(open + "/derived.json");
             write(open + "/derived.json", "{}");
             QDir(open).removeRecursively();
             // an evidence original replaced by a link is reported, not read
             const QString eid = k->addEvidenceData("original", "orig.txt", {}, "examiner")["id"].toString();
             const QString orig = k->evidenceFile(eid);
             QFile::setPermissions(orig, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-            QFile::remove(orig);
-            QFile::link(idRsa, orig);
+            TestEnv::unlink(orig);
+            TestEnv::link(idRsa, orig);
             CHECK_THROWS(k->evidenceFile(eid), "link");
             v = k->verify();
             CHECK(!v["ok"].toBool() && problems(v).contains("the original is a link"));
-            QFile::remove(orig);
+            TestEnv::unlink(orig);
             write(orig, "original");
             CHECK(k->verify()["ok"].toBool());
         } else {
             std::printf("skipped: symbolic links are not available here\n");
         }
-        qputenv("HOME", oldHome);
+        TestEnv::restoreHome(oldHome);
     }
 
     // Android package names are case-sensitive: stored as given (trimmed), checked for their syntax, compared exactly
@@ -1258,23 +1262,23 @@ int main(int argc, char **argv) {
         QDir().mkpath(lt.path() + "/outside");
         write(lt.path() + "/outside/victim.json", "{\"orig\":true}");
         const QByteArray tasksBefore = readAll(k->path("tasks.json"));
-        QFile::remove(k->path("tasks.json"));
-        CHECK(QFile::link(lt.path() + "/outside/victim.json", k->path("tasks.json")));
+        TestEnv::unlink(k->path("tasks.json"));
+        CHECK(TestEnv::link(lt.path() + "/outside/victim.json", k->path("tasks.json")));
         CHECK_REFUSED(k->addTask({{"title", "through the link"}}, "lead"), "link");
         CHECK_EQ(QString::fromUtf8(readAll(lt.path() + "/outside/victim.json")), "{\"orig\":true}");
         CHECK(QFileInfo(k->path("tasks.json")).isSymLink());   // left as found, for the examiner to see
         // a dangling link: the file it names is never created
-        QFile::remove(k->path("findings.json"));
-        CHECK(QFile::link(lt.path() + "/outside/created.sh", k->path("findings.json")));
+        TestEnv::unlink(k->path("findings.json"));
+        CHECK(TestEnv::link(lt.path() + "/outside/created.sh", k->path("findings.json")));
         CHECK_REFUSED(k->addFinding({{"title", "$(touch PWNED)"}, {"summary", "s"}, {"evidence", QJsonArray{"E-0001"}}}, "web"), "link");
         CHECK(!QFileInfo::exists(lt.path() + "/outside/created.sh"));
         // the state of the case (.nebula/state.json) and the timeline the same
-        QFile::remove(k->path("timeline.json"));
-        CHECK(QFile::link(lt.path() + "/outside/timeline.json", k->path("timeline.json")));
+        TestEnv::unlink(k->path("timeline.json"));
+        CHECK(TestEnv::link(lt.path() + "/outside/timeline.json", k->path("timeline.json")));
         CHECK_REFUSED(k->addEvent({{"time", "2026-12-17T10:00:00Z"}, {"description", "x"}}, "web"), "link");
         CHECK(!QFileInfo::exists(lt.path() + "/outside/timeline.json"));
         // the case's own files (a dashboard) too
-        CHECK(QFile::link(lt.path() + "/outside/dash.neb", k->path(".nebula/dashboard.neb")) || QFileInfo(k->path(".nebula/dashboard.neb")).exists());
+        CHECK(TestEnv::link(lt.path() + "/outside/dash.neb", k->path(".nebula/dashboard.neb")) || QFileInfo(k->path(".nebula/dashboard.neb")).exists());
         if (QFileInfo(k->path(".nebula/dashboard.neb")).isSymLink()) {
             CHECK_EQ(k->linkOnPath(".nebula/dashboard.neb"), ".nebula/dashboard.neb");
             CHECK_REFUSED(k->writeOwnFile(".nebula/dashboard.neb", "x"), "link");
@@ -1286,7 +1290,7 @@ int main(int argc, char **argv) {
         const QString all = problems(v);
         CHECK(all.contains("tasks.json") && all.contains("findings.json") && all.contains("timeline.json"));
         // a link the case writes over by its own rename is replaced, never followed: writeBytes renames over the name
-        QFile::remove(k->path("tasks.json"));
+        TestEnv::unlink(k->path("tasks.json"));
         write(k->path("tasks.json"), tasksBefore);
         CHECK(!k->addTask({{"title", "after the link"}}, "lead").isEmpty());
         CHECK(!QFileInfo(k->path("tasks.json")).isSymLink());
@@ -1294,8 +1298,8 @@ int main(int argc, char **argv) {
         auto j = Case::create(lt.path() + "/case2", {{"title", "Log link"}}, authorized({"example.com"}), "examiner");
         QFile::copy(j->path("custody.log"), lt.path() + "/outside/custody.log");
         const QByteArray logBefore = readAll(lt.path() + "/outside/custody.log");
-        QFile::remove(j->path("custody.log"));
-        CHECK(QFile::link(lt.path() + "/outside/custody.log", j->path("custody.log")));
+        TestEnv::unlink(j->path("custody.log"));
+        CHECK(TestEnv::link(lt.path() + "/outside/custody.log", j->path("custody.log")));
         CHECK_THROWS(j->addTask({{"title", "x"}}, "lead"), "link");
         CHECK(readAll(lt.path() + "/outside/custody.log") == logBefore);
     }
@@ -1326,7 +1330,7 @@ int main(int argc, char **argv) {
         k->writeOwnFile("kit/sub/deep/brief.md", "second, longer than the first");
         CHECK(readAll(k->path("kit/sub/deep/brief.md")) == "second, longer than the first");
         CHECK(tempFiles(k->dir()).isEmpty());
-        if (QFile::link(outside, k->path("linked")) && QFile::link(ht.path() + "/nowhere", k->path("dangling"))) {
+        if (TestEnv::link(outside, k->path("linked")) && TestEnv::link(ht.path() + "/nowhere", k->path("dangling"))) {
             // a folder on the way that is a link, to a folder or to nowhere: refused, nothing made where it leads
             CHECK_REFUSED(k->writeOwnFile("linked/sub/brief.md", "x"), "link");
             CHECK_REFUSED(k->writeOwnFile("dangling/sub/brief.md", "x"), "link");
@@ -1336,28 +1340,42 @@ int main(int argc, char **argv) {
             // folder outside the case. Everything written through the handle stays in the folder that was opened
             Platform::DirHandle d;
             CHECK(d.open(k->dir(), "kit/sub", false));
-            CHECK(QDir().rename(k->path("kit"), k->path("kit-moved")) && QFile::link(outside, k->path("kit")));
-            CHECK(!d.stillThere());
-            CHECK(d.writeNew(".brief.md.tmp", "through the handle"));
-            CHECK(everything(outside + "/sub").isEmpty());   // not even the temporary file
-            CHECK(d.rename(".brief.md.tmp", "brief.md"));
-            CHECK(readAll(k->path("kit-moved/sub/brief.md")) == "through the handle");
-            CHECK(everything(outside + "/sub").isEmpty());
-            // opened again it stops at the link, and so does the case
-            Platform::DirHandle again;
-            CHECK(!again.open(k->dir(), "kit/sub", false) && again.status() == Platform::DirHandle::Status::Link && again.failedAt() == "kit");
-            CHECK_REFUSED(k->writeOwnFile("kit/sub/brief.md", "x"), "link");
-            CHECK(everything(outside + "/sub").isEmpty());
+            QString opened = k->path("kit/sub");
+            if (Platform::isWindows) {
+                // Windows: the folders on the way are held open, so moving one (to swap it for a link) is refused
+                CHECK(!QDir().rename(k->path("kit"), k->path("kit-moved")));
+                CHECK(d.stillThere());
+                CHECK(d.writeNew(".brief.md.tmp", "through the handle"));
+                CHECK(d.rename(".brief.md.tmp", "brief.md"));
+                CHECK(readAll(opened + "/brief.md") == "through the handle");
+            } else {
+                CHECK(QDir().rename(k->path("kit"), k->path("kit-moved")) && TestEnv::link(outside, k->path("kit")));
+                opened = k->path("kit-moved/sub");
+                CHECK(!d.stillThere());
+                CHECK(d.writeNew(".brief.md.tmp", "through the handle"));
+                CHECK(everything(outside + "/sub").isEmpty());   // not even the temporary file
+                CHECK(d.rename(".brief.md.tmp", "brief.md"));
+                CHECK(readAll(opened + "/brief.md") == "through the handle");
+                CHECK(everything(outside + "/sub").isEmpty());
+                // opened again it stops at the link, and so does the case
+                Platform::DirHandle again;
+                CHECK(!again.open(k->dir(), "kit/sub", false) && again.status() == Platform::DirHandle::Status::Link && again.failedAt() == "kit");
+                CHECK_REFUSED(k->writeOwnFile("kit/sub/brief.md", "x"), "link");
+                CHECK(everything(outside + "/sub").isEmpty());
+            }
             // a name already there, a link to nowhere included, is never written through
-            CHECK(QFile::link(ht.path() + "/created-by-link", k->path("kit-moved/sub/planted.md")));
+            CHECK(TestEnv::link(ht.path() + "/created-by-link", opened + "/planted.md"));
             CHECK(!d.writeNew("planted.md", "x") && d.error().contains("a link is there"));
             CHECK(!d.writeNew("brief.md", "x"));
-            CHECK(!QFileInfo::exists(ht.path() + "/created-by-link") && readAll(k->path("kit-moved/sub/brief.md")) == "through the handle");
+            CHECK(!QFileInfo::exists(ht.path() + "/created-by-link") && readAll(opened + "/brief.md") == "through the handle");
             // and a name taken is never replaced by moveNew, a link to nowhere included
             CHECK(d.writeNew(".n.tmp", "n") && !d.moveNew(".n.tmp", "planted.md") && d.kind("planted.md") == Platform::DirHandle::Kind::Link);
             CHECK(d.remove(".n.tmp"));
-            QFile::remove(k->path("kit"));
-            CHECK(QDir().rename(k->path("kit-moved"), k->path("kit")));
+            d.close();
+            if (!Platform::isWindows) {
+                TestEnv::unlink(k->path("kit"));
+                CHECK(QDir().rename(k->path("kit-moved"), k->path("kit")));
+            }
             // a record written read-only is read-only from the start, and replaced whole
             Platform::DirHandle r;
             CHECK(r.open(k->dir(), "kit", false) && r.writeNew("ro.txt", "read-only", true));
@@ -1366,8 +1384,8 @@ int main(int argc, char **argv) {
             // ".." never leaves the root
             Platform::DirHandle up;
             CHECK(!up.open(k->dir(), "kit/../..", true) && up.status() == Platform::DirHandle::Status::Outside);
-            QFile::remove(k->path("linked"));
-            QFile::remove(k->path("dangling"));
+            TestEnv::unlink(k->path("linked"));
+            TestEnv::unlink(k->path("dangling"));
         } else {
             std::printf("note: no symbolic links here; the handle checks were skipped\n");
         }
@@ -1558,11 +1576,11 @@ int main(int argc, char **argv) {
         QJsonObject v = k->verify(false);
         CHECK(v["ok"].toBool() && v["kit_drift"].toArray().isEmpty() && v["warnings"].toArray().isEmpty());
         k->log("examiner", "kit.installed", {{"files", QJsonArray{}}, {"removed", QJsonArray{QJsonObject{{"file", "GEMINI.md"}, {"why", "not a gemini case"}}}}});
-        QFile::remove(root + "/GEMINI.md");
+        TestEnv::unlink(root + "/GEMINI.md");
         write(root + "/opencode.jsonc", "{\"permission\": {\"bash\": \"allow\"}}\n");
-        QFile::remove(root + "/.opencode/plugins/nebula.js");
-        QFile::remove(root + "/AGENTS.md");
-        CHECK(QFile::link(kt.path() + "/outside.txt", root + "/AGENTS.md"));
+        TestEnv::unlink(root + "/.opencode/plugins/nebula.js");
+        TestEnv::unlink(root + "/AGENTS.md");
+        CHECK(TestEnv::link(kt.path() + "/outside.txt", root + "/AGENTS.md"));
         v = k->verify(false);
         CHECK(v["ok"].toBool());
         QHash<QString, QJsonObject> drift;
@@ -1588,7 +1606,7 @@ int main(int argc, char **argv) {
         // put back as installed, it is no drift
         write(root + "/opencode.jsonc", "{\"permission\": {\"bash\": \"ask\"}}\n");
         write(root + "/.opencode/plugins/nebula.js", "export default {}\n");
-        QFile::remove(root + "/AGENTS.md");
+        TestEnv::unlink(root + "/AGENTS.md");
         write(root + "/AGENTS.md", "rules\n");
         CHECK(k->verify(false)["kit_drift"].toArray().isEmpty());
     }
@@ -1628,10 +1646,17 @@ int main(int argc, char **argv) {
         // where the lock cannot be taken (read-only media) the case is checked all the same, and the check says how
         const QFileDevice::Permissions was = QFile(k->path(".nebula")).permissions();
         QFile::setPermissions(k->path(".nebula"), QFileDevice::ReadOwner | QFileDevice::ExeOwner);
+        QFile probe(k->path(".nebula/.probe"));
+        const bool unwritable = !probe.open(QIODevice::WriteOnly | QIODevice::NewOnly);   // not as root, nor on Windows
+        if (!unwritable) {
+            probe.close();
+            probe.remove();
+        }
         auto ro = Case::open(k->dir());
         const QJsonObject r = ro->verify(false);
         QFile::setPermissions(k->path(".nebula"), was);
-        CHECK(r["ok"].toBool() && problems(r).contains("checked without the case lock"));
+        if (unwritable) CHECK(r["ok"].toBool() && problems(r).contains("checked without the case lock"));
+        else std::printf("note: a read-only folder is writable here (root, or Windows); the lock-less check was skipped\n");
     }
 
     // lab#8: one review task covers the drafts; each review marks its finding there and the last one finishes it

@@ -4,6 +4,8 @@
 #include "forensics/patterns.h"
 #include "forensics/runner.h"
 #include "platform.h"
+#include "paths.h"
+#include "testenv.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QDirIterator>
@@ -176,7 +178,7 @@ int main(int argc, char **argv) {
     QTemporaryDir tmpDir;
     const QString tmp = tmpDir.path();
     const QString python = QStandardPaths::findExecutable("python3");
-    qputenv("HOME", tmp.toUtf8());
+    TestEnv::setHome(tmp);
     qputenv("NEBULA_SOCKET", "/nonexistent");
     qunsetenv("ANDROID_HOME");
     qunsetenv("ANDROID_SDK_ROOT");
@@ -498,8 +500,8 @@ int main(int argc, char **argv) {
         write(linkedRes + "/apktool.yml", readAll(fixtures + "/decoded/apktool.yml"));
         const QString decodedAbs = QDir(fixtures + "/decoded").absolutePath();
         QDir().mkpath(tmp + "/manifest-link");
-        if (QFile::link(outsideRes, linkedRes + "/res") && QFileInfo(linkedRes + "/res").isSymbolicLink() &&
-            QFile::link(decodedAbs + "/AndroidManifest.xml", tmp + "/manifest-link/AndroidManifest.xml") && QFile::link(decodedAbs, tmp + "/folder-link")) {
+        if (TestEnv::link(outsideRes, linkedRes + "/res") && QFileInfo(linkedRes + "/res").isSymbolicLink() &&
+            TestEnv::link(decodedAbs + "/AndroidManifest.xml", tmp + "/manifest-link/AndroidManifest.xml") && TestEnv::link(decodedAbs, tmp + "/folder-link")) {
             const QJsonObject lm = Apk::parseDecodedManifest(linkedRes);
             CHECK_EQ(lm["package"].toString(), "com.example.app");
             CHECK(!dump(lm).contains("FromOutside"));
@@ -781,14 +783,14 @@ int main(int argc, char **argv) {
     // the listing and custody, and paths in the case are relative to it
     {
         const QString movedOut = tmp + "/evidence-moved-out";
-        if (QDir().rename(caseDir + "/evidence", movedOut) && QFile::link(movedOut, caseDir + "/evidence")) {
+        if (QDir().rename(caseDir + "/evidence", movedOut) && TestEnv::link(movedOut, caseDir + "/evidence")) {
             const QJsonObject lx = OK(call("apk.extract", {{"evidence", "E-0001"}, {"entries", "assets/*.bundle"}}, ctx));
             const QString dir = kase->derivedDir(lx["derived"].toString());
             const QString kept = dump(lx) + readAll(dir + "/extract.json") + readAll(dir + "/extract.tsv") + dump(lastCustody(*kase));
             CHECK(lx["failed_count"].toInt() >= 1 && lx["extracted_count"].toInt() == 0);
             CHECK(dump(lx["failed"]).contains("is a link (to <path>)"));
             CHECK(!kept.contains(movedOut) && !readAll(dir + "/extract.json").contains(caseDir.toUtf8()));
-            QFile::remove(caseDir + "/evidence");
+            TestEnv::unlink(caseDir + "/evidence");
             CHECK(QDir().rename(movedOut, caseDir + "/evidence"));
         } else {
             std::printf("note: no symbolic links here; the apk.extract path check was skipped\n");
@@ -1011,7 +1013,7 @@ int main(int argc, char **argv) {
             QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
             toolsCfg[tool] = path;
         }
-        const auto configure = [&](const QJsonObject &cfg) { write(tmp + "/.config/nebula/forensics.json", QJsonDocument(QJsonObject{{"tools", cfg}}).toJson()); };
+        const auto configure = [&](const QJsonObject &cfg) { write(Paths::configDir() + "/forensics.json", QJsonDocument(QJsonObject{{"tools", cfg}}).toJson()); };
         configure(toolsCfg);
         qputenv("FAKE_APK_FIXTURES", fixtures.toUtf8());
         qputenv("FAKE_TOOL_LOG", (tmp + "/tools.log").toUtf8());

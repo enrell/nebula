@@ -3,6 +3,8 @@
 #include "forensics/fx.h"
 #include "forensics/runner.h"
 #include "platform.h"
+#include "paths.h"
+#include "testenv.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QDirIterator>
@@ -543,7 +545,7 @@ static void flows(const QString &fixtures) {
     QDir().mkpath(home);
     QDir().mkpath(fake);
     // every path the core reads (forensics.json, ~/.android, the SDK) lives in the throw-away HOME
-    qputenv("HOME", home.toLocal8Bit());
+    TestEnv::setHome(home);
     // the emulator registry (Paths::stateDir) too: never the real one, even when the shell sets NEBULA_STATE_DIR
     qputenv("NEBULA_STATE_DIR", (tmp.path() + "/state").toLocal8Bit());
     qunsetenv("AINEBULA_STATE_DIR");
@@ -551,9 +553,9 @@ static void flows(const QString &fixtures) {
     for (const char *v : {"ANDROID_SDK_ROOT", "ANDROID_AVD_HOME", "ANDROID_USER_HOME", "ANDROID_SDK_HOME"}) qunsetenv(v);
     qputenv("NEBULA_SOCKET", "/nonexistent");
     // tools come from forensics.json alone: none of the machine's SDK folders, so a tool the test removes is missing
-    qputenv("NEBULA_FX_TOOL_DIRS", "");
+    TestEnv::noToolDirs();
     // the text typed into panes is checked as a POSIX shell gets it, whatever the developer's login shell is
-    write(home + "/.config/nebula/settings.json", R"({"shell": "/bin/sh"})");
+    write(Paths::configDir() + "/settings.json", R"({"shell": "/bin/sh"})");
     const QString python = QStandardPaths::findExecutable("python3");   // the wrappers run with any PATH
     QJsonObject tools;
     for (const char *t : {"adb", "aapt2", "emulator", "avdmanager", "openssl", "qemu-img", "qemu-system-x86_64", "qemu-system-aarch64"}) {
@@ -562,7 +564,7 @@ static void flows(const QString &fixtures) {
         QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
         tools[t] = path;
     }
-    write(home + "/.config/nebula/forensics.json", QJsonDocument(QJsonObject{{"tools", tools}}).toJson());
+    write(Paths::configDir() + "/forensics.json", QJsonDocument(QJsonObject{{"tools", tools}}).toJson());
     write(sdk + "/system-images/android-34/google_apis/x86_64/source.properties",
           "Pkg.Revision=7\nPkg.Desc=Google APIs Intel x86_64 Atom System Image\nAndroidVersion.ApiLevel=34\nSystemImage.TagDisplay=Google APIs\n");
     write(bin + "/source.properties", "Pkg.Revision=99.1.2\nPkg.Path=emulator\n");   // the emulator package's, next to its binary
@@ -1014,7 +1016,7 @@ static void flows(const QString &fixtures) {
         CHECK(both.contains("evidence"));
         c->patchScope({{"remove_packages", "com.Example.App"}}, "examiner");
         CHECK(!c->packageInScope("com.Example.App"));
-        QFile::remove(fake + "/installed");
+        TestEnv::unlink(fake + "/installed");
     }
 
     // install: the package read from the APK decides; an app outside the scope never reaches adb install
@@ -1042,27 +1044,27 @@ static void flows(const QString &fixtures) {
         CHECK(callsOf(fake, "adb").size() == installs);
 
         // without a tool that reads the package name, the scope cannot be checked: refused, never installed
-        const QByteArray config = read(home + "/.config/nebula/forensics.json");
+        const QByteArray config = read(Paths::configDir() + "/forensics.json");
         QJsonObject fewer = tools;
         fewer.remove("aapt2");
-        write(home + "/.config/nebula/forensics.json", QJsonDocument(QJsonObject{{"tools", fewer}}).toJson());
+        write(Paths::configDir() + "/forensics.json", QJsonDocument(QJsonObject{{"tools", fewer}}).toJson());
         const QByteArray path = qgetenv("PATH");
         qputenv("PATH", (tmp.path() + "/nothing").toLocal8Bit());   // nor one installed on this machine
         CHECK(findTool("aapt2").isEmpty() && findTool("apkanalyzer").isEmpty());
         CHECK_REFUSED(*c, "android.install", (QJsonObject{{"serial", "emulator-5554"}, {"evidence", base}}), "cannot read the package name");
         // a pinned tool that is broken says so
         fewer["aapt2"] = tmp.path() + "/gone/aapt2";
-        write(home + "/.config/nebula/forensics.json", QJsonDocument(QJsonObject{{"tools", fewer}}).toJson());
+        write(Paths::configDir() + "/forensics.json", QJsonDocument(QJsonObject{{"tools", fewer}}).toJson());
         CHECK_REFUSED(*c, "android.install", (QJsonObject{{"serial", "emulator-5554"}, {"evidence", base}}), "which does not exist");
         // and so does one that is there but cannot run (a wrapper whose jar is gone)
         write(bin + "/aapt2-broken", "#!/bin/sh\necho 'Error: Unable to access jarfile /opt/build-tools/lib/aapt2.jar' >&2\nexit 1\n");
         QFile::setPermissions(bin + "/aapt2-broken", QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
         fewer["aapt2"] = bin + "/aapt2-broken";
-        write(home + "/.config/nebula/forensics.json", QJsonDocument(QJsonObject{{"tools", fewer}}).toJson());
+        write(Paths::configDir() + "/forensics.json", QJsonDocument(QJsonObject{{"tools", fewer}}).toJson());
         CHECK(probeTool("aapt2").broken);
         CHECK_REFUSED(*c, "android.install", (QJsonObject{{"serial", "emulator-5554"}, {"evidence", base}}), "aapt2-broken cannot run: its version query (version) exited with code 1: Error: Unable to access jarfile");
         qputenv("PATH", path);
-        write(home + "/.config/nebula/forensics.json", config);
+        write(Paths::configDir() + "/forensics.json", config);
         CHECK(callsOf(fake, "adb").size() == installs);
     }
 
@@ -1139,7 +1141,7 @@ static void flows(const QString &fixtures) {
         ctx.callerPane = 3;
         const auto boot = [&](const QString &serial) {   // the emulator in the pane comes up: adb lists it
             write(fake + "/started", read(fake + "/started") + (serial + " Pixel_Test\n").toUtf8());
-            QFile::remove(fake + "/killed");
+            TestEnv::unlink(fake + "/killed");
         };
         const QString registry = tmp.path() + "/state/emulators/";
         const QByteArray header = QByteArray::fromHex("d4c3b2a1020004000000000000000000ffff000001000000");
@@ -1245,7 +1247,7 @@ static void flows(const QString &fixtures) {
         CHECK(c->state()["emulators"].toObject().contains(stuckSerial));
         CHECK(QFileInfo::exists(registry + stuckSerial + ".json"));
         CHECK_EQ(custodyEntry(*c, "emulator.stop_failed", 3)["details"].toObject()["serial"].toString(), stuckSerial);
-        QFile::remove(fake + "/stuck");
+        TestEnv::unlink(fake + "/stuck");
         const QJsonObject unstuck = call("emulator.stop", {{"serial", stuckSerial}}, ctx).toObject();
         CHECK(unstuck.contains("pcap_evidence"));
         CHECK_EQ(c->derivedItem(stuck["session"].toString())["status"].toString(), "sealed");
@@ -1295,14 +1297,14 @@ static void flows(const QString &fixtures) {
 
         // an emulator that cannot restrict its network: not started without one
         {
-            const QByteArray config = read(home + "/.config/nebula/forensics.json");
+            const QByteArray config = read(Paths::configDir() + "/forensics.json");
             write(bin + "/emulator-old", ("#!/bin/sh\nFAKE_EMU_OLD=1 FAKE_DIR=" + shq(fake) + " exec " + shq(python) + " " + shq(fixtures + "/fake_tools.py") + " emulator \"$@\"\n").toUtf8());
             QFile::setPermissions(bin + "/emulator-old", QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
             QJsonObject old = tools;
             old["emulator"] = bin + "/emulator-old";
-            write(home + "/.config/nebula/forensics.json", QJsonDocument(QJsonObject{{"tools", old}}).toJson());
+            write(Paths::configDir() + "/forensics.json", QJsonDocument(QJsonObject{{"tools", old}}).toJson());
             CHECK_THROWS(call("emulator.start", {{"avd", "Pixel_Test"}}, ctx), "cannot start without a guest network");
-            write(home + "/.config/nebula/forensics.json", config);
+            write(Paths::configDir() + "/forensics.json", config);
         }
 
         // headless: its own process, no window and no pane needed; its output and capture in the session folder
@@ -1448,7 +1450,7 @@ static void flows(const QString &fixtures) {
         // the evidence named another way: through /./, a doubled slash, a link; and a relative path
         const QString viaDot = evDir + "/./" + QFileInfo(ev).fileName();
         const QString viaSlashes = QString(evDir).replace("/evidence", "//evidence") + "/" + QFileInfo(ev).fileName();
-        QFile::link(evDir, tmp.path() + "/evlink");
+        TestEnv::link(evDir, tmp.path() + "/evlink");
         const QString viaLink = tmp.path() + "/evlink/" + QFileInfo(ev).fileName();
         CHECK_REFUSED(*c, "qemu.start", (QJsonObject{{"arch", "x86_64"}, {"kvm", false}, {"extra", QJsonArray{"-kernel", viaDot}}}), "evidence");
         CHECK_REFUSED(*c, "qemu.start", (QJsonObject{{"arch", "x86_64"}, {"kvm", false}, {"extra", QJsonArray{"-initrd", viaSlashes}}}), "evidence");
