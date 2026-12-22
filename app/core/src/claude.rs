@@ -74,7 +74,7 @@ pub fn new_session() -> String {
 }
 
 /// A program on PATH, else in the places installers use, which a desktop launch or an SSH command often lacks
-fn find_program(name: &str) -> Option<PathBuf> {
+pub(crate) fn find_program(name: &str) -> Option<PathBuf> {
     let given = PathBuf::from(name);
     if given.components().count() > 1 {
         return given.is_file().then_some(given);

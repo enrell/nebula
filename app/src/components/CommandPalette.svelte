@@ -53,7 +53,7 @@
     out.push({ id: 'new-investigation', group: 'Workspace', label: 'New investigation…', hint: 'a template, a folder, its agents', icon: 'plus', run: () => app.newInvestigation() });
     if (app.ws) out.push({ id: 'resume', group: 'Workspace', label: 'Resume a session…', hint: "carry on with one of opencode's sessions as an agent", icon: 'refresh', run: () => (app.resumeOpen = true) });
     if (app.ws && app.selected && !app.sub) out.push({ id: 'move', group: 'Workspace', label: 'Move this agent to another folder…', hint: 'that folder becomes its workspace', icon: 'folder', run: () => (app.moving = app.selected) });
-    if (ws) out.push({ id: 'close', group: 'Workspace', label: 'Close the workspace', icon: 'x', run: () => app.run('workspace.close').then(() => app.refresh()) });
+    if (ws) out.push({ id: 'close', group: 'Workspace', label: `Close ${ws.name}`, hint: 'its agents stop, their conversations stay', icon: 'x', run: () => app.closeWorkspace(ws.dir) });
     out.push({ id: 'settings', group: 'nebula', label: 'Settings', icon: 'settings', kbd: 'Ctrl ,', run: () => (app.settingsPage = true) });
     out.push({
       id: 'theme',

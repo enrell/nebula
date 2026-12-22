@@ -13,7 +13,8 @@ pub(super) struct ClaudeState {
     pub error: Option<String>,
     pub plan: Value,
     pub models: Vec<Value>,
-    pub commands: Vec<Value>,
+    /// each workspace's commands: a project has some of its own
+    pub commands: HashMap<PathBuf, Vec<Value>>,
     /// the plan's usage limits, as last told
     pub limits: Value,
     /// model id -> {context, output}: Claude Code tells a model's limits only once it has used it
@@ -61,43 +62,18 @@ fn effort(m: Option<&ModelRef>) -> &str {
 
 const SIDE_MODE: &str = "dontAsk";
 
-impl Hub {
+impl Project {
     fn emit_claude(&self) {
-        let v = self.0.claude_state.lock().view();
+        let v = self.0.sh.claude_state.lock().view();
         self.emit("claude", json!({"claude": v}));
     }
 
-    /// The bridge, started on first use and again when it ended
     pub(super) async fn claude(&self) -> Result<Arc<Bridge>> {
-        let mut g = self.0.claude.lock().await;
-        if let Some(b) = g.as_ref().filter(|b| b.alive()) {
-            return Ok(b.clone());
-        }
-        let settings = self.0.settings.lock().claude.clone();
-        if !settings.enabled {
-            bail!("Claude is turned off in Settings");
-        }
-        let (tx, mut rx) = mpsc::unbounded_channel::<Value>();
-        let b = Arc::new(Bridge::start(&settings, tx)?);
-        *g = Some(b.clone());
-        let hub = self.clone();
-        tokio::spawn(async move {
-            while let Some(ev) = rx.recv().await {
-                if !hub.claude_event(&ev) {
-                    hub.on_event(&ev);
-                }
-            }
-        });
-        Ok(b)
-    }
-
-    pub(super) async fn stop_claude(&self) {
-        // dropped, it is killed, and what it ran ends with it
-        self.0.claude.lock().await.take();
+        self.0.sh.claude().await
     }
 
     /// Events only Claude has; false for those both engines share
-    fn claude_event(&self, ev: &Value) -> bool {
+    pub(super) fn claude_event(&self, ev: &Value) -> bool {
         let ty = ev.get("type").and_then(Value::as_str).unwrap_or_default();
         let d = &ev["data"];
         let session = d["sessionID"].as_str().unwrap_or_default().to_string();
@@ -110,13 +86,13 @@ impl Hub {
                 self.emit("context", json!({"session": session, "context": d["context"]}));
             }
             "claude.limits" => {
-                self.0.claude_state.lock().limits = d["limits"].clone();
+                self.0.sh.claude_state.lock().limits = d["limits"].clone();
                 self.emit_claude();
             }
             "claude.model" => {
                 let (id, v) = (d["id"].as_str().unwrap_or_default().to_string(), json!({"context": d["context"], "output": d["output"]}));
                 let known = {
-                    let mut st = self.0.claude_state.lock();
+                    let mut st = self.0.sh.claude_state.lock();
                     if st.known.get(&id) == Some(&v) {
                         return true;
                     }
@@ -153,22 +129,22 @@ impl Hub {
 
     /// Asks Claude Code what it offers here: models, commands and the plan. It sends no message to any model.
     pub(super) async fn claude_lists(&self) {
-        let (dir, enabled) = (self.ws_dir(), self.0.settings.lock().claude.enabled);
+        let (dir, enabled) = (self.ws_dir(), self.0.sh.settings.lock().claude.enabled);
         let Ok(dir) = dir else { return };
         if !enabled {
-            *self.0.claude_state.lock() = ClaudeState::load();
+            *self.0.sh.claude_state.lock() = ClaudeState::load();
             self.emit("lists", json!({"snapshot": self.snapshot()}));
             return;
         }
         {
-            let mut st = self.0.claude_state.lock();
+            let mut st = self.0.sh.claude_state.lock();
             if st.status != "ready" {
                 st.status = "starting".into();
             }
         }
-        let r = async { self.claude().await?.call("lists", json!({"dir": dir})).await }.await;
+        let r = async { self.claude().await?.call("lists", json!({"dir": dir.clone()})).await }.await;
         {
-            let mut st = self.0.claude_state.lock();
+            let mut st = self.0.sh.claude_state.lock();
             match r {
                 Ok(l) => {
                     let acc = &l["account"];
@@ -177,7 +153,7 @@ impl Hub {
                     st.error = None;
                     st.plan = acc["plan"].clone();
                     st.models = l["models"].as_array().cloned().unwrap_or_default();
-                    st.commands = l["commands"].as_array().cloned().unwrap_or_default();
+                    st.commands.insert(dir, l["commands"].as_array().cloned().unwrap_or_default());
                 }
                 Err(e) => {
                     st.status = "failed".into();
@@ -198,7 +174,7 @@ impl Hub {
         if b.opened.lock().contains(session) {
             return Ok(b);
         }
-        let mcp = self.0.mcp_url.lock().clone();
+        let mcp = self.0.sh.mcp_url.lock().clone();
         let (setup, how) = self.with_ws(|ws| {
             let side = ws.children.get(session).filter(|s| s.side).map(|s| s.parent.clone());
             let owner = side.as_deref().unwrap_or(session);
@@ -237,7 +213,7 @@ impl Hub {
 
     /// Whether the bridge already knows this session: otherwise what changed is told when it first does
     async fn claude_open(&self, session: &str) -> Option<Arc<Bridge>> {
-        let g = self.0.claude.lock().await;
+        let g = self.0.sh.claude.lock().await;
         g.as_ref().filter(|b| b.alive() && b.opened.lock().contains(session)).cloned()
     }
 
@@ -290,7 +266,6 @@ impl Hub {
             "agent.context" => self.claude_context(&session).await,
             "agent.compact" => self.claude_send(&session, "/compact", &[], "/compact").await,
             "agent.diff" => self.claude_diff(&session).await,
-            "agent.move" => Err(anyhow!("Claude Code keeps its conversations by folder, so this agent stays in this one: open the other folder and start an agent there")),
             "agent.adopt" => self.claude_adopt(&session).await,
             "agent.summarize" => {
                 self.claude_summary(&session);
@@ -300,7 +275,7 @@ impl Hub {
                 let archived = p.get("archived").and_then(Value::as_bool).unwrap_or(true);
                 async { self.claude().await?.call("session.archive", json!({"uuid": claude::parts(&session).0, "archived": archived})).await }.await
             }
-            "commands.list" => Ok(json!(self.0.claude_state.lock().commands)),
+            "commands.list" => Ok(json!(self.0.sh.claude_state.lock().commands.get(&self.0.dir).cloned().unwrap_or_default())),
             _ => return None,
         })
     }
@@ -445,7 +420,7 @@ impl Hub {
             if let Some(used) = r["used"].as_u64().filter(|u| *u > 0) {
                 let model = ws.state.agent(session).and_then(|a| a.model.clone());
                 let max = {
-                    let st = self.0.claude_state.lock();
+                    let st = self.0.sh.claude_state.lock();
                     let id = model.map(|m| m.id).unwrap_or_else(|| "default".into());
                     st.models.iter().find(|m| m["id"] == json!(id)).and_then(|m| st.known.get(m["resolved"].as_str()?)).map(|k| k["context"].clone())
                 };
@@ -575,7 +550,7 @@ impl Hub {
             }
             let letter = ws.state.next_letter();
             let color = ws.state.next_color(PALETTE);
-            let mode = self.0.settings.lock().claude.mode.clone();
+            let mode = self.0.sh.settings.lock().claude.mode.clone();
             let name = if name.is_empty() { format!("Agent {letter}") } else { short_name(&name) };
             ws.state.agents.push(Agent { session: session.to_string(), letter, name, color, mode, created: now_ms(), ..Default::default() });
             Self::save_state(ws);

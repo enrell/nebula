@@ -218,3 +218,46 @@ test('what it wrote, as git sees it', async () => {
   const { files } = await call('agent.diff', { session: a });
   expect(files.map((f: Json) => [f.file, f.status, f.additions])).toEqual([['notes.md', 'added', 1]]);
 });
+
+test('two workspaces at once: the one out of view keeps working, and calls reach the right one', async () => {
+  const other = join(tmp, 'billing');
+  mkdirSync(other);
+  await call('agent.prompt', { session: a, text: 'work slowly' });
+  await settled(a, 'working');
+  const s = await call('workspace.open', { dir: other });
+  expect(s.workspace.dir).toBe(other);
+  expect(s.projects.map((p: Json) => p.name)).toEqual(['lume', 'billing']);
+  const there = async (session: string) => (await call('app.snapshot')).projects.flatMap((p: Json) => p.agents).find((x: Json) => x.session === session);
+  expect((await there(a)).activity.state).toBe('working');
+  const { session: b } = await call('agent.create', { model: { id: 'haiku', providerID: 'claude' }, prompt: 'hello from billing' });
+  await settled(b);
+  // an agent of each has the same letter, and each one's tools and calls stay in its own workspace
+  expect((await agent(b)).letter).toBe('A');
+  await call('agent.interrupt', { session: a });
+  await until('the first one stopped', async () => (await there(a)).activity.state === 'stopped');
+  expect(events.filter((e) => e.type === 'agent' && e.agent.session === a).every((e) => e.dir === dir)).toBe(true);
+  // back in view at once, with its conversation
+  const back = await call('workspace.open', { dir });
+  expect(back.workspace.agents.map((x: Json) => x.session)).toContain(a);
+  expect((await call('agent.prompt', { session: b, text: 'still there' })).id).toBeTruthy();
+  await until('billing answered', async () => (await items(b)).some((i) => i.text?.includes('still there') && i.kind === 'text'));
+  // resuming a session that is an agent of the other one brings that one into view
+  await call('agent.adopt', { session: b });
+  expect((await call('app.snapshot')).workspace.dir).toBe(other);
+  const closed = await call('workspace.close', { dir: other });
+  expect(closed.workspace.dir).toBe(dir);
+  expect(closed.projects).toHaveLength(1);
+});
+
+test('without opencode, a workspace opens for Claude agents, and says why', async () => {
+  ws.close();
+  core.kill();
+  await new Promise((ok) => core.on('exit', ok));
+  const s = await startCore('http://127.0.0.1:9');
+  expect(s.workspace.server.status).toBe('failed');
+  expect(s.workspace.server.error).toContain('no opencode server answers');
+  const { session } = await call('agent.create', { prompt: 'hello' });
+  expect(session.startsWith('cc_')).toBe(true);
+  await settled(session);
+  await expect(call('server.restart')).rejects.toThrow('no opencode server');
+});

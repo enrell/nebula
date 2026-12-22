@@ -8,6 +8,7 @@
   import { app } from '../lib/app.svelte';
   import Icon from '../components/Icon.svelte';
 
+  let { dir }: { dir: string } = $props();
   let host: HTMLDivElement | undefined = $state();
   let id = $state<string | null>(null);
   let ended = $state(false);
@@ -97,7 +98,7 @@
 
 <div class="terminal">
   <div class="bar">
-    <span class="faint where mono">{app.remote ? `${app.remote}:` : ''}{app.ws?.dir}</span>
+    <span class="faint where mono">{app.remote ? `${app.remote}:` : ''}{dir}</span>
     {#if ended}<button onclick={start}><Icon name="refresh" size={13} /> New shell</button>{/if}
   </div>
   <div class="xterm-host" bind:this={host}></div>

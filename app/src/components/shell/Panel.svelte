@@ -2,6 +2,7 @@
   // The right side: tools as tabs beside the agent (Live working, Case, Requests, Tests, Review, Subagents, Files,
   // Terminal, Browser, Side chat, Pull requests). "+" opens the Tools page with what the session touched lately. A tool
   // can take the whole window (expand) and come back.
+  import { untrack } from 'svelte';
   import { fly } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import { app, TOOLS, type Tool } from '../../lib/app.svelte';
@@ -27,6 +28,15 @@
     return touched(sessions.flatMap((s) => app.timelines[s] ?? []), 12);
   });
   const recentIcon = { file: 'file', link: 'link', pr: 'diff' } as const;
+
+  let shells = $state<string[]>([]);
+  $effect(() => {
+    const dir = app.ws?.dir;
+    const open = new Set(app.projects.map((p) => p.dir));
+    const keep = untrack(() => shells).filter((d) => open.has(d) && app.panel.tabs.includes('terminal'));
+    if (dir && app.panel.active === 'terminal' && !keep.includes(dir)) keep.push(dir);
+    if (keep.join('\n') !== untrack(() => shells).join('\n')) shells = keep;
+  });
 
   async function openRecent(r: (typeof recent)[number]) {
     if (r.kind === 'file') {
@@ -56,7 +66,12 @@
     <button class="tool" aria-label="Hide the panel" title="Hide (Ctrl+\)" onclick={() => ((app.panel.open = false), (app.panel.expanded = false))}><Icon name="x" size={14} /></button>
   </header>
 
-  <div class="body">
+  <!-- a workspace's shell goes on while another tool or another workspace is in view -->
+  {#each shells as dir (dir)}
+    <div class="body shell" hidden={!(app.panel.active === 'terminal' && dir === app.ws?.dir)}><Terminal {dir} /></div>
+  {/each}
+  {#key app.ws?.dir}
+  <div class="body" hidden={app.panel.active === 'terminal'}>
     {#if app.panel.active === 'launcher'}
       <div class="launcher scroll">
         <div class="lwrap">
@@ -90,14 +105,17 @@
     {:else if app.panel.active === 'review'}<Review />
     {:else if app.panel.active === 'subagents'}<Subagents />
     {:else if app.panel.active === 'files'}<Files />
-    {:else if app.panel.active === 'terminal'}<Terminal />
     {:else if app.panel.active === 'chat'}<Chat />
     {:else if app.panel.active === 'browser'}<Browser />
     {:else if app.panel.active === 'prs'}<PullRequests />{/if}
   </div>
+  {/key}
 </aside>
 
 <style>
+  .body[hidden] {
+    display: none;
+  }
   .panel {
     display: flex;
     flex-direction: column;

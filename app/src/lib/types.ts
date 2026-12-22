@@ -99,6 +99,8 @@ export interface ModelRef {
 
 export interface Agent {
   session: string;
+  /** its side chat's session, once it has one */
+  side?: string | null;
   letter: string;
   name: string;
   goal: string;
@@ -248,7 +250,7 @@ export interface Skill {
 export interface Workspace {
   dir: string;
   name: string;
-  server: { version: string; url: string; status: string };
+  server: { version: string; url: string; status: string; error?: string | null };
   agents: Agent[];
   catalog: Entry[];
   seen: Record<string, number>;
@@ -287,9 +289,20 @@ export interface Settings {
   appearance?: unknown;
 }
 
+/** an open workspace, by its agents: they work whether it is in view or not */
+export interface Project {
+  dir: string;
+  name: string;
+  server: { version: string; status: string; error?: string | null };
+  agents: Agent[];
+}
+
 export interface Snapshot {
   settings: Settings;
+  /** the workspace in view */
   workspace: Workspace | null;
+  /** every open workspace, the one in view included, in the order they were opened */
+  projects: Project[];
   claude: Claude;
   version: string;
   palette: number;
@@ -305,7 +318,8 @@ export interface DiffFile {
   reviewed: boolean;
 }
 
-export type CoreEvent =
+/** `dir`: the workspace it is about; one that is not in view only shows its agents' states */
+export type CoreEvent = { dir?: string } & (
   | { type: 'agent'; agent: Agent }
   | { type: 'agent.removed'; session: string }
   | { type: 'timeline'; session: string; changes: Change[] }
@@ -320,7 +334,8 @@ export type CoreEvent =
   | { type: 'toast'; level: 'info' | 'ok' | 'warn' | 'error'; text: string }
   | { type: 'resync'; missed: number }
   | { type: 'term'; id: string; data?: string; exit?: boolean }
-  | { type: 'automations' };
+  | { type: 'automations' }
+);
 
 export type Schedule = { kind: 'interval'; minutes: number } | { kind: 'daily'; time: string } | { kind: 'weekdays'; time: string };
 

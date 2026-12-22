@@ -4,7 +4,7 @@
 import { api, inTauri, useRemote } from './api';
 import { notifyWaiting, setTitle } from './attention';
 import { applyLook, lookOf, type Look } from './look';
-import type { Agent, Attachment, Change, Command, CoreEvent, DiffFile, Entry, Item, Settings, Snapshot, Sub, Workspace } from './types';
+import type { Agent, Attachment, Change, Command, CoreEvent, DiffFile, Entry, Item, Settings, Snapshot, Sub, Workspace, Project } from './types';
 
 /** what the middle of the window shows */
 export type View = 'agents' | 'automations' | 'codereview';
@@ -119,6 +119,7 @@ class AppState {
     const r = await this.run<{ session: string; dir: string }>('agent.move', { session, dir });
     this.loading = false;
     if (!r) return false;
+    delete this.timelines[r.session]; // read again there: it says it moved
     const snap = await this.run<Snapshot>('app.snapshot');
     if (snap) this.applySnapshot(snap);
     this.select(r.session);
@@ -175,6 +176,17 @@ class AppState {
     return this.snap?.settings ?? null;
   }
 
+  /** the open workspaces, each with its agents; those in view come from the workspace itself */
+  get projects(): Project[] {
+    const ws = this.ws;
+    return (this.snap?.projects ?? []).map((p) => (ws && p.dir === ws.dir ? { ...p, server: ws.server, agents: ws.agents } : p));
+  }
+
+  /** the open workspace an agent (or one of its subagents) is in */
+  projectOf(session: string): Project | undefined {
+    return this.projects.find((p) => p.agents.some((a) => a.session === session || a.subagents?.some((s) => s.session === session)));
+  }
+
   get agents(): Agent[] {
     return [...(this.ws?.agents ?? [])].sort((a, b) => a.letter.localeCompare(b.letter));
   }
@@ -211,9 +223,9 @@ class AppState {
     return (this.ws?.seen[`${e.kind}/${e.key}`] ?? 0) < e.revision;
   }
 
-  /** agents waiting for the examiner (a permission, a question) */
+  /** agents waiting for the examiner (a permission, a question), in every open workspace, as the sidebar lists them */
   get waiting(): Agent[] {
-    return this.agents.filter((a) => a.activity.state === 'waiting');
+    return this.projects.flatMap((p) => [...p.agents].sort((a, b) => a.letter.localeCompare(b.letter))).filter((a) => a.activity.state === 'waiting');
   }
 
   /** the window's zoom (Ctrl +, Ctrl -, Ctrl 0), kept in this window's storage */
@@ -277,8 +289,8 @@ class AppState {
       return;
     }
     if (prev !== ws.dir) {
-      this.timelines = {};
       this.diffs = {};
+      this.sub = null;
       void this.loadCommands();
       try {
         this.seenSummary = JSON.parse(localStorage.getItem(`nebula.seen.${this.remote ? `${this.remote}:` : ''}${ws.dir}`) ?? '{}');
@@ -288,7 +300,8 @@ class AppState {
     }
     // a workspace just opened shows its first agent; the start screen (nothing selected) stays as it is
     if (prev !== ws.dir || (this.selected && !ws.agents.some((a) => a.session === this.selected))) {
-      this.selected = this.agents[0]?.session ?? null;
+      const before = prev !== ws.dir ? this.lastSelected[ws.dir] : undefined;
+      this.selected = this.agents.find((a) => a.session === before)?.session ?? this.agents[0]?.session ?? null;
     }
     if (this.selected) void this.loadTimeline(this.selected);
   }
@@ -310,18 +323,38 @@ class AppState {
     await this.saveSettings({ ...$state.snapshot(this.settings), appearance: { ...this.look, ...patch } } as Settings);
   }
 
+  /** the agent last looked at in each workspace: it is in view again when the workspace is */
+  private lastSelected: Record<string, string> = {};
+
+  /** an event of a workspace that is not in view: only its agents' states show */
+  private onOther(ev: CoreEvent, p: Project) {
+    if (ev.type === 'agent') {
+      const i = p.agents.findIndex((a) => a.session === ev.agent.session);
+      this.heed(i >= 0 ? p.agents[i] : undefined, ev.agent);
+      if (i >= 0) p.agents[i] = ev.agent;
+      else p.agents.push(ev.agent);
+    } else if (ev.type === 'agent.removed') p.agents = p.agents.filter((a) => a.session !== ev.session);
+    else if (ev.type === 'server') p.server = { ...p.server, status: ev.status, error: ev.error };
+  }
+
+  /** it just started waiting (or asks something new): tell the examiner if they are elsewhere */
+  private heed(was: Agent | undefined, now: Agent) {
+    const [a, b] = [was?.activity, now.activity];
+    if (b.state === 'waiting' && (a?.state !== 'waiting' || a.permission?.id !== b.permission?.id)) void notifyWaiting(now, () => this.select(now.session));
+  }
+
   onEvent(ev: CoreEvent) {
     const ws = this.snap?.workspace;
+    if (ev.dir && ev.dir !== ws?.dir && ['agent', 'agent.removed', 'catalog', 'server', 'review', 'context'].includes(ev.type)) {
+      const p = this.snap?.projects.find((x) => x.dir === ev.dir);
+      if (p) this.onOther(ev, p);
+      return;
+    }
     switch (ev.type) {
       case 'agent': {
         if (!ws) return;
         const i = ws.agents.findIndex((a) => a.session === ev.agent.session);
-        const was = i >= 0 ? ws.agents[i].activity : null;
-        const now = ev.agent.activity;
-        // it just started waiting (or asks something new): tell the examiner if they are elsewhere
-        if (now.state === 'waiting' && (was?.state !== 'waiting' || was.permission?.id !== now.permission?.id)) {
-          void notifyWaiting(ev.agent, () => this.select(ev.agent.session));
-        }
+        this.heed(i >= 0 ? ws.agents[i] : undefined, ev.agent);
         if (i >= 0) ws.agents[i] = ev.agent;
         else {
           ws.agents.push(ev.agent);
@@ -349,7 +382,7 @@ class AppState {
         }
         break;
       case 'server':
-        if (ws) ws.server.status = ev.status;
+        if (ws) ws.server = { ...ws.server, status: ev.status, error: ev.error };
         this.serverError = ev.error ?? null;
         if (ev.status === 'failed' && ev.error) this.toast('error', ev.error);
         break;
@@ -384,7 +417,9 @@ class AppState {
   }
 
   applyChanges(session: string, changes: Change[]) {
-    const list = (this.timelines[session] ??= []);
+    // a conversation nobody opened yet is read whole when it is
+    const list = this.timelines[session];
+    if (!list) return;
     for (const c of changes) {
       if (c.op === 'append') {
         const it = list.findLast((x) => x.id === c.id);
@@ -456,10 +491,18 @@ class AppState {
   }
 
   select(session: string) {
+    // an agent of another open workspace: that one comes into view first
+    const at = this.projectOf(session);
+    if (at && this.ws && at.dir !== this.ws.dir) {
+      this.lastSelected[at.dir] = session;
+      void this.openWorkspace(at.dir).then(() => this.agentBy(session) && this.select(session));
+      return;
+    }
     this.sub = null;
     if (this.selected) this.markSeen(this.selected);
     this.markSeen(session);
     this.selected = session;
+    if (this.ws) this.lastSelected[this.ws.dir] = session;
     if (this.view !== 'agents') this.view = 'agents';
     void this.loadTimeline(session);
   }
@@ -529,11 +572,37 @@ class AppState {
     await this.refresh();
   }
 
+  /** the folder whose workspace is opening now */
+  opening = $state<string | null>(null);
+
+  /** a folder's workspace in view: at once when it is open already, else once its opencode started */
   async openWorkspace(dir: string) {
-    this.loading = true;
+    const open = this.projects.some((p) => p.dir === dir);
+    if (!open) {
+      this.loading = true;
+      this.opening = dir;
+    }
     const snap = await this.run<Snapshot>('workspace.open', { dir });
     if (snap) this.applySnapshot(snap);
-    this.loading = false;
+    if (!open) {
+      this.loading = false;
+      this.opening = null;
+    }
+  }
+
+  /** closes a workspace: its opencode and its agents' work end, their conversations stay */
+  async closeWorkspace(dir: string, anyway = false) {
+    const p = this.projects.find((x) => x.dir === dir);
+    if (!p) return;
+    const busy = p.agents.filter((a) => a.activity.state === 'working' || a.jobs?.some((j) => j.status === 'running'));
+    if (busy.length && !anyway) {
+      this.toast('warn', `${busy.length === 1 ? `${busy[0].name} is` : `${busy.length} agents are`} working in ${p.name}: closing it stops ${busy.length === 1 ? 'it' : 'them'}`, { label: 'Close anyway', run: () => void this.closeWorkspace(dir, true) });
+      return;
+    }
+    const snap = await this.run<Snapshot>('workspace.close', { dir });
+    if (!snap) return;
+    for (const a of p.agents) for (const s of [a.session, a.side, ...(a.subagents ?? []).map((x) => x.session)]) if (s) delete this.timelines[s];
+    this.applySnapshot(snap);
   }
 
   /** each engine's commands for the open workspace (the composer's / menu) */
@@ -621,8 +690,9 @@ class AppState {
   nextWaiting(): Agent | undefined {
     const w = this.waiting;
     if (!w.length) return undefined;
-    const i = this.agents.findIndex((a) => a.session === this.selected);
-    return w.find((a) => this.agents.indexOf(a) > i) ?? w[0];
+    const all = this.projects.flatMap((p) => [...p.agents].sort((a, b) => a.letter.localeCompare(b.letter)).map((a) => a.session));
+    const i = all.indexOf(this.selected ?? '');
+    return w.find((a) => all.indexOf(a.session) > i) ?? w[0];
   }
 
   /** a new agent at once, with no dialog: every skill is there for it to load, the first message is its task, and its

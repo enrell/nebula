@@ -506,12 +506,12 @@ test('a whole investigation', async ({ page }) => {
   await ni.getByLabel(/^What it is about/).fill('Measure the refresh fix before it ships.');
   await ni.getByRole('button', { name: 'Create investigation' }).click();
   await expect(ni).toBeHidden({ timeout: 15_000 });
-  await expect(page.locator('.nav .folder.open')).toContainText('case-3');
-  await expect(page.locator('.nav .agent .name')).toHaveText(['Load test']);
+  await expect(page.locator('.nav .ws:not(.away) .folder.open')).toContainText('case-3');
+  await expect(page.locator('.nav .ws:not(.away) .agent .name')).toHaveText(['Load test']);
 
   // --- opencode sessions started elsewhere (its own window, a terminal) resumed as agents, from here and another folder
   const fake = process.env.NEBULA_E2E_FAKE!;
-  const case3 = (await page.locator('.nav .folder.open').getAttribute('title'))!;
+  const case3 = (await page.locator('.nav .ws:not(.away) .folder.open').getAttribute('title'))!;
   const oldSession = async (title: string, directory: string) => {
     const r = await (await fetch(`${fake}/api/session`, { method: 'POST', body: JSON.stringify({ location: { directory } }) })).json();
     await fetch(`${fake}/api/session/${r.data.id}`, { method: 'PATCH', body: JSON.stringify({ title }) });
@@ -546,8 +546,8 @@ test('a whole investigation', async ({ page }) => {
   await moveDialog.getByLabel('Filter folders, or type a path').fill(focus); // no Enter: the path typed is where it goes, not the folder listed
   await moveDialog.getByRole('button', { name: /Move it here/ }).click();
   await expect(moveDialog).toBeHidden({ timeout: 15_000 });
-  await expect(page.locator('.nav .folder.open')).toContainText('focus');
-  await expect(page.locator('.nav .agent .name')).toHaveText(['Scraper elsewhere']);
+  await expect(page.locator('.nav .ws:not(.away) .folder.open')).toContainText('focus');
+  await expect(page.locator('.nav .ws:not(.away) .agent .name')).toHaveText(['Scraper elsewhere']);
   await expect(page.getByRole('region', { name: 'A · Scraper elsewhere' }).locator('.notice').last()).toContainText(`Moved from ${case3} to ${focus}`);
   expect((await (await fetch(`${fake}/api/session/${elsewhere}`)).json()).data.location.directory).toBe(focus);
 

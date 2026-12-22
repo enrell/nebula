@@ -1,7 +1,11 @@
-//! The harness: one workspace open at a time, its opencode server, and nebula's agents in it. The UI calls methods
-//! (`Hub::call`) and receives events (`Hub::subscribe`); the agents reach it through the MCP tools (`mcp::Host`).
+//! The harness of one open workspace (a `Project`): its opencode server, and nebula's agents in it. The `Hub` holds the
+//! open ones and what they share; it is what the UI calls and listens to, and what the agents reach through the MCP
+//! tools (`mcp::Host`).
 
 mod claude_agents;
+mod hub;
+pub use hub::Hub;
+use hub::Shared;
 
 use crate::catalog::Catalog;
 use crate::claude;
@@ -38,6 +42,10 @@ fn side_instructions(letter: &str, name: &str) -> String {
     format!("You are a side chat about the work of agent {letter} ({name}) in this workspace. The examiner asks you about it; each question comes with that agent's current context. Answer from that context and the workspace's files; do not change files, run commands that change anything, or message the agent.")
 }
 
+fn workspace_name(dir: &Path) -> String {
+    dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+}
+
 fn now_ms() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0)
 }
@@ -57,6 +65,8 @@ struct Ws {
     version: String,
     url: String,
     status: String,
+    /// why opencode is not running, when it is not
+    error: Option<String>,
     /// the subagents the agents launched (opencode's child sessions), by their own session
     children: HashMap<String, Sub>,
     /// work the agents left running in the background (shell commands, mostly), by job id, with its agent as "root"
@@ -154,56 +164,41 @@ impl Ws {
 }
 
 struct Inner {
-    settings: Mutex<Settings>,
+    /// what every open workspace shares: settings, events, the Claude engine
+    sh: Arc<Shared>,
+    dir: PathBuf,
     ws: Mutex<Option<Ws>>,
     client: Mutex<Option<Client>>,
     server: tokio::sync::Mutex<Option<Server>>,
-    tx: broadcast::Sender<Value>,
-    mcp_url: Mutex<String>,
     generation: AtomicU64,
     summaries: Mutex<(HashSet<String>, HashMap<String, f64>)>,
-    terms: crate::term::Terms,
-    /// a workspace whose opencode ended, to open again (restart_loop)
-    restart: Mutex<Option<PathBuf>>,
-    restart_wake: tokio::sync::Notify,
-    claude: tokio::sync::Mutex<Option<Arc<claude::Bridge>>>,
-    claude_state: Mutex<claude_agents::ClaudeState>,
+    /// the terminals opened in it, which end with it
+    terms: Mutex<Vec<String>>,
 }
 
+/// One open workspace
 #[derive(Clone)]
-pub struct Hub(Arc<Inner>);
+pub struct Project(Arc<Inner>);
 
-impl Hub {
-    pub fn new(settings: Settings) -> Hub {
-        let (tx, _) = broadcast::channel(4096);
-        Hub(Arc::new(Inner {
-            settings: Mutex::new(settings),
+impl Project {
+    fn new(sh: Arc<Shared>, dir: PathBuf) -> Project {
+        Project(Arc::new(Inner {
+            sh,
+            dir,
             ws: Mutex::new(None),
             client: Mutex::new(None),
             server: tokio::sync::Mutex::new(None),
-            tx,
-            mcp_url: Mutex::new(String::new()),
             generation: AtomicU64::new(0),
             summaries: Mutex::new((HashSet::new(), HashMap::new())),
-            terms: crate::term::Terms::default(),
-            restart: Mutex::new(None),
-            restart_wake: tokio::sync::Notify::new(),
-            claude: tokio::sync::Mutex::new(None),
-            claude_state: Mutex::new(claude_agents::ClaudeState::load()),
+            terms: Mutex::new(vec![]),
         }))
-    }
-
-    pub fn subscribe(&self) -> broadcast::Receiver<Value> {
-        self.0.tx.subscribe()
-    }
-
-    pub fn set_mcp_url(&self, url: String) {
-        *self.0.mcp_url.lock() = url;
     }
 
     fn emit(&self, ty: &str, mut payload: Value) {
         payload["type"] = json!(ty);
-        let _ = self.0.tx.send(payload);
+        // the UI shows one workspace at a time, and only the agents' states of the others
+        payload["dir"] = json!(self.0.dir);
+        let _ = self.0.sh.tx.send(payload);
     }
 
     pub fn toast(&self, level: &str, text: impl Into<String>) {
@@ -211,7 +206,7 @@ impl Hub {
     }
 
     fn client(&self) -> Result<Client> {
-        self.0.client.lock().clone().ok_or_else(|| anyhow!("no workspace is open"))
+        self.0.client.lock().clone().ok_or_else(|| if self.0.ws.lock().is_some() { anyhow!("opencode is not running in this workspace") } else { anyhow!("no workspace is open") })
     }
 
     fn with_ws<T>(&self, f: impl FnOnce(&mut Ws) -> Result<T>) -> Result<T> {
@@ -259,18 +254,26 @@ impl Hub {
     }
 
     fn snapshot(&self) -> Value {
-        let settings = self.0.settings.lock().clone();
-        let (claude, claude_models) = {
-            let st = self.0.claude_state.lock();
-            (st.view(), st.model_views())
-        };
+        self.0.sh.snapshot()
+    }
+
+    /// Its line in the list of open workspaces: its agents and their states
+    fn brief(&self) -> Option<Value> {
         let g = self.0.ws.lock();
-        let ws = g.as_ref().map(|ws| {
+        let ws = g.as_ref()?;
+        let agents: Vec<Value> = ws.state.agents.iter().filter(|a| !a.archived).map(|a| Self::agent_view(ws, a)).collect();
+        Some(json!({"dir": ws.dir, "name": workspace_name(&ws.dir), "server": {"version": ws.version, "status": ws.status, "error": ws.error}, "agents": agents}))
+    }
+
+    /// All the UI shows of it
+    fn view(&self, claude_models: Vec<Value>) -> Option<Value> {
+        let g = self.0.ws.lock();
+        g.as_ref().map(|ws| {
             let agents: Vec<Value> = ws.state.agents.iter().filter(|a| !a.archived).map(|a| Self::agent_view(ws, a)).collect();
             json!({
                 "dir": ws.dir,
-                "name": ws.dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
-                "server": {"version": ws.version, "url": ws.url, "status": ws.status},
+                "name": workspace_name(&ws.dir),
+                "server": {"version": ws.version, "url": ws.url, "status": ws.status, "error": ws.error},
                 "agents": agents,
                 "catalog": ws.catalog.entries,
                 "seen": ws.state.seen,
@@ -289,11 +292,10 @@ impl Hub {
                 })).chain(claude_models).collect::<Vec<_>>(),
                 "defaultModel": ws.default_model,
             })
-        });
-        json!({"settings": settings, "workspace": ws, "claude": claude, "version": env!("CARGO_PKG_VERSION"), "palette": PALETTE})
+        })
     }
 
-    /// One method the UI calls
+    /// One method the UI calls about this workspace, or about nebula itself
     pub async fn call(&self, method: &str, p: Value) -> Result<Value> {
         let s = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
         if let Some(r) = self.claude_call(method, &p).await {
@@ -307,11 +309,12 @@ impl Hub {
                     bail!("unknown mode {:?}", next.claude.mode);
                 }
                 next.save()?;
-                let was = std::mem::replace(&mut *self.0.settings.lock(), next.clone());
+                let was = std::mem::replace(&mut *self.0.sh.settings.lock(), next.clone());
                 if was.claude.enabled != next.claude.enabled || was.claude.command != next.claude.command {
-                    self.stop_claude().await;
-                    let hub = self.clone();
-                    tokio::spawn(async move { hub.claude_lists().await });
+                    self.0.sh.stop_claude().await;
+                    for p in self.0.sh.projects() {
+                        tokio::spawn(async move { p.claude_lists().await });
+                    }
                 } else if was.claude.agents != next.claude.agents {
                     if let Ok(b) = self.claude().await {
                         let _ = b.call("limit", json!({"agents": next.claude.agents})).await;
@@ -319,8 +322,9 @@ impl Hub {
                 }
                 Ok(self.snapshot())
             }
-            "workspace.open" => {
-                self.open(&crate::fs::expand(&s("dir"))).await?;
+            // the opencode of this workspace started again, after it failed or ended
+            "server.restart" => {
+                self.revive().await?;
                 Ok(self.snapshot())
             }
             // the folders of this machine, to choose a workspace on it
@@ -334,23 +338,24 @@ impl Hub {
                 let dir = self.ws_dir()?;
                 let hub = self.clone();
                 let n = |k: &str, d: u16| p.get(k).and_then(Value::as_u64).map(|v| v as u16).unwrap_or(d);
-                let id = self.0.terms.open(&dir, n("cols", 100), n("rows", 30), Arc::new(move |id: &str, data: Option<&[u8]>| match data {
+                let id = self.0.sh.terms.open(&dir, n("cols", 100), n("rows", 30), Arc::new(move |id: &str, data: Option<&[u8]>| match data {
                     Some(b) => hub.emit("term", json!({"id": id, "data": base64::engine::general_purpose::STANDARD.encode(b)})),
                     None => hub.emit("term", json!({"id": id, "exit": true})),
                 }))?;
+                self.0.terms.lock().push(id.clone());
                 Ok(json!({"id": id}))
             }
             "term.write" => {
-                self.0.terms.write(&s("id"), s("data").as_bytes())?;
+                self.0.sh.terms.write(&s("id"), s("data").as_bytes())?;
                 Ok(json!(true))
             }
             "term.resize" => {
                 let n = |k: &str| p.get(k).and_then(Value::as_u64).unwrap_or(0) as u16;
-                self.0.terms.resize(&s("id"), n("cols"), n("rows"))?;
+                self.0.sh.terms.resize(&s("id"), n("cols"), n("rows"))?;
                 Ok(json!(true))
             }
             "term.close" => {
-                self.0.terms.close(&s("id"));
+                self.0.sh.terms.close(&s("id"));
                 Ok(json!(true))
             }
             "chat.open" => self.side_chat(&s("session")).await,
@@ -427,10 +432,6 @@ impl Hub {
             "review.requested" => self.review_requested().await,
             "connectors.status" => Ok(self.connectors().await),
             "fs.mkdir" => Ok(json!({ "path": crate::fs::mkdir(&s("dir"), &s("name"))? })),
-            "workspace.close" => {
-                self.close().await;
-                Ok(self.snapshot())
-            }
             "agent.create" => self.create_agent(&p).await,
             // a background job stopped: the command it runs is interrupted
             "job.cancel" => self.stop_job(&s("id")).await,
@@ -489,8 +490,6 @@ impl Hub {
             }
             // an opencode session made an agent of this workspace (moved here first when it is in another folder)
             "agent.adopt" => self.adopt_session(&s("session")).await,
-            // an agent taken to another folder, which becomes the workspace
-            "agent.move" => self.move_agent(&s("session"), &crate::fs::expand(&s("dir"))).await,
             "agent.update" => {
                 let session = s("session");
                 self.with_ws(|ws| {
@@ -699,31 +698,39 @@ impl Hub {
         });
     }
 
-    pub async fn open(&self, dir: &Path) -> Result<()> {
-        let dir = crate::opencode::workspace_dir(dir);
-        if !dir.is_dir() {
-            bail!("{} is not a folder", dir.display());
-        }
-        self.close().await;
-        let generation = self.0.generation.fetch_add(1, Ordering::SeqCst) + 1;
-        self.emit("server", json!({"status": "starting"}));
-        let launch = self.0.settings.lock().opencode.clone();
-        let mcp = self.0.mcp_url.lock().clone();
+    /// Starts (or attaches to) the opencode of this workspace
+    async fn start_server(&self) -> Result<Server> {
+        let launch = self.0.sh.settings.lock().opencode.clone();
+        let mcp = self.0.sh.mcp_url.lock().clone();
         let config = if mcp.is_empty() { json!({}) } else { json!({"mcp": {"servers": {"nebula": {"type": "remote", "url": mcp, "enabled": true}}}}) };
-        let server = match Server::start(&launch, &dir, &config).await {
-            Ok(s) => s,
-            Err(e) => {
-                self.emit("server", json!({"status": "failed", "error": format!("{e:#}")}));
-                return Err(e);
-            }
-        };
-        let client = server.client.clone();
+        let server = Server::start(&launch, &self.0.dir, &config).await?;
         if matches!(launch, Launch::Attach { .. }) && !mcp.is_empty() {
             // a server nebula did not start gets nebula's MCP server through the API
-            if let Err(e) = client.put("/api/experimental/mcp/nebula", &json!({"type": "remote", "url": mcp, "enabled": true})).await {
+            if let Err(e) = server.client.put("/api/experimental/mcp/nebula", &json!({"type": "remote", "url": mcp, "enabled": true})).await {
                 tracing::warn!("cannot add nebula's MCP server to the running opencode: {e:#}");
             }
         }
+        Ok(server)
+    }
+
+    async fn open(&self) -> Result<()> {
+        let dir = self.0.dir.clone();
+        let generation = self.0.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        self.emit("server", json!({"status": "starting"}));
+        let (server, error) = match self.start_server().await {
+            Ok(s) => (Some(s), None),
+            Err(e) => {
+                let why = format!("{e:#}");
+                self.emit("server", json!({"status": "failed", "error": why}));
+                // Claude's agents need no opencode: the workspace opens for them
+                let c = self.0.sh.settings.lock().claude.clone();
+                if !c.enabled || claude::find_program(&c.command).is_none() {
+                    return Err(e);
+                }
+                (None, Some(why))
+            }
+        };
+        let client = server.as_ref().map(|s| s.client.clone());
         let mut state = WorkspaceState::load(&dir);
         let catalog = Catalog::load(&dir);
         let user_playbooks = crate::state::config_dir().join("playbooks");
@@ -735,7 +742,8 @@ impl Hub {
                 sessions.insert(a.session.clone(), json!({"model": a.model}));
                 continue;
             }
-            match client.session(&a.session).await {
+            let Some(c) = &client else { continue };
+            match c.session(&a.session).await {
                 Ok(info) => {
                     sessions.insert(a.session.clone(), info);
                 }
@@ -745,7 +753,11 @@ impl Hub {
         }
         // the subagents the agents launched before: opencode's child sessions in this folder, at any depth
         let mut children: HashMap<String, Sub> = HashMap::new();
-        if let Ok(all) = client.sessions(&dir).await {
+        let all = match &client {
+            Some(c) => c.sessions(&dir).await.unwrap_or_default(),
+            None => vec![],
+        };
+        {
             let parents: HashMap<String, String> = all
                 .iter()
                 .filter_map(|s| Some((s.get("id")?.as_str()?.to_string(), s.get("parentID")?.as_str()?.to_string())))
@@ -778,11 +790,10 @@ impl Hub {
             }
         }
         {
-            let mut s = self.0.settings.lock();
+            let mut s = self.0.sh.settings.lock();
             s.remember(&dir);
             let _ = s.save();
         }
-        let url = client.base().to_string();
         *self.0.ws.lock() = Some(Ws {
             dir: dir.clone(),
             state,
@@ -794,20 +805,21 @@ impl Hub {
             models: vec![],
             default_model: Value::Null,
             playbooks,
-            version: server.version.clone(),
-            url,
-            status: "running".into(),
+            version: server.as_ref().map(|s| s.version.clone()).unwrap_or_default(),
+            url: client.as_ref().map(|c| c.base().to_string()).unwrap_or_default(),
+            status: if server.is_some() { "running" } else { "failed" }.into(),
+            error,
             children,
             jobs: HashMap::new(),
             contexts: HashMap::new(),
         });
-        *self.0.client.lock() = Some(client.clone());
-        *self.0.server.lock().await = Some(server);
+        *self.0.client.lock() = client.clone();
+        *self.0.server.lock().await = server;
         self.refresh_lists().await;
         // what the agents left running before, when the opencode is one that went on without nebula
         self.sync_background().await;
         // opencode loads skills in the background: an empty first list is asked again
-        if self.with_ws(|ws| Ok(ws.skills.is_empty())).unwrap_or(false) {
+        if client.is_some() && self.with_ws(|ws| Ok(ws.skills.is_empty())).unwrap_or(false) {
             let hub = self.clone();
             tokio::spawn(async move {
                 for wait in [300, 1000, 3000] {
@@ -827,18 +839,76 @@ impl Hub {
         for s in &open {
             let _ = self.ensure_timeline(s).await;
         }
-        let hub = self.clone();
-        tokio::spawn(async move { hub.event_loop(client, generation).await });
+        if let Some(client) = client {
+            let hub = self.clone();
+            tokio::spawn(async move { hub.event_loop(client, generation).await });
+        }
         let hub = self.clone();
         tokio::spawn(async move { hub.claude_lists().await });
-        self.emit("workspace", json!({"snapshot": self.snapshot()}));
         Ok(())
     }
 
-    pub async fn close(&self) {
+    /// The opencode of this workspace started again, after it ended or never started. Claude's agents are not touched.
+    async fn revive(&self) -> Result<()> {
+        let dir = self.ws_dir()?;
+        let generation = self.0.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        *self.0.client.lock() = None;
+        if let Some(mut s) = self.0.server.lock().await.take() {
+            s.stop().await;
+        }
+        self.set_status("starting", None);
+        let server = match self.start_server().await {
+            Ok(s) => s,
+            Err(e) => {
+                self.set_status("failed", Some(format!("{e:#}")));
+                return Err(e);
+            }
+        };
+        let client = server.client.clone();
+        // what opencode was doing ended with it: its agents and their conversations are read again
+        let agents: Vec<String> = self.with_ws(|ws| {
+            ws.version = server.version.clone();
+            ws.url = client.base().to_string();
+            ws.timelines.retain(|s, _| claude::is(s));
+            ws.activity.retain(|s, _| claude::is(s));
+            Ok(ws.state.agents.iter().filter(|a| !a.archived && !claude::is(&a.session)).map(|a| a.session.clone()).collect())
+        })?;
+        *self.0.client.lock() = Some(client.clone());
+        *self.0.server.lock().await = Some(server);
+        self.refresh_lists().await;
+        for s in &agents {
+            if let Ok(info) = client.session(s).await {
+                self.with_ws(|ws| {
+                    ws.sessions.insert(s.clone(), info);
+                    Ok(())
+                })?;
+            }
+            let _ = self.ensure_timeline(s).await;
+        }
+        self.sync_background().await;
+        let hub = self.clone();
+        tokio::spawn(async move { hub.event_loop(client, generation).await });
+        self.set_status("running", None);
+        self.emit("lists", json!({"snapshot": self.snapshot()}));
+        for s in agents {
+            self.emit("timeline.reset", json!({"session": s}));
+        }
+        tracing::debug!("opencode runs again in {}", dir.display());
+        Ok(())
+    }
+
+    async fn close(&self) {
         self.0.generation.fetch_add(1, Ordering::SeqCst);
-        self.0.terms.close_all();
-        self.stop_claude().await;
+        for t in std::mem::take(&mut *self.0.terms.lock()) {
+            self.0.sh.terms.close(&t);
+        }
+        // the processes of its Claude agents; their conversations stay with Claude Code
+        let on_claude: Vec<String> = self
+            .with_ws(|ws| Ok(ws.state.agents.iter().flat_map(|a| [Some(a.session.clone()), a.side.clone()]).flatten().filter(|s| claude::is(s)).collect()))
+            .unwrap_or_default();
+        for s in on_claude {
+            self.claude_close(&s).await;
+        }
         if let Some(ws) = self.0.ws.lock().take() {
             Self::save_state(&ws);
         }
@@ -925,10 +995,9 @@ impl Hub {
                 }
                 tracing::warn!("opencode ended ({why}); starting it again");
                 self.toast("warn", format!("opencode ended ({why}). Starting it again."));
-                let Ok(dir) = self.with_ws(|ws| Ok(ws.dir.clone())) else { return };
                 self.set_status("reconnecting", Some(format!("opencode ended: {why}")));
-                *self.0.restart.lock() = Some(dir);
-                self.0.restart_wake.notify_one();
+                self.0.sh.restart.lock().push(self.clone());
+                self.0.sh.restart_wake.notify_one();
                 return;
             }
             self.set_status("reconnecting", why);
@@ -942,6 +1011,7 @@ impl Hub {
             .with_ws(|ws| {
                 let c = ws.status != status;
                 ws.status = status.into();
+                ws.error = error.clone();
                 Ok(c)
             })
             .unwrap_or(false);
@@ -1072,19 +1142,6 @@ impl Hub {
         ws.root_of(id)
     }
 
-    /// Opens again the workspaces whose opencode ended (the event loop asks; it cannot open one itself)
-    pub async fn restart_loop(&self) {
-        loop {
-            self.0.restart_wake.notified().await;
-            let Some(dir) = self.0.restart.lock().take() else { continue };
-            if self.with_ws(|ws| Ok(ws.dir == dir)).unwrap_or(false) {
-                if let Err(e) = self.open(&dir).await {
-                    self.toast("error", format!("opencode did not start again: {e:#}"));
-                }
-            }
-        }
-    }
-
     /// A background job (a shell command, an image…) of one of the agents or of their subagents: kept under its agent
     fn track_job(ws: &mut Ws, info: &Value) -> Option<String> {
         let id = info.get("id").and_then(Value::as_str)?;
@@ -1186,15 +1243,9 @@ impl Hub {
         }
     }
 
-    /// Checks the background work now and then while there is some
-    pub async fn background_loop(&self) {
-        loop {
-            tokio::time::sleep(Duration::from_secs(15)).await;
-            let some = self.with_ws(|ws| Ok(ws.jobs.values().any(|j| j["status"] == "running") || ws.children.values().any(|s| !s.side && s.status == "running")));
-            if some.unwrap_or(false) {
-                self.sync_background().await;
-            }
-        }
+    /// Whether it has something running in the background
+    fn has_background(&self) -> bool {
+        self.with_ws(|ws| Ok(ws.jobs.values().any(|j| j["status"] == "running") || ws.children.values().any(|s| !s.side && s.status == "running"))).unwrap_or(false)
     }
 
     /// Stops a background job, and answers how it ended: `{status}`, "ended" when there was nothing left to stop.
@@ -1240,28 +1291,9 @@ impl Hub {
         }
     }
 
-    /// Runs the automations that are due, every half minute, for as long as the hub lives
-    pub async fn automation_loop(&self) {
-        loop {
-            tokio::time::sleep(Duration::from_secs(30)).await;
-            let now = now_ms();
-            let open = self.ws_dir().ok().and_then(|d| d.canonicalize().ok());
-            for a in crate::automations::load().into_iter().filter(|a| a.due(now)) {
-                // only in its own workspace, while it is the one open
-                if open.as_deref() != std::path::Path::new(&a.workspace).canonicalize().ok().as_deref() {
-                    continue;
-                }
-                if let Err(e) = self.run_automation(&a).await {
-                    tracing::warn!("automation {} failed: {e:#}", a.name);
-                }
-            }
-        }
-    }
-
     /// One run: an agent opened in the automation's workspace with its task, recorded in its runs
     async fn run_automation(&self, a: &crate::automations::Automation) -> Result<Value> {
-        let open = self.ws_dir()?.canonicalize().ok();
-        if open.as_deref() != std::path::Path::new(&a.workspace).canonicalize().ok().as_deref() {
+        if !self.is_at(Path::new(&a.workspace)) {
             bail!("{} runs in {}: open that workspace first", a.name, a.workspace);
         }
         let made = self.create_agent(&json!({"name": a.name, "goal": format!("Automation: {}", a.name), "prompt": a.prompt})).await;
@@ -1283,6 +1315,11 @@ impl Hub {
         }
         self.toast("info", format!("Automation {} started agent {agent}", a.name));
         made
+    }
+
+    /// Whether it is the workspace of a folder, however that folder is written
+    fn is_at(&self, dir: &Path) -> bool {
+        self.0.dir == dir || dir.canonicalize().is_ok_and(|d| self.0.dir.canonicalize().is_ok_and(|x| x == d))
     }
 
     fn ws_dir(&self) -> Result<PathBuf> {
@@ -1413,7 +1450,7 @@ impl Hub {
             crate::cli::run("ssh", &["-V"], None, 5),
         );
         let opencode = crate::opencode::resolve_program("opencode");
-        let claude = self.0.claude_state.lock().view();
+        let claude = self.0.sh.claude_state.lock().view();
         json!({
             "gh": status(gh),
             "glab": status(glab),
@@ -1452,7 +1489,7 @@ impl Hub {
     }
 
     fn schedule_summary(&self, session: &str, delay_ms: u64) {
-        if !self.0.settings.lock().summaries {
+        if !self.0.sh.settings.lock().summaries {
             return;
         }
         let delay = {
@@ -1527,12 +1564,12 @@ impl Hub {
         })?;
         let model = match p.get("model").filter(|m| m.is_object()) {
             Some(m) => Some(serde_json::from_value::<ModelRef>(m.clone()).context("model")?),
-            None => parse_model(&self.0.settings.lock().default_model),
+            None => parse_model(&self.0.sh.settings.lock().default_model),
         };
         // the default effort, when the examiner chose one (opencode's variant of the model): with opencode's default
         // model, that model named
         let model = model.or_else(|| {
-            if self.0.settings.lock().default_variant.is_empty() {
+            if self.0.sh.settings.lock().default_variant.is_empty() {
                 return None;
             }
             let d = self.with_ws(|ws| Ok(ws.default_model.clone())).ok()?;
@@ -1542,14 +1579,15 @@ impl Hub {
         let model = match model {
             // an effort is one of the model's own: Claude agents take theirs only when the examiner names it
             Some(mut m) if m.variant.is_none() && m.provider_id != claude::PROVIDER => {
-                let v = self.0.settings.lock().default_variant.clone();
+                let v = self.0.sh.settings.lock().default_variant.clone();
                 m.variant = (!v.is_empty()).then_some(v);
                 Some(m)
             }
             m => m,
         };
-        let on_claude = model.as_ref().is_some_and(|m| m.provider_id == claude::PROVIDER);
-        let mode = p.get("mode").and_then(Value::as_str).filter(|m| claude::MODES.contains(m)).map(str::to_string).unwrap_or_else(|| self.0.settings.lock().claude.mode.clone());
+        // without an opencode here, an agent nobody chose a model for runs on Claude
+        let on_claude = model.as_ref().is_some_and(|m| m.provider_id == claude::PROVIDER) || (model.is_none() && self.client().is_err());
+        let mode = p.get("mode").and_then(Value::as_str).filter(|m| claude::MODES.contains(m)).map(str::to_string).unwrap_or_else(|| self.0.sh.settings.lock().claude.mode.clone());
         if on_claude {
             // refused here, not at its first message: Claude Code missing or turned off
             self.claude().await?;
@@ -1618,10 +1656,13 @@ impl Hub {
 
     async fn browse_sessions(&self, all: bool, query: &str, archived: bool, limit: usize) -> Result<Value> {
         // both engines' sessions, newest first; one engine that cannot answer does not hide the other's
-        let on_claude = if self.0.settings.lock().claude.enabled { self.claude_sessions(all, query, archived, limit.clamp(1, 500)).await.unwrap_or_default() } else { vec![] };
-        let c = self.client()?;
+        let on_claude = if self.0.sh.settings.lock().claude.enabled { self.claude_sessions(all, query, archived, limit.clamp(1, 500)).await.unwrap_or_default() } else { vec![] };
         let dir = self.ws_dir()?;
-        let list = c.root_sessions((!all).then_some(dir.as_path()), query, archived, limit.clamp(1, 500)).await?;
+        let list = match self.client() {
+            Ok(c) => c.root_sessions((!all).then_some(dir.as_path()), query, archived, limit.clamp(1, 500)).await?,
+            Err(e) if on_claude.is_empty() => return Err(e),
+            Err(_) => vec![],
+        };
         let (agents, sides): (HashMap<String, (String, bool)>, std::collections::HashSet<String>) = self.with_ws(|ws| {
             Ok((
                 ws.state.agents.iter().map(|a| (a.session.clone(), (a.letter.clone(), a.archived))).collect(),
@@ -1709,46 +1750,54 @@ impl Hub {
         self.sync_background().await;
         Ok(json!({"session": session}))
     }
-
-    async fn move_agent(&self, session: &str, to: &Path) -> Result<Value> {
-        let to = crate::opencode::workspace_dir(to);
-        if !to.is_dir() {
-            bail!("{} is not a folder", to.display());
-        }
-        let (from, agent, working) = self.with_ws(|ws| {
-            let a = ws.state.agent(session).ok_or_else(|| anyhow!("no agent {session}"))?.clone();
-            let working = ws.activity.get(session).is_some_and(|a| a.state == "working");
-            if ws.jobs.values().any(|j| j["root"] == json!(session) && j["status"] == "running") {
-                bail!("{} has work running in the background, which ends when it moves: stop it first, or wait", a.name);
-            }
-            Ok((ws.dir.clone(), a, working))
-        })?;
-        if to == from {
-            bail!("{} is already in {}", agent.name, to.display());
-        }
-        // the folder's opencode stops when the other folder opens, and the agent with it
-        if working {
-            bail!("{} is working: move it when it stops, or stop it first", agent.name);
-        }
-        let c = self.client()?;
-        c.move_session(session, &to).await.context("moving the session")?;
-        // it leaves this workspace (its subagents and side chat stay here, in opencode) and joins the other one
+    /// An agent that may leave for another folder: idle, with nothing left running
+    fn leaving(&self, session: &str) -> Result<Agent> {
         self.with_ws(|ws| {
+            let a = ws.state.agent(session).ok_or_else(|| anyhow!("no agent {session}"))?.clone();
+            if ws.jobs.values().any(|j| j["root"] == json!(session) && j["status"] == "running") {
+                bail!("{} has work running in the background: stop it first, or wait", a.name);
+            }
+            if ws.activity.get(session).is_some_and(|x| x.state == "working") {
+                bail!("{} is working: move it when it stops, or stop it first", a.name);
+            }
+            Ok(a)
+        })
+    }
+
+    /// Takes in an agent of another workspace, with its session: its subagents and side chat stay where they were
+    async fn receive(&self, agent: Agent) -> Result<()> {
+        let session = agent.session.clone();
+        let (letter, color) = self.with_ws(|ws| {
+            if ws.state.open_agents() >= MAX_AGENTS {
+                bail!("{MAX_AGENTS} agents are open in {}: archive one first", workspace_name(&ws.dir));
+            }
+            Ok((ws.state.next_letter(), ws.state.next_color(PALETTE)))
+        })?;
+        let c = self.client()?;
+        c.move_session(&session, &self.0.dir).await.context("moving the session")?;
+        let info = c.session(&session).await.unwrap_or_else(|_| json!({"id": session}));
+        let title = format!("{letter} · {}", agent.name);
+        self.with_ws(|ws| {
+            ws.state.agents.retain(|a| a.session != session);
+            ws.state.agents.push(Agent { letter, color, side: None, archived: false, ..agent });
+            ws.sessions.insert(session.clone(), info);
+            Self::save_state(ws);
+            Ok(())
+        })?;
+        let _ = c.rename(&session, &title).await;
+        let _ = self.ensure_timeline(&session).await;
+        Ok(())
+    }
+
+    /// Lets go of an agent another workspace took in
+    fn forget(&self, session: &str) {
+        let _ = self.with_ws(|ws| {
             ws.state.agents.retain(|a| a.session != session);
             ws.timelines.remove(session);
             Self::save_state(ws);
             Ok(())
-        })?;
-        let mut there = WorkspaceState::load(&to);
-        there.agents.retain(|a| a.session != session);
-        let letter = there.next_letter();
-        let color = there.next_color(PALETTE);
-        let name = agent.name.clone();
-        there.agents.push(Agent { letter: letter.clone(), color, side: None, archived: false, ..agent });
-        there.save(&to)?;
-        let _ = c.rename(session, &format!("{letter} · {name}")).await;
-        self.open(&to).await?;
-        Ok(json!({"session": session, "dir": to}))
+        });
+        self.emit("agent.removed", json!({"session": session}));
     }
 
     /// Context from another agent: its goal, what it is doing, its recent attempts and its last answer
@@ -1976,7 +2025,7 @@ pub fn patch_hash(patch: &str) -> String {
     h.iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
-impl crate::mcp::Host for Hub {
+impl crate::mcp::Host for Project {
     fn live(&self, session: &str, text: &str, state: &str) -> Result<String, String> {
         let state = match state {
             s @ ("trying" | "ok" | "failed" | "blocked" | "note") => s,
@@ -2006,7 +2055,7 @@ impl crate::mcp::Host for Hub {
         Ok(format!("recorded {}/{} (revision {})", e.kind, e.key, e.revision))
     }
 
-    fn catalog_text(&self, kind: Option<&str>) -> String {
+    fn catalog_text(&self, _session: &str, kind: Option<&str>) -> String {
         self.with_ws(|ws| Ok(ws.catalog.as_text(kind))).unwrap_or_else(|e| e.to_string())
     }
 

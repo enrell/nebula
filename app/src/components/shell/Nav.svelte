@@ -1,6 +1,6 @@
 <script lang="ts">
-  // The left side of the window: search, a new agent, the pages, then the investigations with the agents of the one
-  // that is open (each with its state and what it is doing), and at the bottom the connection and settings.
+  // The left side of the window: search, a new agent, the pages, then the open investigations with their agents (each
+  // with its state; they work whether in view or not) and the recent ones, and at the bottom the connection and settings.
   import { flip } from 'svelte/animate';
   import { fly, slide } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
@@ -22,11 +22,19 @@
     none: 'No workspace',
     down: 'Core not reachable',
   };
+  let retrying = $state(false);
+  async function retry() {
+    retrying = true;
+    await app.run('server.restart');
+    retrying = false;
+  }
   const name = (dir: string) => dir.split(/[\\/]/).filter(Boolean).pop() ?? dir;
-  // the other investigations: the recent folders, the open one first
-  const others = $derived((app.settings?.recent ?? []).filter((d) => d !== app.ws?.dir).slice(0, 8));
+  // the recent folders that are not open
+  const others = $derived((app.settings?.recent ?? []).filter((d) => !app.projects.some((p) => p.dir === d)).slice(0, 8));
+  /** the open ones whose agents are folded away */
+  let shut = $state<Record<string, boolean>>({});
   let othersOpen = $state(true);
-    const waitingWord = (a: (typeof app.agents)[number]) => (a.activity.permission ? 'Needs you' : a.activity.question ? 'Asked you' : 'Needs you');
+  const waitingWord = (a: (typeof app.agents)[number]) => (a.activity.permission ? 'Needs you' : a.activity.question ? 'Asked you' : 'Needs you');
 </script>
 
 <nav class="nav" aria-label="nebula">
@@ -54,42 +62,56 @@
       <button class="tool" title="New investigation" aria-label="New investigation" onclick={() => app.newInvestigation()}><Icon name="plus" size={14} /></button>
     </div>
 
-    {#if app.ws}
-      <div class="ws">
-        <button class="folder open" onclick={() => (app.view = 'agents')} title={app.remote ? `${app.ws.dir} on ${app.remote}` : app.ws.dir}>
-          <Icon name="folder" size={13} />
-          <span class="ellipsis">{app.ws.name}</span>
-          {#if app.remote}<span class="host mono">{app.remote}</span>{/if}
-        </button>
-        <ul class="agents">
-          {#each app.agents as a, i (a.session)}
-            {@const on = app.selected === a.session && app.view === 'agents'}
-            {@const st = a.activity.state}
-            <li animate:flip={{ duration: 200 }} in:fly={{ y: 4, duration: 200, easing: cubicOut }}>
-              <button
-                class="agent"
-                class:on
-                style="--c: var(--agent-{a.color % 8})"
-                onclick={() => app.select(a.session)}
-                aria-current={on ? 'true' : undefined}
-                title="{a.letter} · {a.name}{a.summary || a.goal ? `\n${a.summary || a.goal}` : ''}{a.playbook ? `\n${a.playbook.name}: ${a.playbook.steps.filter((s) => s.state === 'done').length} of ${a.playbook.steps.length} steps` : ''}\nAlt+{i + 1}"
-              >
-                <span class="dot-c" class:pulse={st === 'working'} aria-hidden="true"></span>
-                <span class="name ellipsis">{a.name}</span>
-                {#if app.hasNews(a.session)}<span class="news" title="Its summary changed since you last looked"></span>{/if}
-                {#if a.subagents?.some((s) => s.status === 'running') || a.jobs?.some((j) => j.status === 'running')}<span class="spin" title="Running in the background: {a.subagents.filter((s) => s.status === 'running').length} subagents, {(a.jobs ?? []).filter((j) => j.status === 'running').length} commands"></span>{/if}
-                {#if st === 'waiting'}<span class="needs">{waitingWord(a)}</span>
-                {:else}<span class="when">{st === 'working' ? 'now' : ago(a.activity.since, now)}</span>{/if}
-              </button>
-            </li>
-          {/each}
-        </ul>
+    {#each app.projects as p (p.dir)}
+      {@const inView = p.dir === app.ws?.dir}
+      {@const folded = shut[p.dir] && !inView}
+      <div class="ws" class:away={!inView} in:slide={{ duration: 180, easing: cubicOut }} out:slide={{ duration: 140 }}>
+        <div class="phead">
+          <button class="folder open" onclick={() => (inView ? (app.view = 'agents') : app.openWorkspace(p.dir))} aria-current={inView ? 'true' : undefined} title={app.remote ? `${p.dir} on ${app.remote}` : p.dir}>
+            <Icon name="folder" size={13} />
+            <span class="ellipsis">{p.name}</span>
+            {#if app.remote}<span class="host mono">{app.remote}</span>{/if}
+            {#if p.server.status !== 'running' && !inView}<span class="off" title={p.server.error ?? p.server.status}></span>{/if}
+          </button>
+          {#if !inView && p.agents.length}
+            <button class="tool" aria-label="{folded ? 'Show' : 'Hide'} the agents of {p.name}" aria-expanded={!folded} onclick={() => (shut[p.dir] = !folded)}><Icon name={folded ? 'chevron-right' : 'chevron-down'} size={12} /></button>
+          {/if}
+          <button class="tool close" aria-label="Close {p.name}" title="Close it: its agents stop, their conversations stay" onclick={() => app.closeWorkspace(p.dir)}><Icon name="x" size={12} /></button>
+        </div>
+        {#if !folded}
+          <ul class="agents">
+            {#each [...p.agents].sort((x, y) => x.letter.localeCompare(y.letter)) as a, i (a.session)}
+              {@const on = app.selected === a.session && app.view === 'agents'}
+              {@const st = a.activity.state}
+              <li animate:flip={{ duration: 200 }} in:fly={{ y: 4, duration: 200, easing: cubicOut }}>
+                <button
+                  class="agent"
+                  class:on
+                  style="--c: var(--agent-{a.color % 8})"
+                  onclick={() => app.select(a.session)}
+                  aria-current={on ? 'true' : undefined}
+                  title="{a.letter} · {a.name}{a.summary || a.goal ? `\n${a.summary || a.goal}` : ''}{a.playbook ? `\n${a.playbook.name}: ${a.playbook.steps.filter((s) => s.state === 'done').length} of ${a.playbook.steps.length} steps` : ''}{inView ? `\nAlt+${i + 1}` : ''}"
+                >
+                  <span class="dot-c" class:pulse={st === 'working'} aria-hidden="true"></span>
+                  <span class="name ellipsis">{a.name}</span>
+                  {#if app.hasNews(a.session)}<span class="news" title="Its summary changed since you last looked"></span>{/if}
+                  {#if a.subagents?.some((s) => s.status === 'running') || a.jobs?.some((j) => j.status === 'running')}<span class="spin" title="Running in the background: {a.subagents.filter((s) => s.status === 'running').length} subagents, {(a.jobs ?? []).filter((j) => j.status === 'running').length} commands"></span>{/if}
+                  {#if st === 'waiting'}<span class="needs">{waitingWord(a)}</span>
+                  {:else}<span class="when">{st === 'working' ? 'now' : ago(a.activity.since, now)}</span>{/if}
+                </button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
       </div>
+    {/each}
+    {#if app.opening}
+      <div class="folder opening" transition:slide={{ duration: 160 }}><span class="spin"></span><span class="ellipsis">{name(app.opening)}</span></div>
     {/if}
 
     {#if others.length}
       <button class="more-head" onclick={() => (othersOpen = !othersOpen)} aria-expanded={othersOpen}>
-        <Icon name={othersOpen ? 'chevron-down' : 'chevron-right'} size={12} /> {app.ws ? 'Other investigations' : 'Recent investigations'}
+        <Icon name={othersOpen ? 'chevron-down' : 'chevron-right'} size={12} /> Recent investigations
       </button>
       {#if othersOpen}
         <ul class="others" transition:slide={{ duration: 160 }}>
@@ -102,10 +124,11 @@
   </div>
 
   <footer class="foot">
-    <span class="server s-{status}" title={app.serverError ?? app.ws?.server.url ?? ''}>
+    <span class="server s-{status}" title={app.ws?.server.error ?? app.serverError ?? app.ws?.server.url ?? ''}>
       <span class="dot" aria-hidden="true"></span>
       <span class="ellipsis">{statusText[status] ?? status}{#if status === 'running' && app.ws}{' '}<span class="faint">{app.ws.server.version}</span>{/if}</span>
     </span>
+    {#if status === 'failed' && app.ws}<button class="again" disabled={retrying} onclick={retry}>{retrying ? 'Starting…' : 'Try again'}</button>{/if}
     <button class="tool" aria-label="Settings" title="Settings (Ctrl+,)" onclick={() => (app.settingsPage = true)}><Icon name="settings" size={15} /></button>
     <button class="tool" aria-label="Command palette" title="Everything else (Ctrl+K)" onclick={() => (app.palette = true)}><Icon name="more" size={15} /></button>
   </footer>
@@ -205,6 +228,33 @@
   .tool:hover {
     background: var(--hover);
     color: var(--text);
+  }
+  .phead {
+    display: flex;
+    align-items: center;
+  }
+  .phead .close,
+  .phead .tool {
+    opacity: 0;
+    transition: opacity var(--dur-1) var(--ease);
+  }
+  .phead:hover .tool,
+  .phead .tool:focus-visible {
+    opacity: 1;
+  }
+  .ws.away .folder.open {
+    color: var(--text-2);
+  }
+  .off {
+    width: 5px;
+    height: 5px;
+    margin-left: auto;
+    border-radius: 50%;
+    background: var(--bad);
+    flex: none;
+  }
+  .opening {
+    color: var(--text-2);
   }
   .folder.open {
     color: var(--text);
@@ -336,6 +386,19 @@
     gap: 2px;
     padding-top: 8px;
     border-top: 1px solid var(--line);
+  }
+  .again {
+    height: 22px;
+    padding: 0 7px;
+    border: 1px solid var(--line-2);
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text);
+    font-size: var(--text-xs);
+    white-space: nowrap;
+  }
+  .again:hover:not(:disabled) {
+    background: var(--hover);
   }
   .server {
     flex: 1;

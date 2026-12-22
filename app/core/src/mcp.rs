@@ -10,7 +10,7 @@ pub const SESSION_META: &str = "ai.opencode/sessionID";
 pub trait Host: Send + Sync {
     fn live(&self, session: &str, text: &str, state: &str) -> Result<String, String>;
     fn catalog_put(&self, session: &str, kind: &str, key: &str, fields: Map<String, Value>) -> Result<String, String>;
-    fn catalog_text(&self, kind: Option<&str>) -> String;
+    fn catalog_text(&self, session: &str, kind: Option<&str>) -> String;
     fn playbook_step(&self, session: &str, step: usize, state: &str, note: &str) -> Result<String, String>;
     fn agents_text(&self, session: &str) -> String;
     /// an automation the agent sets up for the examiner: a task that runs on a schedule in this workspace
@@ -96,7 +96,7 @@ fn call(host: &dyn Host, name: &str, args: &Value, session: &str) -> Value {
             Some(Value::Object(f)) => host.catalog_put(session, s("kind"), s("key"), f.clone()),
             _ => Err("fields must be an object".to_string()),
         },
-        "nebula_catalog" => Ok(host.catalog_text(args.get("kind").and_then(Value::as_str))),
+        "nebula_catalog" => Ok(host.catalog_text(session, args.get("kind").and_then(Value::as_str))),
         "nebula_playbook_step" => {
             let step = args.get("step").and_then(Value::as_u64).unwrap_or(0) as usize;
             host.playbook_step(session, step, s("state"), s("note"))
@@ -159,7 +159,7 @@ mod tests {
             self.calls.lock().push(format!("put {session} {kind} {key} {}", Value::Object(fields)));
             Ok("recorded".into())
         }
-        fn catalog_text(&self, kind: Option<&str>) -> String {
+        fn catalog_text(&self, _session: &str, kind: Option<&str>) -> String {
             format!("catalog {kind:?}")
         }
         fn playbook_step(&self, _: &str, step: usize, state: &str, _: &str) -> Result<String, String> {
