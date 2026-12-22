@@ -22,6 +22,12 @@ async fn main() -> anyhow::Result<()> {
             if let Some(url) = flag("--attach") {
                 settings.opencode = nebula_core::opencode::Launch::Attach { url, password: std::env::var("NEBULA_OPENCODE_PASSWORD").unwrap_or_default() };
             }
+            if let Some(cmd) = flag("--claude") {
+                settings.claude.command = cmd;
+            }
+            if args.iter().any(|a| a == "--no-claude") {
+                settings.claude.enabled = false;
+            }
             if args.iter().any(|a| a == "--no-summaries") {
                 settings.summaries = false;
             }
@@ -70,7 +76,7 @@ async fn main() -> anyhow::Result<()> {
             Ok(())
         }
         _ => {
-            eprintln!("usage: nebula-core serve [--port N] [--ui DIR] [--workspace DIR] [--opencode CMD | --attach URL] [--no-summaries] [--lifeline]");
+            eprintln!("usage: nebula-core serve [--port N] [--ui DIR] [--workspace DIR] [--opencode CMD | --attach URL] [--claude PROGRAM | --no-claude] [--no-summaries] [--lifeline]");
             std::process::exit(2);
         }
     }

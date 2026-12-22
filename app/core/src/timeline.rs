@@ -197,6 +197,30 @@ impl Timeline {
         Change::Upsert { item: it.clone() }
     }
 
+    /// A message that was not sent after all
+    pub fn remove(&mut self, id: &str) {
+        self.items.retain(|i| i.id != id);
+        self.index = self.items.iter().enumerate().map(|(n, i)| (i.id.clone(), n)).collect();
+    }
+
+    /// Marks a message as waiting for the agent to take it
+    pub fn queue(&mut self, id: &str) -> Option<Change> {
+        let it = self.get_mut(id)?;
+        it.status = Some("queued".into());
+        Some(Change::Upsert { item: it.clone() })
+    }
+
+    /// The agent took everything that waited for it
+    pub fn deliver_all(&mut self) -> Vec<Change> {
+        let waiting = self.items.iter_mut().filter(|i| i.kind == "user" && i.status.as_deref() == Some("queued"));
+        waiting
+            .map(|it| {
+                it.status = None;
+                Change::Upsert { item: it.clone() }
+            })
+            .collect()
+    }
+
     /// The timeline of a session's stored messages
     pub fn from_messages(messages: &[Value]) -> Timeline {
         let mut t = Timeline::default();
@@ -278,6 +302,7 @@ impl Timeline {
                             it.name = Some(name);
                             it.status = Some(s(&state, "status"));
                             it.output = content_text(state.get("content"));
+                            it.child = c.get("child").and_then(Value::as_str).map(str::to_string);
                             it.error = state.pointer("/error/message").and_then(Value::as_str).map(str::to_string);
                             it.input = Some(input);
                             self.put(it);
@@ -389,7 +414,9 @@ impl Timeline {
             "session.tool.called" => {
                 let id = s(&d, "id");
                 let input = d.get("input").cloned().unwrap_or(Value::Null);
+                let child = d.get("child").and_then(Value::as_str).map(str::to_string);
                 out.push(self.upsert_with(&id, || Item { id: id.clone(), kind: "tool".into(), time: now, ..Default::default() }, |it| {
+                    it.child = child.or(it.child.take());
                     let name = it.name.clone().unwrap_or_default();
                     it.title = Some(tool_title(&name, &input));
                     it.input = Some(input);

@@ -4,6 +4,7 @@
 pub mod automations;
 pub mod catalog;
 pub mod childguard;
+pub mod claude;
 pub mod term;
 pub mod cli;
 pub mod fs;

@@ -1,0 +1,651 @@
+//! What the harness does differently for an agent that runs on Claude Code (see crate::claude): how it starts, takes
+//! messages, answers permissions and questions, changes model and mode, and is read back. Everything the UI shows about
+//! it (timeline, activity, subagents, background work) goes through the same code as an opencode agent.
+
+use super::*;
+use crate::claude::{self, Bridge};
+
+/// What nebula knows about the Claude Code of this machine
+#[derive(Default)]
+pub(super) struct ClaudeState {
+    /// off | starting | ready | signed-out | failed
+    pub status: String,
+    pub error: Option<String>,
+    pub plan: Value,
+    pub models: Vec<Value>,
+    pub commands: Vec<Value>,
+    /// the plan's usage limits, as last told
+    pub limits: Value,
+    /// model id -> {context, output}: Claude Code tells a model's limits only once it has used it
+    pub known: Map<String, Value>,
+}
+
+fn known_path() -> PathBuf {
+    crate::state::config_dir().join("claude-models.json")
+}
+
+impl ClaudeState {
+    pub fn load() -> ClaudeState {
+        let known = std::fs::read(known_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        ClaudeState { status: "off".into(), known, ..Default::default() }
+    }
+
+    pub fn view(&self) -> Value {
+        json!({"status": self.status, "error": self.error, "plan": self.plan, "limits": self.limits})
+    }
+
+    /// Its models in the shape of opencode's, under nebula's own provider name
+    pub fn model_views(&self) -> Vec<Value> {
+        self.models
+            .iter()
+            .map(|m| {
+                let known = m.get("resolved").and_then(Value::as_str).and_then(|r| self.known.get(r));
+                json!({
+                    "id": m["id"], "providerID": claude::PROVIDER, "name": m["name"], "description": m["description"], "older": m["older"],
+                    "free": false, "image": true, "variants": m["efforts"],
+                    "context": known.map(|k| k["context"].clone()), "output": known.map(|k| k["output"].clone()),
+                })
+            })
+            .collect()
+    }
+}
+
+/// "default" is Claude Code's own choice, the one it makes when it is told nothing
+fn model_id(m: Option<&ModelRef>) -> &str {
+    m.map(|m| m.id.as_str()).filter(|id| *id != "default").unwrap_or_default()
+}
+
+fn effort(m: Option<&ModelRef>) -> &str {
+    m.and_then(|m| m.variant.as_deref()).unwrap_or_default()
+}
+
+const SIDE_MODE: &str = "dontAsk";
+
+impl Hub {
+    fn emit_claude(&self) {
+        let v = self.0.claude_state.lock().view();
+        self.emit("claude", json!({"claude": v}));
+    }
+
+    /// The bridge, started on first use and again when it ended
+    pub(super) async fn claude(&self) -> Result<Arc<Bridge>> {
+        let mut g = self.0.claude.lock().await;
+        if let Some(b) = g.as_ref().filter(|b| b.alive()) {
+            return Ok(b.clone());
+        }
+        let settings = self.0.settings.lock().claude.clone();
+        if !settings.enabled {
+            bail!("Claude is turned off in Settings");
+        }
+        let (tx, mut rx) = mpsc::unbounded_channel::<Value>();
+        let b = Arc::new(Bridge::start(&settings, tx)?);
+        *g = Some(b.clone());
+        let hub = self.clone();
+        tokio::spawn(async move {
+            while let Some(ev) = rx.recv().await {
+                if !hub.claude_event(&ev) {
+                    hub.on_event(&ev);
+                }
+            }
+        });
+        Ok(b)
+    }
+
+    pub(super) async fn stop_claude(&self) {
+        // dropped, it is killed, and what it ran ends with it
+        self.0.claude.lock().await.take();
+    }
+
+    /// Events only Claude has; false for those both engines share
+    fn claude_event(&self, ev: &Value) -> bool {
+        let ty = ev.get("type").and_then(Value::as_str).unwrap_or_default();
+        let d = &ev["data"];
+        let session = d["sessionID"].as_str().unwrap_or_default().to_string();
+        match ty {
+            "claude.context" => {
+                let _ = self.with_ws(|ws| {
+                    ws.contexts.insert(session.clone(), d["context"].clone());
+                    Ok(())
+                });
+                self.emit("context", json!({"session": session, "context": d["context"]}));
+            }
+            "claude.limits" => {
+                self.0.claude_state.lock().limits = d["limits"].clone();
+                self.emit_claude();
+            }
+            "claude.model" => {
+                let (id, v) = (d["id"].as_str().unwrap_or_default().to_string(), json!({"context": d["context"], "output": d["output"]}));
+                let known = {
+                    let mut st = self.0.claude_state.lock();
+                    if st.known.get(&id) == Some(&v) {
+                        return true;
+                    }
+                    st.known.insert(id, v);
+                    st.known.clone()
+                };
+                let _ = crate::catalog::write_atomic(&known_path(), &serde_json::to_vec_pretty(&known).unwrap_or_default());
+                self.emit("lists", json!({"snapshot": self.snapshot()}));
+            }
+            "claude.mode" => {
+                let _ = self.with_ws(|ws| {
+                    if let Some(a) = ws.state.agent_mut(&session) {
+                        a.mode = d["mode"].as_str().unwrap_or("default").into();
+                    }
+                    Self::save_state(ws);
+                    Ok(())
+                });
+                self.emit_agent(&session);
+            }
+            "claude.init" => {}
+            "claude.ended" => {
+                let why = d["error"].as_str().filter(|e| !e.is_empty()).unwrap_or("it stopped").to_string();
+                let busy = self
+                    .with_ws(|ws| Ok(ws.activity.iter().filter(|(s, a)| claude::is(s) && matches!(a.state.as_str(), "working" | "waiting") && !a.question).map(|(s, _)| s.clone()).collect::<Vec<_>>()))
+                    .unwrap_or_default();
+                for s in busy {
+                    self.on_event(&json!({"type": "session.execution.failed", "data": {"sessionID": s, "error": {"message": format!("nebula's Claude engine ended: {why}")}}}));
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Asks Claude Code what it offers here: models, commands and the plan. It sends no message to any model.
+    pub(super) async fn claude_lists(&self) {
+        let (dir, enabled) = (self.ws_dir(), self.0.settings.lock().claude.enabled);
+        let Ok(dir) = dir else { return };
+        if !enabled {
+            *self.0.claude_state.lock() = ClaudeState::load();
+            self.emit("lists", json!({"snapshot": self.snapshot()}));
+            return;
+        }
+        {
+            let mut st = self.0.claude_state.lock();
+            if st.status != "ready" {
+                st.status = "starting".into();
+            }
+        }
+        let r = async { self.claude().await?.call("lists", json!({"dir": dir})).await }.await;
+        {
+            let mut st = self.0.claude_state.lock();
+            match r {
+                Ok(l) => {
+                    let acc = &l["account"];
+                    let signed = !acc["plan"].is_null() || acc["apiKey"] == true || !matches!(acc["provider"].as_str(), None | Some("firstParty"));
+                    st.status = if signed { "ready" } else { "signed-out" }.into();
+                    st.error = None;
+                    st.plan = acc["plan"].clone();
+                    st.models = l["models"].as_array().cloned().unwrap_or_default();
+                    st.commands = l["commands"].as_array().cloned().unwrap_or_default();
+                }
+                Err(e) => {
+                    st.status = "failed".into();
+                    st.error = Some(format!("{e:#}"));
+                }
+            }
+        }
+        self.emit_claude();
+        self.emit("lists", json!({"snapshot": self.snapshot()}));
+    }
+
+    /// The bridge with this session told to it: its folder, model, mode and instructions
+    async fn claude_session(&self, session: &str) -> Result<Arc<Bridge>> {
+        if claude::parts(session).1.is_some() {
+            bail!("a Claude subagent takes no messages of its own: write to the agent that launched it");
+        }
+        let b = self.claude().await?;
+        if b.opened.lock().contains(session) {
+            return Ok(b);
+        }
+        let mcp = self.0.mcp_url.lock().clone();
+        let (setup, how) = self.with_ws(|ws| {
+            let side = ws.children.get(session).filter(|s| s.side).map(|s| s.parent.clone());
+            let owner = side.as_deref().unwrap_or(session);
+            let a = ws.state.agent(owner).ok_or_else(|| anyhow!("no agent {session}"))?;
+            let mut how = vec![];
+            if side.is_some() {
+                how.push(("nebula-side", side_instructions(&a.letter, &a.name)));
+            } else {
+                how.push(("nebula", AGENT_INSTRUCTIONS.to_string()));
+                if !a.goal.is_empty() {
+                    how.push(("nebula-goal", goal_instructions(&a.goal)));
+                }
+                if let Some(pb) = a.playbook.as_ref().and_then(|r| ws.playbooks.iter().find(|p| p.id == r.id)) {
+                    how.push(("nebula-playbook", playbooks::instructions(pb)));
+                }
+            }
+            Ok((
+                json!({
+                    "session": session, "uuid": claude::parts(session).0, "dir": ws.dir,
+                    "model": model_id(a.model.as_ref()), "effort": effort(a.model.as_ref()),
+                    "mode": if side.is_some() { SIDE_MODE } else { a.mode.as_str() },
+                    // the address tells nebula which agent calls its tools
+                    "mcp": if side.is_some() || mcp.is_empty() { String::new() } else { format!("{mcp}?session={session}") },
+                    "title": if side.is_some() { format!("{} · side chat", a.letter) } else { format!("{} · {}", a.letter, a.name) },
+                }),
+                how,
+            ))
+        })?;
+        b.call("session.open", setup).await?;
+        for (key, text) in how {
+            b.call("session.instruct", json!({"session": session, "key": key, "text": text})).await?;
+        }
+        b.opened.lock().insert(session.to_string());
+        Ok(b)
+    }
+
+    /// Whether the bridge already knows this session: otherwise what changed is told when it first does
+    async fn claude_open(&self, session: &str) -> Option<Arc<Bridge>> {
+        let g = self.0.claude.lock().await;
+        g.as_ref().filter(|b| b.alive() && b.opened.lock().contains(session)).cloned()
+    }
+
+    pub(super) async fn claude_instruct(&self, session: &str, key: &str, text: &str) -> Result<()> {
+        if let Some(b) = self.claude_open(session).await {
+            b.call("session.instruct", json!({"session": session, "key": key, "text": text})).await?;
+        }
+        Ok(())
+    }
+
+    pub(super) async fn claude_rename(&self, session: &str, title: &str) -> Result<()> {
+        let dir = self.ws_dir()?;
+        self.claude().await?.call("session.rename", json!({"uuid": claude::parts(session).0, "dir": dir, "title": title})).await?;
+        Ok(())
+    }
+
+    pub(super) async fn claude_interrupt(&self, session: &str) -> Result<()> {
+        // a subagent stops as the task it is
+        if claude::parts(session).1.is_some() {
+            let root = self.with_ws(|ws| ws.root_of(session).ok_or_else(|| anyhow!("no agent {session}")))?;
+            let task = self.with_ws(|ws| Ok(ws.children.get(session).map(|s| s.task.clone()).unwrap_or_default()))?;
+            if let Some(b) = self.claude_open(&root).await {
+                b.call("task.stop", json!({"session": root, "task": task})).await?;
+            }
+            return Ok(());
+        }
+        if let Some(b) = self.claude_open(session).await {
+            b.call("session.interrupt", json!({"session": session})).await?;
+        }
+        Ok(())
+    }
+
+    /// The process that served an agent goes with it; its conversation stays with Claude Code
+    pub(super) async fn claude_close(&self, session: &str) {
+        if let Some(b) = self.claude_open(session).await {
+            let _ = b.call("session.close", json!({"session": session})).await;
+            b.opened.lock().remove(session);
+        }
+    }
+
+    /// The methods that mean something else for a Claude agent; None for the rest
+    pub(super) async fn claude_call(&self, method: &str, p: &Value) -> Option<Result<Value>> {
+        let session = p.get("session").and_then(Value::as_str).filter(|s| claude::is(s))?.to_string();
+        Some(match method {
+            "agent.interrupt" => self.claude_interrupt(&session).await.map(|_| json!(true)),
+            "agent.model" => self.claude_model(&session, p).await,
+            "agent.mode" => self.claude_mode(&session, p.get("mode").and_then(Value::as_str).unwrap_or_default()).await,
+            "agent.permission" => self.claude_permission(&session, p).await,
+            "agent.skill" => self.claude_skill(&session, p.get("skill").and_then(Value::as_str).unwrap_or_default()).await,
+            "agent.context" => self.claude_context(&session).await,
+            "agent.compact" => self.claude_send(&session, "/compact", &[], "/compact").await,
+            "agent.diff" => self.claude_diff(&session).await,
+            "agent.move" => Err(anyhow!("Claude Code keeps its conversations by folder, so this agent stays in this one: open the other folder and start an agent there")),
+            "agent.adopt" => self.claude_adopt(&session).await,
+            "agent.summarize" => {
+                self.claude_summary(&session);
+                Ok(json!(true))
+            }
+            "sessions.archive" => {
+                let archived = p.get("archived").and_then(Value::as_bool).unwrap_or(true);
+                async { self.claude().await?.call("session.archive", json!({"uuid": claude::parts(&session).0, "archived": archived})).await }.await
+            }
+            "commands.list" => Ok(json!(self.0.claude_state.lock().commands)),
+            _ => return None,
+        })
+    }
+
+    async fn claude_model(&self, session: &str, p: &Value) -> Result<Value> {
+        let m: ModelRef = serde_json::from_value(p.get("model").cloned().unwrap_or_default()).context("model")?;
+        if m.provider_id != claude::PROVIDER {
+            bail!("this agent runs on Claude Code: start another agent to use {}", m.id);
+        }
+        if let Some(b) = self.claude_open(session).await {
+            b.call("session.configure", json!({"session": session, "model": model_id(Some(&m)), "effort": effort(Some(&m))})).await?;
+        }
+        self.with_ws(|ws| {
+            let a = ws.state.agent_mut(session).ok_or_else(|| anyhow!("no agent {session}"))?;
+            a.model = Some(m.clone());
+            ws.sessions.insert(session.to_string(), json!({"model": m}));
+            Self::save_state(ws);
+            Ok(())
+        })?;
+        self.emit_agent(session);
+        Ok(json!(true))
+    }
+
+    async fn claude_mode(&self, session: &str, mode: &str) -> Result<Value> {
+        if !claude::MODES.contains(&mode) {
+            bail!("unknown mode {mode:?}");
+        }
+        if let Some(b) = self.claude_open(session).await {
+            b.call("session.configure", json!({"session": session, "mode": mode})).await?;
+        }
+        self.with_ws(|ws| {
+            ws.state.agent_mut(session).ok_or_else(|| anyhow!("no agent {session}"))?.mode = mode.into();
+            Self::save_state(ws);
+            Ok(())
+        })?;
+        self.emit_agent(session);
+        Ok(json!(true))
+    }
+
+    async fn claude_permission(&self, session: &str, p: &Value) -> Result<Value> {
+        let decision = p.get("decision").and_then(Value::as_str).unwrap_or_default();
+        if !matches!(decision, "once" | "always" | "reject") {
+            bail!("unknown decision {decision:?}");
+        }
+        // what a subagent asks comes through its agent's process
+        let root = self.with_ws(|ws| ws.root_of(session).ok_or_else(|| anyhow!("no agent {session}")))?;
+        let b = self.claude_open(&root).await.ok_or_else(|| anyhow!("nothing is waiting for that answer"))?;
+        b.call("session.reply", json!({"session": root, "request": p.get("request"), "decision": decision, "answers": p.get("answers"), "message": p.get("message")})).await
+    }
+
+    async fn claude_skill(&self, session: &str, skill: &str) -> Result<Value> {
+        self.claude_note(session, &format!("The examiner wants you to work with the skill \"{skill}\" from here on: load it before you go on."), &format!("skill {skill}")).await?;
+        self.with_ws(|ws| {
+            if let Some(a) = ws.state.agent_mut(session).filter(|a| !a.skills.iter().any(|s| s == skill)) {
+                a.skills.push(skill.to_string());
+            }
+            Self::save_state(ws);
+            Ok(())
+        })?;
+        self.emit_agent(session);
+        Ok(json!(true))
+    }
+
+    /// Context for the agent, which goes with its next message; the timeline shows it now
+    pub(super) async fn claude_note(&self, session: &str, text: &str, what: &str) -> Result<()> {
+        self.claude_session(session).await?.call("session.note", json!({"session": session, "text": text})).await?;
+        self.on_event(&json!({"type": "session.inbox.enqueued", "data": {"sessionID": session, "item": {"id": format!("cc-note-{}", random_id()), "type": "synthetic", "payload": {"text": text, "description": what}}}}));
+        Ok(())
+    }
+
+    /// Sends a message. `shown` is what the conversation shows for it.
+    pub(super) async fn claude_send(&self, session: &str, text: &str, files: &[Value], shown: &str) -> Result<Value> {
+        let b = self.claude_session(session).await?;
+        let id = format!("cc-user-{}", random_id());
+        // shown first, so nothing the agent says comes before the message it answers
+        self.on_event(&json!({"type": "session.inbox.enqueued", "data": {"sessionID": session, "item": {"id": id, "type": "user", "payload": {"text": shown, "files": files}}}}));
+        match b.call("session.prompt", json!({"session": session, "text": text, "files": files})).await {
+            Ok(r) => {
+                if r["state"] == "waiting" {
+                    let change = self.with_ws(|ws| {
+                        let working = ws.activity.get(session).is_some_and(|a| a.state == "working");
+                        Ok(ws.timelines.get_mut(session).filter(|_| !working).and_then(|t| t.queue(&id)))
+                    })?;
+                    if let Some(c) = change {
+                        self.emit("timeline", json!({"session": session, "changes": [c]}));
+                    }
+                    self.toast("info", "This agent starts when another Claude agent finishes: Settings has the limit.");
+                }
+                Ok(json!({"id": id, "state": r["state"]}))
+            }
+            Err(e) => {
+                let _ = self.with_ws(|ws| {
+                    if let Some(t) = ws.timelines.get_mut(session) {
+                        t.remove(&id);
+                    }
+                    Ok(())
+                });
+                self.emit("timeline.reset", json!({"session": session}));
+                Err(e)
+            }
+        }
+    }
+
+    async fn claude_context(&self, session: &str) -> Result<Value> {
+        if let Some(b) = self.claude_open(session).await {
+            let c = b.call("session.context", json!({"session": session})).await?;
+            if !c.is_null() {
+                self.with_ws(|ws| {
+                    ws.contexts.insert(session.to_string(), c.clone());
+                    Ok(())
+                })?;
+                return Ok(c);
+            }
+        }
+        self.with_ws(|ws| Ok(ws.contexts.get(session).cloned().unwrap_or(Value::Null)))
+    }
+
+    /// A conversation read back from what Claude Code stored
+    pub(super) async fn claude_timeline(&self, session: &str) -> Result<()> {
+        let (uuid, tool) = claude::parts(session);
+        let dir = self.ws_dir()?;
+        let r = self.claude().await?.call("session.messages", json!({"session": session, "uuid": uuid, "dir": dir, "tool": tool})).await?;
+        let t = Timeline::from_messages(r["messages"].as_array().map(Vec::as_slice).unwrap_or_default());
+        self.with_ws(|ws| {
+            // the subagents it launched before
+            for it in t.items.iter().filter(|i| i.child.as_deref().is_some_and(claude::is)) {
+                let child = it.child.clone().unwrap_or_default();
+                let st = |k: &str| it.input.as_ref().and_then(|i| i.get(k)).and_then(Value::as_str).unwrap_or_default().to_string();
+                ws.children.entry(child.clone()).or_insert_with(|| Sub {
+                    session: child,
+                    parent: session.to_string(),
+                    title: st("description"),
+                    agent: st("subagent_type"),
+                    description: String::new(),
+                    status: if it.status.as_deref() == Some("completed") { "completed" } else { "failed" }.into(),
+                    started: it.time,
+                    completed: it.ended.or(Some(it.time)),
+                    side: false,
+                    task: String::new(),
+                });
+            }
+            if let Some(used) = r["used"].as_u64().filter(|u| *u > 0) {
+                let model = ws.state.agent(session).and_then(|a| a.model.clone());
+                let max = {
+                    let st = self.0.claude_state.lock();
+                    let id = model.map(|m| m.id).unwrap_or_else(|| "default".into());
+                    st.models.iter().find(|m| m["id"] == json!(id)).and_then(|m| st.known.get(m["resolved"].as_str()?)).map(|k| k["context"].clone())
+                };
+                let pct = max.as_ref().and_then(Value::as_f64).map(|m| used as f64 * 100.0 / m);
+                ws.contexts.entry(session.to_string()).or_insert_with(|| json!({"total": used, "max": max, "percentage": pct, "categories": []}));
+            }
+            ws.timelines.entry(session.to_string()).or_insert(t);
+            ws.activity.entry(session.to_string()).or_insert_with(Activity::idle);
+            Ok(())
+        })
+    }
+
+    /// A Claude agent's summary costs nothing: its last answer's opening, and its name from what it was asked
+    pub(super) fn claude_summary(&self, session: &str) {
+        let mut renamed = None;
+        let _ = self.with_ws(|ws| {
+            let last = ws.timelines.get(session).and_then(|t| t.items.iter().rev().find(|i| i.kind == "text" && !i.text.trim().is_empty())).map(|i| i.text.clone()).unwrap_or_default();
+            let a = ws.state.agent_mut(session).ok_or_else(|| anyhow!("no agent"))?;
+            if a.auto_name && !a.goal.is_empty() {
+                a.name = short_name(&a.goal);
+                a.auto_name = false;
+                renamed = Some(format!("{} · {}", a.letter, a.name));
+            }
+            if !last.is_empty() {
+                a.summary = opening(&last);
+                a.summary_at = now_ms();
+            }
+            Self::save_state(ws);
+            Ok(())
+        });
+        self.emit_agent(session);
+        if let Some(title) = renamed {
+            let (hub, session) = (self.clone(), session.to_string());
+            tokio::spawn(async move { hub.claude_rename(&session, &title).await });
+        }
+    }
+
+    /// The files this agent (or its subagents) wrote, as git sees them against the last commit
+    async fn claude_diff(&self, session: &str) -> Result<Value> {
+        let (dir, files, reviewed) = self.with_ws(|ws| {
+            let mut files: Vec<String> = vec![];
+            let mut all: Vec<&str> = vec![session];
+            all.extend(ws.children.keys().filter(|c| ws.root_of(c).as_deref() == Some(session)).map(String::as_str));
+            for it in all.iter().filter_map(|s| ws.timelines.get(*s)).flat_map(|t| t.items.iter()) {
+                if !matches!(it.name.as_deref(), Some("Edit" | "Write" | "MultiEdit" | "NotebookEdit")) || it.status.as_deref() != Some("completed") {
+                    continue;
+                }
+                let Some(path) = it.input.as_ref().and_then(|i| i.get("file_path").or_else(|| i.get("notebook_path"))).and_then(Value::as_str) else { continue };
+                let Ok(rel) = Path::new(path).strip_prefix(&ws.dir) else { continue };
+                let rel = rel.to_string_lossy().replace('\\', "/");
+                if !files.contains(&rel) {
+                    files.push(rel);
+                }
+            }
+            Ok((ws.dir.clone(), files, ws.state.reviewed.get(session).cloned().unwrap_or_default()))
+        })?;
+        let mut out = vec![];
+        for file in files {
+            let known = crate::cli::run("git", &["ls-files", "--error-unmatch", "--", &file], Some(&dir), 15).await.is_ok_and(|o| o.ok);
+            let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
+            let args: Vec<&str> = if known { vec!["diff", "--no-color", "--no-ext-diff", "HEAD", "--", &file] } else { vec!["diff", "--no-color", "--no-ext-diff", "--no-index", "--", null, &file] };
+            let Ok(o) = crate::cli::run("git", &args, Some(&dir), 20).await else { continue };
+            // committed since, or put back as it was
+            if o.stdout.trim().is_empty() {
+                continue;
+            }
+            let count = |c: char| o.stdout.lines().skip_while(|l| !l.starts_with("@@")).filter(|l| l.starts_with(c)).count();
+            let hash = patch_hash(&o.stdout);
+            let status = if !known { "added" } else if dir.join(&file).exists() { "modified" } else { "deleted" };
+            out.push(json!({"file": file, "patch": o.stdout, "additions": count('+'), "deletions": count('-'), "status": status, "hash": hash, "reviewed": reviewed.get(&file) == Some(&hash)}));
+        }
+        Ok(json!({"files": out}))
+    }
+
+    /// Claude Code's own sessions, as sessions.browse lists them
+    pub(super) async fn claude_sessions(&self, all: bool, query: &str, archived: bool, limit: usize) -> Result<Vec<Value>> {
+        let dir = self.ws_dir()?;
+        let list = self.claude().await?.call("sessions.list", json!({"dir": if all { Value::Null } else { json!(dir) }, "limit": if query.is_empty() { limit } else { 500 }})).await?;
+        let query = query.to_lowercase();
+        self.with_ws(|ws| {
+            let sides: HashSet<&str> = ws.state.agents.iter().filter_map(|a| a.side.as_deref()).collect();
+            Ok(list
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|s| {
+                    let id = claude::session_from(s["sessionId"].as_str()?);
+                    let title = s["customTitle"].as_str().or_else(|| s["summary"].as_str()).or_else(|| s["firstPrompt"].as_str()).unwrap_or_default().to_string();
+                    if sides.contains(id.as_str()) || s["archived"].as_bool().unwrap_or(false) != archived || !title.to_lowercase().contains(&query) {
+                        return None;
+                    }
+                    let at = s["cwd"].as_str().unwrap_or_default().to_string();
+                    let agent = ws.state.agent(&id);
+                    Some(json!({
+                        "id": id, "engine": claude::PROVIDER, "title": title, "directory": at, "here": at.is_empty() || Path::new(&at) == ws.dir,
+                        "updated": s["lastModified"], "created": s["createdAt"], "agent": agent.map(|a| a.letter.clone()), "archived": agent.is_some_and(|a| a.archived),
+                    }))
+                })
+                .take(limit)
+                .collect())
+        })
+    }
+
+    async fn claude_adopt(&self, session: &str) -> Result<Value> {
+        if let Some(archived) = self.with_ws(|ws| Ok(ws.state.agent(session).map(|a| a.archived)))? {
+            if archived {
+                Box::pin(self.call("agent.archive", json!({"session": session, "archived": false}))).await?;
+            }
+            return Ok(json!({"session": session}));
+        }
+        let info = self.claude().await?.call("session.info", json!({"uuid": claude::parts(session).0})).await?;
+        if info.is_null() {
+            bail!("Claude Code has no such session any more");
+        }
+        let dir = self.ws_dir()?;
+        if let Some(at) = info["cwd"].as_str().filter(|at| crate::opencode::workspace_dir(Path::new(at)) != dir) {
+            bail!("that conversation belongs to {at}: open that folder to resume it");
+        }
+        let title = info["customTitle"].as_str().or_else(|| info["summary"].as_str()).unwrap_or_default().trim().to_string();
+        let name = match title.split_once(" · ") {
+            Some((l, rest)) if l.len() == 1 => rest.trim().to_string(),
+            _ => title,
+        };
+        self.with_ws(|ws| {
+            if ws.state.open_agents() >= MAX_AGENTS {
+                bail!("{MAX_AGENTS} agents are open: archive one first");
+            }
+            let letter = ws.state.next_letter();
+            let color = ws.state.next_color(PALETTE);
+            let mode = self.0.settings.lock().claude.mode.clone();
+            let name = if name.is_empty() { format!("Agent {letter}") } else { short_name(&name) };
+            ws.state.agents.push(Agent { session: session.to_string(), letter, name, color, mode, created: now_ms(), ..Default::default() });
+            Self::save_state(ws);
+            Ok(())
+        })?;
+        self.ensure_timeline(session).await?;
+        self.emit_agent(session);
+        Ok(json!({"session": session}))
+    }
+
+    /// The output of a command a Claude agent left running
+    pub(super) async fn claude_output(&self, root: &str, task: &str, p: &Value) -> Result<Value> {
+        let b = self.claude_open(root).await.ok_or_else(|| anyhow!("its output went with the Claude Code that ran it"))?;
+        b.call("task.output", json!({"session": root, "task": task, "cursor": p.get("cursor"), "tail": p.get("tail")})).await
+    }
+
+    pub(super) async fn claude_stop_job(&self, root: &str, id: &str) -> Result<Value> {
+        let status = || self.with_ws(|ws| Ok(ws.jobs.get(id).map(|j| j["status"].clone()).unwrap_or(json!("ended"))));
+        if status()? == "running" {
+            let b = self.claude_open(root).await.ok_or_else(|| anyhow!("the Claude Code that ran it is gone"))?;
+            b.call("task.stop", json!({"session": root, "task": id})).await?;
+            for _ in 0..25 {
+                if status()? != "running" {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
+        match status()? {
+            s if s == "running" => bail!("Claude Code did not stop it"),
+            s => Ok(json!({"status": s})),
+        }
+    }
+}
+
+/// A name from a task: its first words
+fn short_name(text: &str) -> String {
+    let line = goal_from(text);
+    let line = line.trim_end_matches(['.', '!', '?', ':']);
+    let mut out = String::new();
+    for w in line.split_whitespace() {
+        if !out.is_empty() && out.chars().count() + w.chars().count() > 38 {
+            break;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(w);
+    }
+    out.chars().take(48).collect()
+}
+
+/// The first paragraph of an answer that says something, without its Markdown, at most 280 characters
+fn opening(text: &str) -> String {
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with("```") && !l.starts_with('#') && !l.starts_with('|')).unwrap_or_default();
+    let line = line.trim_start_matches(['-', '*', '>', ' ']).replace("**", "").replace('`', "");
+    if line.chars().count() > 280 {
+        line.chars().take(279).collect::<String>() + "…"
+    } else {
+        line
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_and_openings() {
+        assert_eq!(short_name("Fix the rounding in the invoice totals of the billing page. Then test."), "Fix the rounding in the invoice totals");
+        assert_eq!(opening("# Done\n\n**Fixed** the `total()` rounding.\n\nMore"), "Fixed the total() rounding.");
+    }
+}

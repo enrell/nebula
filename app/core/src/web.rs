@@ -56,7 +56,7 @@ pub async fn serve(hub: Hub, port: u16, bridge: bool, ui: Option<PathBuf>) -> an
     Ok(Served { port, token, mcp_url })
 }
 
-async fn mcp(State(c): State<Ctx>, UrlPath(token): UrlPath<String>, method: axum::http::Method, body: axum::body::Bytes) -> Response {
+async fn mcp(State(c): State<Ctx>, UrlPath(token): UrlPath<String>, Query(q): Query<HashMap<String, String>>, method: axum::http::Method, body: axum::body::Bytes) -> Response {
     if token != c.token {
         return StatusCode::NOT_FOUND.into_response();
     }
@@ -68,12 +68,13 @@ async fn mcp(State(c): State<Ctx>, UrlPath(token): UrlPath<String>, method: axum
         return (StatusCode::BAD_REQUEST, Json(json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "parse error"}}))).into_response();
     };
     let hub = c.hub.clone();
+    let caller = q.get("session").cloned().unwrap_or_default();
     let reply = tokio::task::spawn_blocking(move || match &msg {
         Value::Array(batch) => {
-            let out: Vec<Value> = batch.iter().filter_map(|m| crate::mcp::handle(&hub, m)).collect();
+            let out: Vec<Value> = batch.iter().filter_map(|m| crate::mcp::handle(&hub, m, &caller)).collect();
             (!out.is_empty()).then_some(Value::Array(out))
         }
-        m => crate::mcp::handle(&hub, m),
+        m => crate::mcp::handle(&hub, m, &caller),
     })
     .await
     .unwrap_or(None);

@@ -3,7 +3,8 @@
 //! the playbook it follows, and what the examiner already reviewed. And the app's settings, kept per user.
 
 use crate::catalog::write_atomic;
-use crate::opencode::Launch;
+use crate::claude::ClaudeSettings;
+use crate::opencode::{Launch, ModelRef};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -58,6 +59,12 @@ pub struct Agent {
     /// skills sent with every message to this agent
     #[serde(default)]
     pub skills: Vec<String>,
+    /// a Claude agent's model and mode (one of claude::MODES), which Claude Code is told at each start; opencode keeps
+    /// its agents' models itself
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<ModelRef>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub mode: String,
     /// two or three sentences on what it is doing now, written by its own model
     #[serde(default)]
     pub summary: String,
@@ -152,6 +159,8 @@ impl Agent {
 pub struct Settings {
     #[serde(default)]
     pub opencode: Launch,
+    #[serde(default)]
+    pub claude: ClaudeSettings,
     /// nebula asks each agent's model for a short summary of what it is doing (a small extra request after a step)
     #[serde(default = "yes")]
     pub summaries: bool,
@@ -180,7 +189,7 @@ fn dark() -> String {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { opencode: Launch::default(), summaries: true, recent: vec![], theme: dark(), default_model: String::new(), default_variant: String::new(), appearance: serde_json::Value::Null }
+        Settings { opencode: Launch::default(), claude: ClaudeSettings::default(), summaries: true, recent: vec![], theme: dark(), default_model: String::new(), default_variant: String::new(), appearance: serde_json::Value::Null }
     }
 }
 

@@ -139,7 +139,7 @@ async function turn(content) {
         await tool('Grep', { pattern: 'parse\\(', path: 'src' }, 'src/main.rs:12', { parent: id });
         await text('Only main.rs calls it.', id);
         say({ type: 'system', subtype: 'task_notification', task_id, tool_use_id: id, status: 'completed', output_file: '', summary: 'done' });
-        return { result: [{ type: 'text', text: 'Only main.rs calls it.' }] };
+        return { result: [{ type: 'text', text: `Only main.rs calls it.\nagentId: ${task_id} (for resuming)` }] };
       },
     });
     await text('One caller: main.rs.');
@@ -152,6 +152,10 @@ async function turn(content) {
   } else if (/slowly/.test(said)) {
     for (let i = 0; i < 600 && !stop; i++) await sleep(50);
     if (!stop) await text('Done, slowly.');
+  } else if (/write a file/.test(said)) {
+    writeFileSync(join(process.cwd(), 'notes.md'), 'a note\n');
+    await tool('Write', { file_path: join(process.cwd(), 'notes.md'), content: 'a note\n' }, 'File created', {});
+    await text('Written.');
   } else if (/fail now/.test(said)) {
     error = 'API Error: the model is overloaded';
   } else {

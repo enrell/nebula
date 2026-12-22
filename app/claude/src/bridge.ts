@@ -8,6 +8,7 @@ import {
   archiveSession,
   getSessionInfo,
   getSessionMessages,
+  getSubagentMessages,
   listSessions,
   query,
   renameSession,
@@ -26,7 +27,7 @@ import { extname } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { cleanEnv } from './env.ts';
-import { stored, Translator, type Json } from './translate.ts';
+import { agentIdOf, contextUsed, stored, Translator, type Json } from './translate.ts';
 
 const CLAUDE = process.env.NEBULA_CLAUDE ?? 'claude';
 /** a process with nothing to do is let go after this long; the next message resumes its session */
@@ -73,6 +74,7 @@ interface Setup {
   effort?: string;
   mode?: PermissionMode;
   mcp?: string;
+  title?: string;
 }
 
 interface Ask {
@@ -109,7 +111,7 @@ class Session {
       pathToClaudeCodeExecutable: CLAUDE,
       cwd: s.dir,
       env: cleanEnv(process.env),
-      ...(resume ? { resume: this.uuid } : { sessionId: this.uuid }),
+      ...(resume ? { resume: this.uuid } : { sessionId: this.uuid, ...(s.title ? { title: s.title } : {}) }),
       ...(s.model ? { model: s.model } : {}),
       ...(s.effort ? { effort: s.effort as EffortLevel } : {}),
       permissionMode: s.mode ?? 'default',
@@ -225,8 +227,11 @@ class Session {
   }
 
   prompt(content: Json[]) {
-    const notes = this.notes.splice(0).map((text) => ({ type: 'text', text: `<context from="nebula">\n${text}\n</context>` }));
-    this.held.push({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content: [...notes, ...content] as any } });
+    const only = content.length === 1 && content[0].type === 'text' ? (content[0].text as string) : null;
+    // a command is one only when it is all the message says: what nebula has to add waits for the next one
+    const command = only?.startsWith('/');
+    const notes = command ? [] : this.notes.splice(0).map((text) => ({ type: 'text', text: `<context from="nebula">\n${text}\n</context>` }));
+    this.held.push({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content: (command ? only : [...notes, ...content]) as any } });
     if (working.has(this)) {
       // Claude Code takes a message in the middle of its work
       if (this.input) for (const m of this.held.splice(0)) this.input.push(m);
@@ -385,7 +390,7 @@ async function lists(dir: string) {
       new Promise<never>((_, no) => (late = setTimeout(() => no(new Error('Claude Code did not answer in 30 seconds')), 30_000))),
     ]);
     return {
-      models: r.models.map((m) => ({ id: m.value, resolved: m.resolvedModel, name: m.displayName, description: m.description, efforts: m.supportsEffort ? (m.supportedEffortLevels ?? []) : [] })),
+      models: r.models.map((m) => ({ id: m.value, resolved: m.resolvedModel, name: m.displayName, description: m.description, older: !!(m as Json).overflow, efforts: m.supportsEffort ? (m.supportedEffortLevels ?? []) : [] })),
       commands: r.commands.map((c) => ({ name: c.name, description: c.description })),
       // never the address or the organization: only the plan, to say what the agents use
       account: { plan: r.account.subscriptionType ?? null, provider: r.account.apiProvider ?? null, apiKey: !!r.account.apiKeySource && r.account.apiKeySource !== 'none' },
@@ -406,7 +411,7 @@ const methods: Record<string, (p: Json) => unknown> = {
     return true;
   },
   'session.open': (p) => {
-    const setup: Setup = { dir: p.dir, model: p.model || undefined, effort: p.effort || undefined, mode: p.mode || undefined, mcp: p.mcp || undefined };
+    const setup: Setup = { dir: p.dir, model: p.model || undefined, effort: p.effort || undefined, mode: p.mode || undefined, mcp: p.mcp || undefined, title: p.title || undefined };
     if (!sessions.has(p.session)) sessions.set(p.session, new Session(p.session, p.uuid, setup));
     return true;
   },
@@ -432,7 +437,13 @@ const methods: Record<string, (p: Json) => unknown> = {
     sessions.delete(p.session);
     return true;
   },
-  'session.messages': async (p) => stored(await getSessionMessages(p.uuid, { dir: p.dir }), p.session),
+  // a session's conversation, or that of one of its subagents (`tool`: the call that launched it)
+  'session.messages': async (p) => {
+    const all = await getSessionMessages(p.uuid, { dir: p.dir });
+    if (!p.tool) return { messages: stored(all, p.session), used: contextUsed(all) };
+    const agent = agentIdOf(all, p.tool);
+    return { messages: agent ? stored(await getSubagentMessages(p.uuid, agent, { dir: p.dir }), p.session, true) : [], used: 0 };
+  },
   'session.info': async (p) => (await getSessionInfo(p.uuid)) ?? null,
   'session.rename': async (p) => (await renameSession(p.uuid, p.title, { dir: p.dir }), true),
   'session.archive': async (p) => (await (p.archived ? archiveSession : unarchiveSession)(p.uuid), true),

@@ -30,6 +30,7 @@ export class Translator {
   private streamed = new Set<string>();
   private tools = new Set<string>();
   private jobs = new Map<string, Json>();
+  private files = new Map<string, string>();
   private lastCost = 0;
 
   constructor(
@@ -47,7 +48,7 @@ export class Translator {
   }
 
   outputFile(id: string): string | undefined {
-    return this.jobs.get(id)?.file;
+    return this.files.get(id);
   }
 
   /** the process is gone: what it was running went with it */
@@ -135,6 +136,9 @@ export class Translator {
     for (const c of content as Json[]) {
       if (c.type !== 'tool_result') continue;
       const parts = toolContent(c.content);
+      // where a command left running writes what it prints
+      const bg = /with ID: (\S+?)\. Output is being written to: (.+?\.output)/.exec(parts[0]?.text ?? '');
+      if (bg) this.files.set(bg[1], bg[2]);
       const message = parts.map((p) => p.text ?? '').join('\n');
       this.emit(c.is_error ? 'session.tool.failed' : 'session.tool.success', { sessionID, id: c.tool_use_id, content: parts, ...(c.is_error ? { error: { message } } : {}) });
     }
@@ -187,7 +191,7 @@ export class Translator {
       this.finish(job, p.status, p.end_time);
       this.tellJob(job);
     } else if (m.subtype === 'task_notification') {
-      if (m.output_file) job.file = m.output_file;
+      if (m.output_file) this.files.set(m.task_id, m.output_file);
       this.finish(job, m.status);
       this.tellJob(job);
     }
@@ -204,11 +208,11 @@ export class Translator {
 const INTERNAL = /^\s*<(local-command-|command-(name|message|args)>|system-reminder>|task-notification>|bash-(input|stdout|stderr)>)/;
 
 /** A session's stored messages in the shape of opencode's, for Timeline::from_messages */
-export function stored(messages: SessionMessage[], session: string): Json[] {
+export function stored(messages: SessionMessage[], session: string, subagent = false): Json[] {
   const out: Json[] = [];
   const calls = new Map<string, Json>();
   for (const m of messages as (SessionMessage & { timestamp?: string; isMeta?: boolean })[]) {
-    if (m.parent_tool_use_id) continue;
+    if (m.parent_tool_use_id && !subagent) continue;
     const msg = m.message as Json | undefined;
     const created = m.timestamp ? Date.parse(m.timestamp) : undefined;
     const time = created ? { created } : {};
@@ -244,4 +248,23 @@ export function stored(messages: SessionMessage[], session: string): Json[] {
   // an answered call keeps no trace of the error it started with
   for (const c of calls.values()) if (c.state.status === 'completed') delete c.state.error;
   return out;
+}
+
+/** How much of the context the last answer used, as its request counted it */
+export function contextUsed(messages: SessionMessage[]): number {
+  for (const m of [...messages].reverse()) {
+    const u = m.type === 'assistant' && !m.parent_tool_use_id ? (m.message as Json)?.usage : undefined;
+    if (u) return (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.output_tokens ?? 0);
+  }
+  return 0;
+}
+
+/** The id Claude Code gave the subagent a tool call launched: its result names it */
+export function agentIdOf(messages: SessionMessage[], toolUse: string): string | undefined {
+  for (const m of messages) {
+    const content = (m.message as Json)?.content;
+    if (m.type !== 'user' || !Array.isArray(content)) continue;
+    const r = content.find((c: Json) => c.type === 'tool_result' && c.tool_use_id === toolUse);
+    if (r) return /agentId: (\w+)/.exec(toolContent(r.content).map((p) => p.text ?? '').join('\n'))?.[1];
+  }
 }

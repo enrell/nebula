@@ -8,37 +8,43 @@ default:
 # --- The desktop app (app/: Tauri 2, a Rust core around opencode, Svelte UI). Needs bun and Rust; the window needs
 # WebKitGTK 4.1 on Linux (webkit2gtk-4.1) and WebView2 on Windows.
 
+# The bridge to Claude Code (app/claude), which nebula-core carries inside itself: every recipe that builds it runs this
+claude-bridge:
+    cd app/claude && bun install --frozen-lockfile --ignore-scripts && bun run build
+
 # The UI in your browser against a throw-away core: `just app-dev ~/cases/lume` (opencode from PATH, its own state)
-app-dev WORKSPACE="":
+app-dev WORKSPACE="": claude-bridge
     cd app && bun install --frozen-lockfile && bun run build && cargo build -p nebula-core
     cd app && NEBULA_CONFIG_DIR=$(mktemp -d) ./target/debug/nebula-core serve --ui dist {{ if WORKSPACE != "" { "--workspace " + WORKSPACE } else { "" } }}
 
 # The desktop window, with the UI reloading from Vite
-app-window:
+app-window: claude-bridge
     cd app && bun install --frozen-lockfile && bunx tauri dev
 
 # The desktop app's release build and bundles (app/target/release/bundle)
-app-build:
+app-build: claude-bridge
     cd app && bun install --frozen-lockfile && bunx tauri build
 
-# The app's checks: core unit tests, UI unit tests, type check, then the whole UI end to end (fake opencode)
-app-test:
+# The app's checks: the Claude bridge, core and UI unit tests, type check, then the core with both engines and the
+# whole UI end to end (fake opencode, fake Claude Code)
+app-test: claude-bridge
     cd app && bun install --frozen-lockfile && cargo test -p nebula-core && bun run test && bun run check
-    cd app && bun run build && cargo build -p nebula-core && bunx playwright test app
+    cd app/claude && bun run check && bun test
+    cd app && bun run build && cargo build -p nebula-core && bun test tests/claude.test.ts --timeout 20000 && bunx playwright test app
 
 # The Linux desktop app itself (WebKitGTK) end to end, on a headless sway: nothing opens on your screen
-app-desktop-test:
+app-desktop-test: claude-bridge
     cd app && bun run build && cargo build --release -p nebula-app --features tauri/custom-protocol && bun tests/desktop/webkit.ts
 
 # The Windows app cross-compiled in a container with cargo-xwin (IMAGE: an image with Rust, cargo-xwin and clang, such
 # as a local winbuild image): app/target/xwin/x86_64-pc-windows-msvc/release/nebula.exe
-app-windows IMAGE="winbuild:local":
+app-windows IMAGE="winbuild:local": claude-bridge
     cd app && bun run build && mkdir -p target/xwin-registry
     docker run --rm -v "{{justfile_directory()}}/app":/work/app -v "{{justfile_directory()}}/app/target/xwin-registry":/home/builder/.cargo/registry -w /work/app -e CARGO_TARGET_DIR=/work/app/target/xwin {{IMAGE}} cargo xwin build --release --target x86_64-pc-windows-msvc -p nebula-app --features tauri/custom-protocol
 
 # nebula-core on a Linux machine you reach over SSH, in its ~/.local/bin, so the desktop app (on Windows, say) can open
 # workspaces there: just app-remote-install vostro
-app-remote-install HOST:
+app-remote-install HOST: claude-bridge
     cd app && cargo build --release -p nebula-core
     ssh {{HOST}} 'mkdir -p ~/.local/bin'
     scp app/target/release/nebula-core {{HOST}}:.local/bin/nebula-core.new
@@ -55,7 +61,7 @@ app-bench:
     cd app && cargo test --release -p nebula-core --test bench -- --ignored --nocapture
 
 # Screenshots of every screen (light theme included) into DIR
-app-shots DIR="/tmp/nebula-shots":
+app-shots DIR="/tmp/nebula-shots": claude-bridge
     cd app && bun run build && cargo build -p nebula-core && SHOTS={{DIR}} bunx playwright test shots
 
 # --- nebula-fx (src/, C++): the forensic engine the app runs. Needs CMake and Qt >= 6.5 (Core, Network, Qml).

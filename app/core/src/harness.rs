@@ -1,7 +1,10 @@
 //! The harness: one workspace open at a time, its opencode server, and nebula's agents in it. The UI calls methods
 //! (`Hub::call`) and receives events (`Hub::subscribe`); the agents reach it through the MCP tools (`mcp::Host`).
 
+mod claude_agents;
+
 use crate::catalog::Catalog;
+use crate::claude;
 use crate::opencode::{Client, Launch, ModelRef, Server};
 use crate::playbooks::{self, Playbook};
 use crate::state::{Agent, Live, PlaybookRun, Settings, Step, WorkspaceState, MAX_AGENTS};
@@ -27,6 +30,14 @@ const SUMMARY_EVERY_MS: f64 = 50_000.0;
 
 pub const AGENT_INSTRUCTIONS: &str = "You are one of the agents of nebula, the examiner's workspace; several agents may work in it at once, each on its own goal. Keep the examiner informed without being asked: call nebula_live when you start an attempt (state trying) and when it ends (ok, failed or blocked), one short concrete line each. Record what stays true for the case with nebula_catalog_put: credentials and cookies the tests use, tokens, protections, cryptography, routes in the app's order, requests worth keeping, hypotheses and their state, measurements. Before you start on something, read nebula_catalog and nebula_agents so you do not repeat another agent's work.";
 
+fn goal_instructions(goal: &str) -> String {
+    format!("Your goal in this workspace, set by the examiner: {goal}")
+}
+
+fn side_instructions(letter: &str, name: &str) -> String {
+    format!("You are a side chat about the work of agent {letter} ({name}) in this workspace. The examiner asks you about it; each question comes with that agent's current context. Answer from that context and the workspace's files; do not change files, run commands that change anything, or message the agent.")
+}
+
 fn now_ms() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0)
 }
@@ -50,6 +61,8 @@ struct Ws {
     children: HashMap<String, Sub>,
     /// work the agents left running in the background (shell commands, mostly), by job id, with its agent as "root"
     jobs: HashMap<String, Value>,
+    /// how full a session's context is, as last told
+    contexts: HashMap<String, Value>,
 }
 
 /// A subagent: a child session an agent (or another subagent) launched with opencode's subagent tool
@@ -69,6 +82,9 @@ struct Sub {
     /// a side chat, not a subagent: not listed with them
     #[serde(skip)]
     side: bool,
+    /// Claude Code's name for the task it runs as, to stop it
+    #[serde(skip)]
+    task: String,
 }
 
 impl Sub {
@@ -85,6 +101,7 @@ impl Sub {
             started: info.pointer("/time/created").and_then(Value::as_f64).unwrap_or_else(now_ms),
             completed: info.pointer("/time/idle").and_then(Value::as_f64),
             side: false,
+            task: String::new(),
         }
     }
 }
@@ -149,6 +166,8 @@ struct Inner {
     /// a workspace whose opencode ended, to open again (restart_loop)
     restart: Mutex<Option<PathBuf>>,
     restart_wake: tokio::sync::Notify,
+    claude: tokio::sync::Mutex<Option<Arc<claude::Bridge>>>,
+    claude_state: Mutex<claude_agents::ClaudeState>,
 }
 
 #[derive(Clone)]
@@ -169,6 +188,8 @@ impl Hub {
             terms: crate::term::Terms::default(),
             restart: Mutex::new(None),
             restart_wake: tokio::sync::Notify::new(),
+            claude: tokio::sync::Mutex::new(None),
+            claude_state: Mutex::new(claude_agents::ClaudeState::load()),
         }))
     }
 
@@ -209,6 +230,8 @@ impl Hub {
         let mut v = serde_json::to_value(a).unwrap_or_default();
         v["activity"] = serde_json::to_value(ws.activity.get(&a.session).cloned().unwrap_or_else(Activity::idle)).unwrap_or_default();
         v["model"] = ws.sessions.get(&a.session).and_then(|s| s.get("model").cloned()).unwrap_or(Value::Null);
+        v["engine"] = json!(if claude::is(&a.session) { claude::PROVIDER } else { "opencode" });
+        v["context"] = ws.contexts.get(&a.session).cloned().unwrap_or(Value::Null);
         v["subagents"] = Value::Array(ws.subagents_of(&a.session));
         let mut jobs: Vec<Value> = ws.jobs.values().filter(|j| j["root"] == json!(a.session)).cloned().collect();
         jobs.sort_by(|x, y| x.pointer("/time/started").and_then(Value::as_f64).unwrap_or(0.0).total_cmp(&y.pointer("/time/started").and_then(Value::as_f64).unwrap_or(0.0)));
@@ -237,6 +260,10 @@ impl Hub {
 
     fn snapshot(&self) -> Value {
         let settings = self.0.settings.lock().clone();
+        let (claude, claude_models) = {
+            let st = self.0.claude_state.lock();
+            (st.view(), st.model_views())
+        };
         let g = self.0.ws.lock();
         let ws = g.as_ref().map(|ws| {
             let agents: Vec<Value> = ws.state.agents.iter().filter(|a| !a.archived).map(|a| Self::agent_view(ws, a)).collect();
@@ -254,26 +281,42 @@ impl Hub {
                     "id": m.get("modelID").or_else(|| m.get("id")), "providerID": m.get("providerID"), "name": m.get("name"),
                     "free": m.get("cost").and_then(Value::as_array).is_some_and(|c| c.iter().all(|t| t.get("input").and_then(Value::as_f64) == Some(0.0) && t.get("output").and_then(Value::as_f64) == Some(0.0))),
                     "context": m.pointer("/limit/context"),
+                    "output": m.pointer("/limit/output"),
                     // whether it reads images, and its efforts (opencode's variants: low, high, max…)
                     // null when the model does not say: nebula then lets the image go and opencode decides
                     "image": m.pointer("/capabilities/input").and_then(Value::as_array).map(|i| i.iter().any(|x| x == "image")),
                     "variants": m.get("variants").and_then(Value::as_array).map(|v| v.iter().filter_map(|x| x.get("id").cloned()).collect::<Vec<_>>()).unwrap_or_default(),
-                })).collect::<Vec<_>>(),
+                })).chain(claude_models).collect::<Vec<_>>(),
                 "defaultModel": ws.default_model,
             })
         });
-        json!({"settings": settings, "workspace": ws, "version": env!("CARGO_PKG_VERSION"), "palette": PALETTE})
+        json!({"settings": settings, "workspace": ws, "claude": claude, "version": env!("CARGO_PKG_VERSION"), "palette": PALETTE})
     }
 
     /// One method the UI calls
     pub async fn call(&self, method: &str, p: Value) -> Result<Value> {
         let s = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+        if let Some(r) = self.claude_call(method, &p).await {
+            return r;
+        }
         match method {
             "app.snapshot" => Ok(self.snapshot()),
             "settings.set" => {
                 let next: Settings = serde_json::from_value(p.get("settings").cloned().unwrap_or_default()).context("settings")?;
+                if !claude::MODES.contains(&next.claude.mode.as_str()) {
+                    bail!("unknown mode {:?}", next.claude.mode);
+                }
                 next.save()?;
-                *self.0.settings.lock() = next;
+                let was = std::mem::replace(&mut *self.0.settings.lock(), next.clone());
+                if was.claude.enabled != next.claude.enabled || was.claude.command != next.claude.command {
+                    self.stop_claude().await;
+                    let hub = self.clone();
+                    tokio::spawn(async move { hub.claude_lists().await });
+                } else if was.claude.agents != next.claude.agents {
+                    if let Ok(b) = self.claude().await {
+                        let _ = b.call("limit", json!({"agents": next.claude.agents})).await;
+                    }
+                }
                 Ok(self.snapshot())
             }
             "workspace.open" => {
@@ -394,8 +437,12 @@ impl Hub {
             // what a background shell command printed: from `cursor` on, or its last `tail` bytes
             "job.output" => {
                 let dir = self.ws_dir()?;
-                let c = self.client()?;
                 let shell = s("shell");
+                let root = self.with_ws(|ws| Ok(ws.jobs.values().find(|j| j["shellID"] == json!(shell)).and_then(|j| j["root"].as_str().map(str::to_string)).unwrap_or_default()))?;
+                if claude::is(&root) {
+                    return self.claude_output(&root, &shell, &p).await;
+                }
+                let c = self.client()?;
                 let cursor = match p.get("cursor").and_then(Value::as_u64) {
                     Some(at) => at,
                     None => {
@@ -410,6 +457,25 @@ impl Hub {
                 let dir = self.ws_dir()?;
                 let list = self.client()?.commands(&dir).await?;
                 Ok(json!(list.iter().map(|c| json!({"name": c.get("name"), "description": c.get("description")})).collect::<Vec<_>>()))
+            }
+            // how full an agent's context is, and what fills it
+            "agent.context" => {
+                let session = s("session");
+                let c = self.client()?.context(&session).await?;
+                self.with_ws(|ws| {
+                    ws.contexts.insert(session, c.clone());
+                    Ok(())
+                })?;
+                Ok(c)
+            }
+            // the conversation so far replaced by a summary of it
+            "agent.compact" => {
+                self.client()?.compact(&s("session")).await?;
+                Ok(json!(true))
+            }
+            "claude.refresh" => {
+                self.claude_lists().await;
+                Ok(self.snapshot())
             }
             // opencode's sessions that are not agents here yet, to resume one: this folder's, or all of them
             "sessions.browse" => {
@@ -439,10 +505,9 @@ impl Hub {
                     Ok(())
                 })?;
                 let (goal, title) = self.with_ws(|ws| Ok(ws.state.agent(&session).map(|a| (a.goal.clone(), format!("{} · {}", a.letter, a.name))).unwrap_or_default()))?;
-                let c = self.client()?;
-                let _ = c.rename(&session, &title).await;
+                let _ = self.rename(&session, &title).await;
                 if !goal.is_empty() {
-                    let _ = c.set_instruction(&session, "nebula-goal", &format!("Your goal in this workspace, set by the examiner: {goal}")).await;
+                    let _ = self.instruct(&session, "nebula-goal", &goal_instructions(&goal), "nebula").await;
                 }
                 self.emit_agent(&session);
                 Ok(json!(true))
@@ -465,7 +530,12 @@ impl Hub {
                     self.emit_agent(&session);
                     return Ok(json!(true));
                 }
-                let _ = self.client()?.interrupt(&session).await;
+                if claude::is(&session) {
+                    let _ = self.claude_interrupt(&session).await;
+                    self.claude_close(&session).await;
+                } else {
+                    let _ = self.client()?.interrupt(&session).await;
+                }
                 self.emit("agent.removed", json!({"session": session}));
                 Ok(json!(true))
             }
@@ -655,6 +725,10 @@ impl Hub {
         // agents whose session is gone (deleted in opencode) are archived
         let mut sessions = HashMap::new();
         for a in state.agents.iter_mut().filter(|a| !a.archived) {
+            if claude::is(&a.session) {
+                sessions.insert(a.session.clone(), json!({"model": a.model}));
+                continue;
+            }
             match client.session(&a.session).await {
                 Ok(info) => {
                     sessions.insert(a.session.clone(), info);
@@ -719,6 +793,7 @@ impl Hub {
             status: "running".into(),
             children,
             jobs: HashMap::new(),
+            contexts: HashMap::new(),
         });
         *self.0.client.lock() = Some(client.clone());
         *self.0.server.lock().await = Some(server);
@@ -748,6 +823,8 @@ impl Hub {
         }
         let hub = self.clone();
         tokio::spawn(async move { hub.event_loop(client, generation).await });
+        let hub = self.clone();
+        tokio::spawn(async move { hub.claude_lists().await });
         self.emit("workspace", json!({"snapshot": self.snapshot()}));
         Ok(())
     }
@@ -755,6 +832,7 @@ impl Hub {
     pub async fn close(&self) {
         self.0.generation.fetch_add(1, Ordering::SeqCst);
         self.0.terms.close_all();
+        self.stop_claude().await;
         if let Some(ws) = self.0.ws.lock().take() {
             Self::save_state(&ws);
         }
@@ -767,6 +845,9 @@ impl Hub {
     async fn ensure_timeline(&self, session: &str) -> Result<()> {
         if self.with_ws(|ws| Ok(ws.timelines.contains_key(session)))? {
             return Ok(());
+        }
+        if claude::is(session) {
+            return self.claude_timeline(session).await;
         }
         let c = self.client()?;
         let msgs = c.messages(session).await?;
@@ -791,9 +872,9 @@ impl Hub {
             }
             if !first {
                 // events were missed while the stream was down: the timelines start again from the stored messages
-                let sessions: Vec<String> = self.with_ws(|ws| Ok(ws.timelines.keys().cloned().collect())).unwrap_or_default();
+                let sessions: Vec<String> = self.with_ws(|ws| Ok(ws.timelines.keys().filter(|s| !claude::is(s)).cloned().collect())).unwrap_or_default();
                 let _ = self.with_ws(|ws| {
-                    ws.timelines.clear();
+                    ws.timelines.retain(|s, _| claude::is(s));
                     Ok(())
                 });
                 for s in sessions {
@@ -905,7 +986,10 @@ impl Hub {
                 }
                 return;
             }
-            let changes = ws.timelines.get_mut(&session).map(|t| t.apply(ev)).unwrap_or_default();
+            let mut changes = ws.timelines.get_mut(&session).map(|t| t.apply(ev)).unwrap_or_default();
+            if ty == "session.execution.started" && claude::is(&session) {
+                changes.extend(ws.timelines.get_mut(&session).map(|t| t.deliver_all()).unwrap_or_default());
+            }
             let act = ws.activity.entry(session.clone()).or_insert_with(Activity::idle).apply(ev);
             if ty == "session.model.selected" {
                 if let Some(m) = ev.pointer("/data/model") {
@@ -922,6 +1006,12 @@ impl Hub {
         }
         if activity_changed || ty == "session.model.selected" {
             self.emit_agent(&session);
+        }
+        if claude::is(&session) {
+            if matches!(ty, "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted") {
+                self.claude_summary(&session);
+            }
+            return;
         }
         match ty {
             "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted" => self.schedule_summary(&session, 1500),
@@ -959,6 +1049,9 @@ impl Hub {
         let st = |k: &str| info.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
         let sub = ws.children.entry(id.to_string()).or_insert_with(|| Sub::from_session(&json!({"id": id}), parent));
         sub.parent = parent.to_string();
+        if claude::is(id) {
+            sub.task = info.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+        }
         for (field, key) in [(&mut sub.title, "title"), (&mut sub.agent, "agent"), (&mut sub.description, "description"), (&mut sub.status, "status")] {
             let v = st(key);
             if !v.is_empty() {
@@ -1016,8 +1109,8 @@ impl Hub {
         let generation = self.0.generation.load(Ordering::SeqCst);
         // what was running before asking: anything newer is not in the answers yet, and is left alone
         let Ok((dir, shown, subs)) = self.with_ws(|ws| {
-            let shown: HashMap<String, Value> = ws.jobs.iter().filter(|(_, j)| j["status"] == "running").map(|(k, j)| (k.clone(), j.clone())).collect();
-            let subs: Vec<String> = ws.children.values().filter(|s| !s.side && s.status == "running").map(|s| s.session.clone()).collect();
+            let shown: HashMap<String, Value> = ws.jobs.iter().filter(|(_, j)| j["status"] == "running" && !j["root"].as_str().is_some_and(claude::is)).map(|(k, j)| (k.clone(), j.clone())).collect();
+            let subs: Vec<String> = ws.children.values().filter(|s| !s.side && s.status == "running" && !claude::is(&s.session)).map(|s| s.session.clone()).collect();
             Ok((ws.dir.clone(), shown, subs))
         }) else {
             return;
@@ -1101,6 +1194,10 @@ impl Hub {
     /// Stops a background job, and answers how it ended: `{status}`, "ended" when there was nothing left to stop.
     /// opencode answers a cancel the same whether it stopped something or not, so the job is looked at afterwards.
     async fn stop_job(&self, id: &str) -> Result<Value> {
+        let root = self.with_ws(|ws| Ok(ws.jobs.get(id).and_then(|j| j["root"].as_str().map(str::to_string)).unwrap_or_default()))?;
+        if claude::is(&root) {
+            return self.claude_stop_job(&root, id).await;
+        }
         let c = self.client()?;
         let status = || self.with_ws(|ws| Ok(ws.jobs.get(id).cloned())).ok().flatten();
         // the state first: a job that already ended is not reported as stopped
@@ -1193,6 +1290,18 @@ impl Hub {
             let a = ws.state.agent(agent).ok_or_else(|| anyhow!("no agent {agent}"))?;
             Ok((ws.dir.clone(), a.side.clone(), a.letter.clone(), a.name.clone()))
         })?;
+        if claude::is(agent) {
+            let side = existing.unwrap_or_else(claude::new_session);
+            self.with_ws(|ws| {
+                if let Some(a) = ws.state.agent_mut(agent) {
+                    a.side = Some(side.clone());
+                }
+                Self::save_state(ws);
+                Ok(())
+            })?;
+            self.register_side(agent, &side);
+            return Ok(json!({"session": side}));
+        }
         let c = self.client()?;
         if let Some(side) = existing {
             if c.session(&side).await.is_ok() {
@@ -1205,7 +1314,7 @@ impl Hub {
         let info = c.create_session(&dir, model.as_ref(), json!({"nebula": {"side": agent}})).await?;
         let side = info.get("id").and_then(Value::as_str).ok_or_else(|| anyhow!("opencode returned no session id"))?.to_string();
         let _ = c.rename(&side, &format!("{letter} · side chat")).await;
-        let how = format!("You are a side chat about the work of agent {letter} ({name}) in this workspace. The examiner asks you about it; each question comes with that agent's current context. Answer from that context and the workspace's files; do not change files, run commands that change anything, or message the agent.");
+        let how = side_instructions(&letter, &name);
         if c.set_instruction(&side, "nebula-side", &how).await.is_err() {
             let _ = c.synthetic(&side, &how, "nebula").await;
         }
@@ -1232,6 +1341,7 @@ impl Hub {
                 started: now_ms(),
                 completed: None,
                 side: true,
+                task: String::new(),
             });
             ws.activity.entry(side.to_string()).or_insert_with(Activity::idle);
             Ok(())
@@ -1297,10 +1407,12 @@ impl Hub {
             crate::cli::run("ssh", &["-V"], None, 5),
         );
         let opencode = crate::opencode::resolve_program("opencode");
+        let claude = self.0.claude_state.lock().view();
         json!({
             "gh": status(gh),
             "glab": status(glab),
             "ssh": status(ssh),
+            "claude": {"installed": claude["status"] != "failed", "ok": claude["status"] == "ready", "detail": claude["error"].as_str().or(claude["plan"].as_str()).unwrap_or_default()},
             "opencode": {"installed": opencode.is_absolute() && opencode.is_file(), "ok": opencode.is_absolute(), "detail": opencode.to_string_lossy()},
         })
     }
@@ -1359,6 +1471,10 @@ impl Hub {
     }
 
     async fn summarize(&self, session: &str) -> Result<()> {
+        if claude::is(session) {
+            self.claude_summary(session);
+            return Ok(());
+        }
         self.0.summaries.lock().1.insert(session.to_string(), now_ms());
         let answer = self.client()?.generate(session, summary::PROMPT).await?;
         let Some(summary::Summary { doing, live, title }) = summary::parse(&answer) else { bail!("the model's answer had no summary") };
@@ -1418,30 +1534,42 @@ impl Hub {
             Some(ModelRef { id: id.into(), provider_id: d.get("providerID").and_then(Value::as_str)?.into(), variant: None })
         });
         let model = match model {
-            Some(mut m) if m.variant.is_none() => {
+            // an effort is one of the model's own: Claude agents take theirs only when the examiner names it
+            Some(mut m) if m.variant.is_none() && m.provider_id != claude::PROVIDER => {
                 let v = self.0.settings.lock().default_variant.clone();
                 m.variant = (!v.is_empty()).then_some(v);
                 Some(m)
             }
             m => m,
         };
-        let c = self.client()?;
-        let info = c.create_session(&dir, model.as_ref(), json!({"nebula": {"letter": letter, "name": name}})).await?;
+        let on_claude = model.as_ref().is_some_and(|m| m.provider_id == claude::PROVIDER);
+        let mode = p.get("mode").and_then(Value::as_str).filter(|m| claude::MODES.contains(m)).map(str::to_string).unwrap_or_else(|| self.0.settings.lock().claude.mode.clone());
+        if on_claude {
+            // refused here, not at its first message: Claude Code missing or turned off
+            self.claude().await?;
+        }
+        let info = if on_claude {
+            json!({"id": claude::new_session(), "model": model})
+        } else {
+            self.client()?.create_session(&dir, model.as_ref(), json!({"nebula": {"letter": letter, "name": name}})).await?
+        };
         let session = info.get("id").and_then(Value::as_str).ok_or_else(|| anyhow!("opencode returned no session id"))?.to_string();
         let auto_name = name.is_empty();
         let name = if auto_name { format!("Agent {letter}") } else { name };
-        let _ = c.rename(&session, &format!("{letter} · {name}")).await;
         // nebula's instructions, then the examiner's goal: as session instructions where the server has them, else as context
+        // (a Claude agent is told all of it when its Claude Code starts)
         let mut how = vec![("nebula", AGENT_INSTRUCTIONS.to_string())];
         if !goal.is_empty() {
-            how.push(("nebula-goal", format!("Your goal in this workspace, set by the examiner: {goal}")));
+            how.push(("nebula-goal", goal_instructions(&goal)));
         }
-        for (key, text) in &how {
-            if c.set_instruction(&session, key, text).await.is_err() {
-                let _ = c.synthetic(&session, text, "nebula").await;
+        if !on_claude {
+            let _ = self.rename(&session, &format!("{letter} · {name}")).await;
+            for (key, text) in &how {
+                let _ = self.instruct(&session, key, text, "nebula").await;
             }
         }
-        let agent = Agent { session: session.clone(), letter, name, goal, color, auto_name, created: now_ms(), ..Default::default() };
+        let (model, mode) = if on_claude { (model, mode) } else { (None, String::new()) };
+        let agent = Agent { session: session.clone(), letter, name, goal, color, auto_name, model, mode, created: now_ms(), ..Default::default() };
         self.with_ws(|ws| {
             ws.state.agents.push(agent);
             ws.sessions.insert(session.clone(), info);
@@ -1462,7 +1590,29 @@ impl Hub {
         Ok(json!({"session": session}))
     }
 
+    /// A session's title, where its engine lists it
+    async fn rename(&self, session: &str, title: &str) -> Result<()> {
+        if claude::is(session) {
+            return self.claude_rename(session, title).await;
+        }
+        self.client()?.rename(session, title).await
+    }
+
+    /// Something the agent knows from now on: an instruction of its session, or context where the server has none
+    async fn instruct(&self, session: &str, key: &str, text: &str, what: &str) -> Result<()> {
+        if claude::is(session) {
+            return self.claude_instruct(session, key, text).await;
+        }
+        let c = self.client()?;
+        if c.set_instruction(session, key, text).await.is_err() {
+            c.synthetic(session, text, what).await?;
+        }
+        Ok(())
+    }
+
     async fn browse_sessions(&self, all: bool, query: &str, archived: bool, limit: usize) -> Result<Value> {
+        // both engines' sessions, newest first; one engine that cannot answer does not hide the other's
+        let on_claude = if self.0.settings.lock().claude.enabled { self.claude_sessions(all, query, archived, limit.clamp(1, 500)).await.unwrap_or_default() } else { vec![] };
         let c = self.client()?;
         let dir = self.ws_dir()?;
         let list = c.root_sessions((!all).then_some(dir.as_path()), query, archived, limit.clamp(1, 500)).await?;
@@ -1473,7 +1623,7 @@ impl Hub {
             ))
         })?;
         let here = dir.to_string_lossy().to_string();
-        let out: Vec<Value> = list
+        let mut out: Vec<Value> = list
             .iter()
             .filter_map(|s| {
                 let id = s.get("id")?.as_str()?;
@@ -1494,6 +1644,9 @@ impl Hub {
                 }))
             })
             .collect();
+        out.extend(on_claude);
+        out.sort_by(|a, b| b["updated"].as_f64().unwrap_or(0.0).total_cmp(&a["updated"].as_f64().unwrap_or(0.0)));
+        out.truncate(limit);
         Ok(json!(out))
     }
 
@@ -1621,7 +1774,7 @@ impl Hub {
         if text.trim().is_empty() && command.is_none() && files.is_empty() {
             bail!("the message is empty");
         }
-        let c = self.client()?;
+        let on_claude = claude::is(&session);
         let said = match &command {
             Some(name) => format!("/{name} {text}").trim().to_string(),
             None if text.trim().is_empty() => files.iter().filter_map(|f| f.get("name").and_then(Value::as_str)).collect::<Vec<_>>().join(", "),
@@ -1651,13 +1804,32 @@ impl Hub {
                 continue;
             }
             let (ctx, desc) = self.context_of(from)?;
+            if on_claude {
+                self.claude_note(&session, &ctx, &desc).await?;
+                continue;
+            }
+            let c = self.client()?;
             added.push(c.synthetic(&session, &ctx, &desc).await?);
         }
         if p.get("catalog").and_then(Value::as_bool).unwrap_or(false) {
             let cat = self.with_ws(|ws| Ok(ws.catalog.as_text(None)))?;
-            added.push(c.synthetic(&session, &format!("The case catalog, shared by the examiner:\n{cat}"), "the case catalog").await?);
+            let cat = format!("The case catalog, shared by the examiner:\n{cat}");
+            if on_claude {
+                self.claude_note(&session, &cat, "the case catalog").await?;
+            } else {
+                added.push(self.client()?.synthetic(&session, &cat, "the case catalog").await?);
+            }
         }
         let skills: Vec<String> = p.get("skills").and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+        if on_claude {
+            let text = match &command {
+                Some(_) => said.clone(),
+                None if skills.is_empty() => text,
+                None => format!("Use these skills for this: {}.\n\n{text}", skills.join(", ")),
+            };
+            return self.claude_send(&session, &text, &files, &said).await;
+        }
+        let c = self.client()?;
         if let Some(name) = &command {
             // the conversation shows the message the command expands to, when the server stores it
             c.command(&session, name, &text, &files).await?;
@@ -1719,11 +1891,7 @@ impl Hub {
 
     async fn start_playbook(&self, session: &str, id: &str) -> Result<Value> {
         let pb = self.with_ws(|ws| ws.playbooks.iter().find(|p| p.id == id).cloned().ok_or_else(|| anyhow!("no playbook {id}")))?;
-        let c = self.client()?;
-        let text = playbooks::instructions(&pb);
-        if c.set_instruction(session, "nebula-playbook", &text).await.is_err() {
-            c.synthetic(session, &text, &format!("playbook {}", pb.name)).await?;
-        }
+        self.instruct(session, "nebula-playbook", &playbooks::instructions(&pb), &format!("playbook {}", pb.name)).await?;
         self.with_ws(|ws| {
             let a = ws.state.agent_mut(session).ok_or_else(|| anyhow!("no agent {session}"))?;
             a.playbook = Some(PlaybookRun { id: pb.id.clone(), name: pb.name.clone(), steps: pb.steps.iter().map(|t| Step { text: t.clone(), state: "todo".into(), note: String::new() }).collect(), started: now_ms() });

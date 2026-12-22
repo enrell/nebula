@@ -183,7 +183,7 @@ test('interrupted, failed, and one more agent than may work at once waits its tu
 });
 
 test('a session is read back and resumed by another process', async () => {
-  const back = await call('session.messages', { session: 'cc1', uuid: uuid(1), dir });
+  const { messages: back } = await call('session.messages', { session: 'cc1', uuid: uuid(1), dir });
   expect(back[0]).toMatchObject({ type: 'user', text: 'hello there' });
   const read = back.find((m: Json) => m.type === 'assistant').content[0];
   expect(read).toMatchObject({ type: 'tool', name: 'Read', state: { status: 'completed' } });

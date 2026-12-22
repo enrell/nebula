@@ -424,6 +424,24 @@ impl Client {
         Ok(v.as_array().cloned().unwrap_or_default())
     }
 
+    /// How full the session's context is, in the shape the UI shows for both engines
+    pub async fn context(&self, id: &str) -> Result<Value> {
+        let v = Self::data(self.get(&format!("/api/experimental/session/{id}/context/usage")).await?);
+        let total = v.get("estimatedTotal").and_then(Value::as_f64).unwrap_or(0.0);
+        let max = v.pointer("/window/limit").and_then(Value::as_f64).filter(|m| *m > 0.0);
+        let buckets = v.get("buckets").and_then(Value::as_array).cloned().unwrap_or_default();
+        let part = |b: &Value, keys: &[&str]| keys.iter().find_map(|k| b.get(*k)).cloned().unwrap_or(Value::Null);
+        Ok(json!({
+            "total": total, "max": max, "percentage": max.map(|m| total * 100.0 / m),
+            "categories": buckets.iter().map(|b| json!({"name": part(b, &["label", "name", "kind", "type", "id"]), "tokens": part(b, &["tokens", "estimatedTokens", "estimated", "total"]), "kind": "used"})).collect::<Vec<_>>(),
+        }))
+    }
+
+    pub async fn compact(&self, id: &str) -> Result<()> {
+        self.post(&format!("/api/session/{id}/compact"), &json!({})).await?;
+        Ok(())
+    }
+
     pub async fn skills(&self, dir: &Path) -> Result<Vec<Value>> {
         let v = Self::data(self.get(&format!("/api/skill?directory={}", enc(&dir.to_string_lossy()))).await?);
         Ok(v.as_array().cloned().unwrap_or_default())
