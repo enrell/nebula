@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { fly } from 'svelte/transition';
+  import { fly } from '../../lib/motion';
   import { cubicOut } from 'svelte/easing';
   import { app } from '../../lib/app.svelte';
   import type { Agent, Permission } from '../../lib/types';

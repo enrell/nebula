@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { fly } from 'svelte/transition';
+  import { focusHere } from '../../lib/focus';
+  import { fly } from '../../lib/motion';
   import { cubicOut } from 'svelte/easing';
   import { app } from '../../lib/app.svelte';
   import type { Agent } from '../../lib/types';
@@ -9,7 +10,7 @@
   import ModePicker from './ModePicker.svelte';
   import ContextMeter from './ContextMeter.svelte';
 
-  let { agent }: { agent: Agent } = $props();
+  let { agent, onsend }: { agent: Agent; onsend?: () => void } = $props();
   // the Session around this composer is keyed by the agent: this runs once per agent
   // svelte-ignore state_referenced_locally
   app.ensureComposer(agent.session);
@@ -58,6 +59,7 @@
   async function send() {
     if (!c.text.trim() && !c.files.length) return;
     sug = null;
+    onsend?.();
     await app.send(agent.session);
     area?.focus();
   }
@@ -153,6 +155,23 @@
     if (e.dataTransfer?.files.length) void addFiles(Array.from(e.dataTransfer.files));
   }
 
+  // Arrow up in an empty box brings back what was sent, the latest first; down goes forward again
+  let back = 0;
+  let recalled = '';
+  function recall(step: number): boolean {
+    const sent = (app.timelines[agent.session] ?? []).filter((i) => i.kind === 'user' && i.text && !i.name).map((i) => i.text!);
+    if (c.text && c.text !== recalled) back = 0;
+    if ((c.text && !back) || (!back && step < 0)) return false;
+    // inside a message of many lines the arrows move between them first
+    const caret = area?.selectionStart ?? 0;
+    if ((step > 0 ? c.text.slice(0, caret) : c.text.slice(caret)).includes('\n')) return false;
+    const at = Math.min(sent.length, back + step);
+    if (at === back) return !!back;
+    back = at;
+    recalled = c.text = back ? sent[sent.length - back] : '';
+    return true;
+  }
+
   function key(e: KeyboardEvent) {
     if (sug && options.length) {
       if (e.key === 'ArrowDown') return void (e.preventDefault(), (optIndex = (optIndex + 1) % options.length));
@@ -160,6 +179,7 @@
       if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey && !e.isComposing) return void (e.preventDefault(), pick(options[optIndex]));
       if (e.key === 'Escape') return void (e.preventDefault(), e.stopPropagation(), (sug = null), (options = []));
     }
+    if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && recall(e.key === 'ArrowUp' ? 1 : -1)) return e.preventDefault();
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       void send();
@@ -241,8 +261,7 @@
         {#if plusOpen}
           <div class="pop" transition:fly={{ y: 6, duration: 150, easing: cubicOut }}>
             {#if skillsOpen}
-              <!-- svelte-ignore a11y_autofocus -->
-              <input class="pop-search" placeholder="Load a skill into {agent.letter}…" bind:value={skillQuery} onkeydown={skillKey} oninput={() => (skillIndex = 0)} autofocus aria-label="Search skills" />
+              <input class="pop-search" placeholder="Load a skill into {agent.letter}…" bind:value={skillQuery} onkeydown={skillKey} oninput={() => (skillIndex = 0)} use:focusHere aria-label="Search skills" />
               <ul class="scroll" role="listbox" aria-label="Skills">
                 {#each skills as s, i (s.id)}
                   <li>
@@ -493,7 +512,7 @@
     transition: background var(--dur-1) var(--ease), opacity var(--dur-1) var(--ease);
   }
   .send:disabled {
-    background: #393939;
+    background: var(--off);
     color: var(--text-3);
   }
   .send.stop {

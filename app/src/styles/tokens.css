@@ -1,5 +1,6 @@
 /* nebula's design tokens: one source for color, type, space and motion. Dark is the default; light follows. */
 :root {
+  color-scheme: dark;
   --font-ui: 'Inter Variable', 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Consolas, monospace;
   /* the agents' words (markdown, messages); the UI's font unless Appearance says otherwise */
@@ -82,6 +83,10 @@
   --bubble: #202020;
   --raised: #191919;
   --raised-2: #202020;
+  /* the ground behind the home screen, a field on it, and a button that cannot be pressed yet */
+  --ground: #070707;
+  --field: #0d0d0d;
+  --off: #393939;
   --hover: rgba(255, 255, 255, 0.05);
   --pressed: rgba(255, 255, 255, 0.08);
 
@@ -107,6 +112,7 @@
 }
 
 :root[data-theme='light'] {
+  color-scheme: light;
   --bubble: #f1f1f4;
   --nav-bg: #f3f3f3;
   --cta: #f25c05;
@@ -141,6 +147,9 @@
   --scrim: rgba(30, 32, 40, 0.28);
   --raised: #f1f1f4;
   --raised-2: #e9e9ed;
+  --ground: #f6f6f7;
+  --field: #ffffff;
+  --off: #d9d9de;
   --hover: rgba(20, 22, 30, 0.045);
   --pressed: rgba(20, 22, 30, 0.08);
   --chart-0: #1d1f24;

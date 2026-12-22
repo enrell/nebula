@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { fade, scale } from 'svelte/transition';
+  import { focusHere } from '../lib/focus';
+  import { fade, scale } from '../lib/motion';
   import { cubicOut } from 'svelte/easing';
   import { app } from '../lib/app.svelte';
   import { MODE_INFO, modeInfo } from '../lib/modes';
@@ -95,10 +96,17 @@
       .map((x) => x.c);
   });
 
+  let box: HTMLDivElement | undefined = $state();
+  let before: Element | null = null;
   $effect(() => {
     if (app.palette) {
+      before = document.activeElement;
       q = '';
       index = 0;
+    } else if (before) {
+      // back where the person was, unless the command took them somewhere
+      if (before instanceof HTMLElement && before.isConnected && box?.contains(document.activeElement)) before.focus();
+      before = null;
     }
   });
   $effect(() => {
@@ -149,11 +157,10 @@
 
 {#if app.palette}
   <div class="scrim" transition:fade={{ duration: 120 }} onclick={() => (app.palette = false)} role="presentation"></div>
-  <div class="palette" role="dialog" aria-modal="true" aria-label="Command palette" transition:scale={{ start: 0.98, duration: 150, easing: cubicOut, opacity: 0 }}>
+  <div class="palette" bind:this={box} role="dialog" aria-modal="true" aria-label="Command palette" transition:scale={{ start: 0.98, duration: 150, easing: cubicOut, opacity: 0 }}>
     <div class="search">
       <Icon name="search" size={16} />
-      <!-- svelte-ignore a11y_autofocus -->
-      <input bind:value={q} onkeydown={key} placeholder="Search agents, screens, playbooks, workspaces…" autofocus aria-label="Search commands" role="combobox" aria-expanded="true" aria-controls="palette-list" />
+      <input bind:value={q} onkeydown={key} placeholder="Search agents, screens, playbooks, workspaces…" use:focusHere aria-label="Search commands" role="combobox" aria-expanded="true" aria-controls="palette-list" />
       <kbd>Esc</kbd>
     </div>
     <ul id="palette-list" class="scroll" role="listbox" bind:this={list}>

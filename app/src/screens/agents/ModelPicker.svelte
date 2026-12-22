@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { fly } from 'svelte/transition';
+  import { focusHere } from '../../lib/focus';
+  import { fly } from '../../lib/motion';
   import { app } from '../../lib/app.svelte';
   import type { Agent, Model } from '../../lib/types';
   import { engineName, modelGroups } from '../../lib/engine';
@@ -56,8 +57,7 @@
   </button>
   {#if open}
     <div class="pop" transition:fly={{ y: -4, duration: 140 }}>
-      <!-- svelte-ignore a11y_autofocus -->
-      <input placeholder="Search models" bind:value={q} autofocus aria-label="Search models" onkeydown={(e) => e.key === 'Escape' && (open = false)} />
+      <input placeholder="Search models" bind:value={q} use:focusHere aria-label="Search models" onkeydown={(e) => e.key === 'Escape' && (open = false)} />
       <ul class="scroll">
         {#each groups as g (g.id)}
           {#if !agent || groups.length > 1}<li class="group faint">{g.name}{#if g.id === 'claude' && claude?.plan}<span class="plan">{claude.plan}</span>{/if}</li>{/if}

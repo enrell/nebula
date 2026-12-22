@@ -76,6 +76,7 @@ test('an agent on Claude Code', async ({ page }) => {
 
 test('a question with options from opencode', async ({ page }) => {
   await page.goto(process.env.NEBULA_E2E_URL!);
+  await expect(page.getByRole('heading', { name: 'What should we work on?' }).or(page.locator('.session'))).toBeVisible();
   await page.keyboard.press('Control+Shift+n');
   const dialog = page.getByRole('dialog', { name: 'New agent with options' });
   await dialog.getByLabel('Name').fill('Asker');

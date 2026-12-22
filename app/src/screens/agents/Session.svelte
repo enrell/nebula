@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { tick } from 'svelte';
-  import { fade, fly } from 'svelte/transition';
+  import { focusHere } from '../../lib/focus';
+  import { fade, fly } from '../../lib/motion';
   import { cubicOut } from 'svelte/easing';
   import { app } from '../../lib/app.svelte';
   import { duration, money, tokens } from '../../lib/format';
@@ -16,6 +16,7 @@
   import QuestionCard from './QuestionCard.svelte';
   import PlanCard from './PlanCard.svelte';
   import { isSubagent, toolLabel } from '../../lib/engine';
+  import { Follow } from '../../lib/follow.svelte';
   import BackgroundJobs from './BackgroundJobs.svelte';
 
   let { agent }: { agent: Agent } = $props();
@@ -48,8 +49,7 @@
     return names.slice(0, 5).join(', ') + (names.length > 5 ? '…' : '');
   }
 
-  let scroller: HTMLDivElement | undefined = $state();
-  let atBottom = $state(true);
+  const follow = new Follow();
   let unread = $state(false);
   let editingGoal = $state(false);
   let goal = $state('');
@@ -57,37 +57,22 @@
   let name = $state('');
   let menu = $state(false);
 
-  function onScroll() {
-    if (!scroller) return;
-    atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48;
-    if (atBottom) unread = false;
-  }
-
-  async function toBottom(smooth = false) {
-    await tick();
-    scroller?.scrollTo({ top: scroller.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
-    unread = false;
-  }
-
-  // stays at the end while the agent writes, unless the examiner scrolled up to read
+  // what came while the person was reading further up
   let lastLen = 0;
-  let lastText = 0;
   $effect(() => {
-    const n = items.length;
-    const t = items[n - 1]?.text?.length ?? 0;
-    if (n !== lastLen || t !== lastText) {
-      const grew = n > lastLen;
-      lastLen = n;
-      lastText = t;
-      if (atBottom) void toBottom();
-      else if (grew) unread = true;
-    }
+    const n = items.length * 1e6 + (items.at(-1)?.text?.length ?? 0);
+    if (follow.on) unread = false;
+    else if (n > lastLen) unread = true;
+    lastLen = n;
   });
-
+  // the first ones are there when it opens; what comes later comes in
+  let opened = $state(false);
   $effect(() => {
-    void agent.session;
-    void toBottom();
+    if (opened || loading) return;
+    const t = setTimeout(() => (opened = true), 300);
+    return () => clearTimeout(t);
   });
+  const enter = (n: Element) => (opened ? fly(n, { y: 6, duration: 240, easing: cubicOut }) : { duration: 0 });
 
   async function saveGoal() {
     editingGoal = false;
@@ -118,8 +103,7 @@
     <button class="crumb-ws" onclick={() => app.showHome()} title="{app.ws?.dir ?? ''}: the start screen"><Icon name="folder" size={14} /> <span class="ellipsis">{app.ws?.name}</span></button>
     <span class="slash" aria-hidden="true">/</span>
     {#if editingName}
-      <!-- svelte-ignore a11y_autofocus -->
-      <input class="name-edit" bind:value={name} autofocus onblur={saveName} onkeydown={(e) => (e.key === 'Enter' ? saveName() : e.key === 'Escape' && (editingName = false))} aria-label="Agent name" />
+      <input class="name-edit" bind:value={name} use:focusHere onblur={saveName} onkeydown={(e) => (e.key === 'Enter' ? saveName() : e.key === 'Escape' && (editingName = false))} aria-label="Agent name" />
     {:else}
       <h1 class="name" title="{agent.letter} · {agent.name}{agent.goal ? `\nGoal: ${agent.goal}` : ''}\nDouble-click to rename">
         <button class="plain" ondblclick={() => ((name = agent.name), (editingName = true))}>{agent.name}</button>
@@ -157,12 +141,11 @@
   {#if editingGoal}
     <div class="goal" transition:fly={{ y: -4, duration: 130 }}>
       <span class="label">Goal</span>
-      <!-- svelte-ignore a11y_autofocus -->
-      <input bind:value={goal} autofocus onblur={saveGoal} onkeydown={(e) => (e.key === 'Enter' ? saveGoal() : e.key === 'Escape' && (editingGoal = false))} placeholder="What this agent is here to find out" aria-label="Goal" />
+      <input bind:value={goal} use:focusHere onblur={saveGoal} onkeydown={(e) => (e.key === 'Enter' ? saveGoal() : e.key === 'Escape' && (editingGoal = false))} placeholder="What this agent is here to find out" aria-label="Goal" />
     </div>
   {/if}
 
-  <div class="timeline scroll selectable" bind:this={scroller} onscroll={onScroll}>
+  <div class="timeline scroll selectable" use:follow.attach>
     <div class="inner">
       {#if loading}
         <div class="skeleton" aria-label="Loading the conversation">
@@ -176,14 +159,14 @@
         </div>
       {:else}
         {#if items.length > shown.length}
-          <button class="earlier" onclick={() => (showAll = true)}>Show {items.length - shown.length} earlier</button>
+          <button class="earlier" onclick={() => ((opened = false), (showAll = true))}>Show {items.length - shown.length} earlier</button>
         {/if}
         {#each blocks as b (b.key)}
           {#if b.items.length === 1}
-            <TimelineItem item={b.items[0]} color={agent.color} session={agent.session} />
+            <div in:enter><TimelineItem item={b.items[0]} color={agent.color} session={agent.session} /></div>
           {:else}
             <!-- Appearance > Tool calls: compact folds a run of tool calls into one row -->
-            <div class="fold">
+            <div class="fold" in:enter>
               <button class="fold-row" onclick={() => (unfolded[b.key] = !unfolded[b.key])} aria-expanded={!!unfolded[b.key]}>
                 <Icon name="bolt" size={12} />
                 <span>{b.running ? 'Using' : 'Used'} {b.items.length} tools</span>
@@ -206,11 +189,13 @@
     </div>
   </div>
 
-  {#if unread && !atBottom}
-    <button class="jump" onclick={() => toBottom(true)} transition:fly={{ y: 8, duration: 180, easing: cubicOut }}>
-      <Icon name="chevron-down" size={14} /> New activity
+  <div class="jump-at">
+  {#if !follow.on && items.length}
+    <button class="jump" class:unread onclick={() => follow.end()} aria-label={unread ? undefined : 'To the end'} title="To the end" transition:fly={{ y: 8, duration: 180, easing: cubicOut }}>
+      <Icon name="chevron-down" size={14} />{#if unread} New activity{/if}
     </button>
   {/if}
+  </div>
 
   {#if agent.activity.permission}
     {@const p = agent.activity.permission}
@@ -225,7 +210,7 @@
   {/if}
 
   {#if agent.jobs?.length}<div class="jobs"><BackgroundJobs {agent} /></div>{/if}
-  <Composer {agent} />
+  <Composer {agent} onsend={() => follow.end()} />
 </section>
 
 <svelte:window onclick={(e) => menu && !e.composedPath().some((n) => n instanceof HTMLElement && n.classList.contains('more')) && (menu = false)} onkeydown={(e) => (e.ctrlKey || e.metaKey) && e.key === '.' && working && app.run('agent.interrupt', { session: agent.session })} />
@@ -522,15 +507,21 @@
       transform: translateY(-3px);
     }
   }
+  .jump-at {
+    position: relative;
+  }
+  .jump.unread {
+    padding: 6px 12px;
+  }
   .jump {
     position: absolute;
     left: 50%;
-    bottom: 150px;
+    bottom: 12px;
     transform: translateX(-50%);
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: 6px 12px;
+    padding: 6px;
     border: 0;
     border-radius: 20px;
     background: var(--bg-4);

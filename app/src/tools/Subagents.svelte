@@ -1,6 +1,6 @@
 <script lang="ts">
   // Every subagent the agent launched, running first, then done: a click opens its conversation
-  import { slide } from 'svelte/transition';
+  import { slide } from '../lib/motion';
   import { app } from '../lib/app.svelte';
   import { duration } from '../lib/format';
   import Icon from '../components/Icon.svelte';

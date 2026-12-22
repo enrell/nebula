@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { fade } from 'svelte/transition';
+  import { fade } from './lib/motion';
   import { MODE_INFO } from './lib/modes';
   import { app } from './lib/app.svelte';
   import Nav from './components/shell/Nav.svelte';

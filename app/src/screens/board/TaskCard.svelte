@@ -96,15 +96,6 @@
     font-size: var(--text-sm);
     line-height: 17px;
   }
-  .shine {
-    color: var(--text-3);
-    animation: breathe 1.8s ease-in-out infinite alternate;
-  }
-  @keyframes breathe {
-    to {
-      color: var(--text);
-    }
-  }
   .foot {
     display: flex;
     gap: 10px;

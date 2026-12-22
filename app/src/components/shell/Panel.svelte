@@ -3,7 +3,7 @@
   // Terminal, Browser, Side chat, Pull requests). "+" opens the Tools page with what the session touched lately. A tool
   // can take the whole window (expand) and come back.
   import { untrack } from 'svelte';
-  import { fly } from 'svelte/transition';
+  import { flip, fly, still } from '../../lib/motion';
   import { cubicOut } from 'svelte/easing';
   import { app, TOOLS, type Tool } from '../../lib/app.svelte';
   import { touched } from '../../lib/recent';
@@ -39,6 +39,27 @@
     if (keep.join('\n') !== untrack(() => shells).join('\n')) shells = keep;
   });
 
+  // more tabs than fit: the one in use comes into view, and the sides that hide some fade out
+  let strip: HTMLDivElement | undefined = $state();
+  let past = $state(false);
+  let more = $state(false);
+  function edges() {
+    if (!strip) return;
+    past = strip.scrollLeft > 1;
+    more = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1;
+  }
+  $effect(() => {
+    const tab = app.panel.active;
+    void app.panel.tabs.length;
+    if (!strip) return;
+    const seen = new ResizeObserver(() => {
+      strip?.querySelector(`[data-tool="${tab}"]`)?.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: still() ? 'auto' : 'smooth' });
+      edges();
+    });
+    seen.observe(strip);
+    return () => seen.disconnect();
+  });
+
   async function openRecent(r: (typeof recent)[number]) {
     if (r.kind === 'file') {
       app.openTool('files');
@@ -53,14 +74,16 @@
 </script>
 
 <aside class="panel" class:expanded={app.panel.expanded} aria-label="Tools" in:fly={{ x: 16, duration: 200, easing: cubicOut }}>
-  <header class="tabs" role="tablist" aria-label="Open tools">
+  <header class="bar">
+    <div class="tabs" role="tablist" aria-label="Open tools" class:left={past} class:right={more} bind:this={strip} onscroll={edges} onwheel={(e) => !e.deltaX && strip && (strip.scrollLeft += e.deltaY)}>
     {#each app.panel.tabs as t (t)}
       {@const m = meta(t)}
-      <div class="tab" class:on={app.panel.active === t}>
+      <div class="tab" class:on={app.panel.active === t} data-tool={t} animate:flip={{ duration: 180 }} in:fly={{ x: 8, duration: 160, easing: cubicOut }}>
         <button role="tab" aria-selected={app.panel.active === t} onclick={() => (app.panel.active = t)}><Icon name={m.icon} size={13} /> {m.label}</button>
         <button class="close" aria-label="Close {m.label}" title="Close" onclick={() => app.closeTool(t)}><Icon name="x" size={11} /></button>
       </div>
     {/each}
+    </div>
     <button class="tool" class:on={app.panel.active === 'launcher'} aria-label="Open a tool" title="Tools" onclick={() => (app.panel.active = 'launcher')}><Icon name="plus" size={14} /></button>
     <span class="grow"></span>
     <button class="tool" aria-label={app.panel.expanded ? 'Back beside the agent' : 'Use the whole window'} title={app.panel.expanded ? 'Back beside the agent' : 'Use the whole window'} onclick={() => (app.panel.expanded = !app.panel.expanded)}><Icon name={app.panel.expanded ? 'collapse' : 'expand'} size={14} /></button>
@@ -126,15 +149,29 @@
     background: var(--bg-1);
     border-left: 1px solid var(--line);
   }
-  .tabs {
+  .bar {
     display: flex;
     align-items: center;
     gap: 4px;
     height: 44px;
     padding: 0 8px;
     border-bottom: 1px solid var(--line);
+  }
+  .tabs {
+    --l: 0px;
+    --r: 0px;
+    display: flex;
+    gap: 4px;
+    min-width: 0;
     overflow-x: auto;
     scrollbar-width: none;
+    mask-image: linear-gradient(90deg, transparent, black var(--l), black calc(100% - var(--r)), transparent);
+  }
+  .tabs.left {
+    --l: 28px;
+  }
+  .tabs.right {
+    --r: 28px;
   }
   .tab {
     display: flex;
@@ -242,7 +279,7 @@
     padding: 0 12px;
     border: 0;
     border-radius: var(--radius);
-    background: #1d1d1d;
+    background: var(--bg-3);
     color: var(--text);
     font-size: var(--text-sm);
     text-align: left;
@@ -250,7 +287,7 @@
     transition: background var(--dur-1) var(--ease);
   }
   .card:hover {
-    background: #232323;
+    background: var(--bg-4);
   }
   .card span:not(.k) {
     flex: 1;

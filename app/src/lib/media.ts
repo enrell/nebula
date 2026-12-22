@@ -165,12 +165,20 @@ function frameOf(url: string, side: number): Promise<string> {
 }
 
 /** a small picture of a file, or null for one that has none (a sound, a long video, one that cannot be read) */
+let plays: boolean | undefined;
+/** Whether this window plays sound and video. On Linux that is GStreamer's plugins: without them WebKit ends the whole
+    page at the first player that gets a file, so none is made. WAV is what every window that plays anything plays. */
+export function canPlay(): boolean {
+  return (plays ??= document.createElement('audio').canPlayType('audio/wav') !== '');
+}
+export const NO_PLAYER = 'Sound and video need the GStreamer plugins (gst-plugins-base, gst-plugins-good and gst-libav).';
+
 export function thumb(scope: string, call: Call, f: MediaFile, place: Place, side = 360): Promise<string | null> {
   const key = `${scope}\n${f.path}\n${f.time}\n${side}`;
   let p = small.get(key);
   if (!p) {
     p = turn(async () => {
-      if (f.kind === 'audio' || f.size > (f.kind === 'video' ? 40 : 80) << 20) return null;
+      if (f.kind === 'audio' || (f.kind === 'video' && !canPlay()) || f.size > (f.kind === 'video' ? 40 : 80) << 20) return null;
       const url = URL.createObjectURL(await readMedia(call, f, place));
       try {
         if (f.kind === 'video') return await frameOf(url, side);

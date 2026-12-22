@@ -120,6 +120,12 @@ export function fieldLabel(k: string): string {
   return LABELS[k] ?? k.charAt(0).toUpperCase() + k.slice(1).replace(/_/g, ' ');
 }
 
+/** what an attribute says, without its entities */
+export function plainText(s: string): string {
+  const of: Record<string, string> = { quot: '"', apos: "'", lt: '<', gt: '>', amp: '&' };
+  return s.replace(/&(quot|apos|lt|gt|amp|#(\d{1,6}));/g, (_, name: string, n?: string) => (n ? String.fromCodePoint(Math.min(+n, 0x10ffff)) : of[name]));
+}
+
 /** a request's path for matching: without the query, the fragment or a trailing slash, in lowercase */
 export function routeKey(path: string): string {
   let p = path.trim();

@@ -1,7 +1,7 @@
 <script lang="ts">
   // What the agent asks with options to choose from: one question at a time, by click or by number, with room for an
   // answer of one's own. Closing it tells the agent nobody answered.
-  import { fly } from 'svelte/transition';
+  import { fly } from '../../lib/motion';
   import { cubicOut } from 'svelte/easing';
   import { untrack } from 'svelte';
   import { app } from '../../lib/app.svelte';

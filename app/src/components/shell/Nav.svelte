@@ -2,8 +2,7 @@
   // The left side of the window: the kind of work, search, a new agent, the pages, then that work's open workspaces with
   // their agents (each with its state; they work whether in view or not) and the recent ones, and at the bottom the
   // connection and settings.
-  import { flip } from 'svelte/animate';
-  import { fly, slide } from 'svelte/transition';
+  import { flip, fly, slide } from '../../lib/motion';
   import { cubicOut } from 'svelte/easing';
   import { app } from '../../lib/app.svelte';
   import { ago } from '../../lib/format';
@@ -216,7 +215,7 @@
     flex: 1 1 0;
     height: 28px;
     min-width: 0;
-    padding: 0 8px;
+    padding: 0 4px;
     border: 0;
     border-radius: var(--radius);
     background: transparent;
@@ -229,7 +228,7 @@
     color: var(--text);
   }
   .modes button.on {
-    flex-grow: 3.2;
+    flex-grow: 4.2;
     background: var(--bg-4);
     color: var(--text);
   }
@@ -240,6 +239,7 @@
   }
   .mlabel span {
     overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
     padding-left: 0;
     transition: padding var(--dur-3) var(--ease);

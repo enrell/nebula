@@ -1,7 +1,7 @@
 <script lang="ts">
   // A subagent's conversation, inside its agent: a breadcrumb back to the agent, what the subagent did, and a box to
   // send it a follow-up (opencode passes it on while it runs, or starts its next round)
-  import { fly } from 'svelte/transition';
+  import { fly } from '../../lib/motion';
   import { cubicOut } from 'svelte/easing';
   import { app } from '../../lib/app.svelte';
   import { duration, tokens } from '../../lib/format';
@@ -9,6 +9,7 @@
   import type { Agent, Sub } from '../../lib/types';
   import AgentBadge from '../../components/AgentBadge.svelte';
   import Icon from '../../components/Icon.svelte';
+  import { Follow } from '../../lib/follow.svelte';
   import TimelineItem from './TimelineItem.svelte';
 
   let { agent, sub }: { agent: Agent; sub: Sub } = $props();
@@ -16,14 +17,9 @@
   const running = $derived(sub.status === 'running' || sub.activity.state === 'working');
   let menu = $state(false);
   let text = $state('');
-  let scroller: HTMLDivElement | undefined = $state();
+  const follow = new Follow();
   // its own parent, when it was launched by another subagent
   const parentSub = $derived(sub.parent !== agent.session ? agent.subagents.find((s) => s.session === sub.parent) : null);
-
-  $effect(() => {
-    void items.length;
-    queueMicrotask(() => scroller?.scrollTo({ top: scroller.scrollHeight }));
-  });
 
   async function send() {
     const t = text.trim();
@@ -74,7 +70,7 @@
     </span>
   </header>
 
-  <div class="scroll body" bind:this={scroller}>
+  <div class="scroll body" use:follow.attach>
     <div class="inner">
       {#if !items.length}
         <p class="faint empty">{app.timelineLoading[sub.session] ? 'Loading its conversation…' : 'Nothing yet.'}</p>

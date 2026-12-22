@@ -2,7 +2,7 @@
   // What the agent left running in the background (shell commands, mostly): each with how long it has run, its output
   // as it comes, and Stop. The finished ones stay a while, folded.
   import { tick } from 'svelte';
-  import { slide } from 'svelte/transition';
+  import { slide } from '../../lib/motion';
   import { app } from '../../lib/app.svelte';
   import { commandLine, duration } from '../../lib/format';
   import type { Agent, Job } from '../../lib/types';

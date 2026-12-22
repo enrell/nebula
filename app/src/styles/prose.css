@@ -1,0 +1,103 @@
+/* the agents' words: Markdown, whole or while it is written */
+.md {
+  font-family: var(--font-content);
+  line-height: 1.62;
+  overflow-wrap: anywhere;
+}
+.md p {
+  margin: 0 0 0.65em;
+}
+.md p:last-child {
+  margin-bottom: 0;
+}
+.md code {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+  background: var(--bg-3);
+}
+.md pre {
+  box-shadow: var(--shadow-card);
+  margin: 0.5em 0 0.8em;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--raised);
+  overflow-x: auto;
+}
+.md pre code {
+  padding: 0;
+  background: none;
+  font-size: var(--text-code);
+  line-height: 1.55;
+}
+.md .code-box {
+  position: relative;
+}
+/* its words are in ::after: they are not part of the text one selects */
+.md .copy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+  color: var(--text-2);
+  font: 500 var(--text-xs) var(--font-ui);
+  opacity: 0;
+  transition: opacity var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+.md .copy::after {
+  content: attr(data-label);
+}
+.md .code-box:hover .copy,
+.md .copy:focus-visible,
+.md .copy[data-label='Copied'] {
+  opacity: 1;
+}
+.md .copy:hover {
+  color: var(--text);
+}
+.md .table-box {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-3) transparent;
+}
+.md ul,
+.md ol {
+  margin: 0.2em 0 0.7em;
+  padding-left: 1.4em;
+}
+.md li {
+  margin: 0.15em 0;
+}
+.md h1,
+.md h2,
+.md h3 {
+  margin: 0.9em 0 0.4em;
+  font-size: 1.04em;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.md a {
+  color: var(--accent);
+}
+.md table {
+  border-collapse: collapse;
+  margin: 0.4em 0 0.8em;
+  font-size: 12.5px;
+}
+.md th,
+.md td {
+  border: 1px solid var(--line-2);
+  padding: 4px 8px;
+  text-align: left;
+}
+.md blockquote {
+  margin: 0.4em 0;
+  padding-left: 12px;
+  border-left: 2px solid var(--line-3);
+  color: var(--text-2);
+}

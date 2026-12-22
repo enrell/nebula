@@ -1,11 +1,13 @@
 <script lang="ts">
-  import { slide } from 'svelte/transition';
+  import { slide } from '../../lib/motion';
   import { cubicOut } from 'svelte/easing';
   import type { Item } from '../../lib/types';
   import Markdown from '../../components/Markdown.svelte';
-  import { duration } from '../../lib/format';
+  import Streamed from '../../components/Streamed.svelte';
+  import { duration, plainText } from '../../lib/format';
   import Icon from '../../components/Icon.svelte';
   import AgentBadge from '../../components/AgentBadge.svelte';
+  import { copy } from '../../lib/export';
   import { isSubagent, toolBase, toolLabel } from '../../lib/engine';
   import { app } from '../../lib/app.svelte';
   import { mediaPaths } from '../../lib/media';
@@ -26,6 +28,25 @@
     app.ask(to, `${from ? `${from.letter} (${from.name}) wrote` : 'Another agent wrote'}${picked ? ', in part' : ''}:\n${quote}\n\n`);
   }
   let open = $state(false);
+  let copied = $state(false);
+  async function copyAnswer() {
+    copied = await copy(item.text ?? '');
+    if (!copied) return app.toast('error', 'Could not copy the answer');
+    setTimeout(() => (copied = false), 1500);
+  }
+  // written before the eyes: it ends a little after its last character came
+  // svelte-ignore state_referenced_locally
+  let live = $state(!!item.streaming);
+  $effect(() => {
+    if (item.streaming) live = true;
+  });
+  // svelte-ignore state_referenced_locally
+  const ran = item.status === 'running' || item.status === 'streaming';
+  let thought: HTMLDivElement | undefined = $state();
+  $effect(() => {
+    void item.text;
+    if (item.streaming && thought) thought.scrollTop = thought.scrollHeight;
+  });
 
   const toolIcon: Record<string, string> = {
     bash: 'terminal', shell: 'terminal', read: 'file', write: 'pencil', edit: 'pencil', patch: 'pencil', grep: 'search', glob: 'search',
@@ -62,30 +83,35 @@
   </div>
 {:else if item.kind === 'text'}
   <div class="text" style="--c: var(--agent-{color % 8})">
-    {#if item.streaming}
-      <div class="stream">{item.text}<span class="caret" aria-hidden="true"></span></div>
+    {#if item.streaming || live}
+      <Streamed text={item.text ?? ''} streaming={!!item.streaming} onend={() => (live = false)} />
     {:else}
       <Markdown text={item.text ?? ''} bind:el={textEl} />
       {#if session}<Media paths={mediaPaths(item.text ?? '')} {session} />{/if}
-      {#if session && others.length && (item.text ?? '').trim()}
+      {#if (item.text ?? '').trim()}
+      <div class="acts">
+        <button class="act" aria-label="Copy this answer" title="Copy it as Markdown" onclick={copyAnswer}><Icon name={copied ? 'check' : 'copy'} size={13} /></button>
+        {#if session && others.length}
         <div class="fwd" role="group" aria-label="Send this answer to another agent">
           <span class="faint">Send to</span>
           {#each others as o (o.session)}
             <button title="Add this answer (or the part you selected) to {o.letter} · {o.name}'s draft" onclick={() => forward(o.session)}><AgentBadge letter={o.letter} color={o.color} size={18} /></button>
           {/each}
         </div>
+        {/if}
+      </div>
       {/if}
     {/if}
   </div>
 {:else if item.kind === 'reasoning'}
   <div class="reasoning">
     <button class="row" onclick={() => (open = !open)} aria-expanded={open}>
-      <span class="tw">{item.streaming ? 'Thinking…' : 'Thought'}</span>
+      <span class="tw" class:shine={item.streaming}>{item.streaming ? 'Thinking…' : 'Thought'}</span>
       {#if took}<span class="faint">for {took}</span>{/if}
       <Icon name={open ? 'chevron-down' : 'chevron-right'} size={13} class="chev" />
     </button>
     {#if open || item.streaming}
-      <div class="thought" transition:slide={{ duration: 180, easing: cubicOut }}>{item.text}</div>
+      <div class="thought" class:now={item.streaming && !open} bind:this={thought} transition:slide={{ duration: 180, easing: cubicOut }}>{#if live}<Streamed text={item.text ?? ''} streaming={!!item.streaming} plain onend={() => (live = false)} />{:else}{item.text}{/if}</div>
     {/if}
   </div>
 {:else if item.kind === 'tool' && isSubagent(item.name)}
@@ -94,7 +120,7 @@
   {@const found = item.child ? app.subOf(item.child) : null}
   {@const st = found?.sub.status ?? (item.status === 'error' ? 'failed' : item.child ? 'running' : 'starting')}
   {@const spent = found ? (found.sub.completed ?? Date.now()) - found.sub.started : 0}
-  <button class="subrow s-{st}" disabled={!item.child} onclick={() => item.child && app.openSub(item.child)} title={item.child ? 'Open its conversation' : ''}>
+  <button class="subrow s-{st}" class:landed={ran} disabled={!item.child} onclick={() => item.child && app.openSub(item.child)} title={item.child ? 'Open its conversation' : ''}>
     <span class="ic">
       {#if st === 'running' || st === 'starting'}<span class="spin" aria-label="running"></span>
       {:else if st === 'completed'}<Icon name="check" size={13} />
@@ -110,7 +136,7 @@
   <!-- work that ran in the background came back: a subagent opens to its conversation; a command shows its output -->
   {@const raw = item.text ?? ''}
   {@const head = raw.slice(0, raw.indexOf('>') + 1)}
-  {@const at = Object.fromEntries([...head.matchAll(/([\w-]+)="([^"]*)"/g)].map((m) => [m[1], m[2]]))}
+  {@const at = Object.fromEntries([...head.matchAll(/([\w-]+)="([^"]*)"/g)].map((m) => [m[1], plainText(m[2])]))}
   {@const what = (at.description || item.name || '').replace(/\s+/g, ' ').trim()}
   {@const body = raw.slice(head.length).replace(/<\/background-result>\s*$/, '').trim()}
   {#if (at.kind ?? 'subagent') === 'subagent'}
@@ -129,7 +155,7 @@
   {/if}
 {:else if item.kind === 'tool' || item.kind === 'shell'}
   {@const st = item.status ?? 'running'}
-  <div class="tool s-{st}">
+  <div class="tool s-{st}" class:landed={ran}>
     <button class="row" onclick={() => (open = !open)} aria-expanded={open}>
       <span class="ic">
         {#if st === 'running' || st === 'streaming'}<span class="spin" aria-label="running"></span>
@@ -330,10 +356,31 @@
     display: flex;
     align-items: center;
     gap: 4px;
-    margin-top: 6px;
     font-size: var(--text-xs);
+  }
+  .acts {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 24px;
+    margin-top: 4px;
     opacity: 0;
     transition: opacity var(--dur-1) var(--ease);
+  }
+  .act {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    margin-left: -6px;
+    border: 0;
+    border-radius: var(--radius);
+    background: transparent;
+    color: var(--text-3);
+  }
+  .act:hover {
+    background: var(--hover);
+    color: var(--text);
   }
   .fwd .faint {
     margin-right: 2px;
@@ -347,30 +394,9 @@
   .fwd button:hover {
     background: var(--hover);
   }
-  .text:hover .fwd,
-  .fwd:focus-within {
+  .text:hover .acts,
+  .acts:focus-within {
     opacity: 1;
-  }
-  .stream {
-    font-family: var(--font-content);
-    line-height: 1.62;
-    overflow-wrap: anywhere;
-    white-space: pre-wrap;
-  }
-  .caret {
-    display: inline-block;
-    width: 7px;
-    height: 1.05em;
-    margin-left: 2px;
-    vertical-align: -2px;
-    border-radius: 1px;
-    background: var(--c);
-    animation: caret 1s steps(2) infinite;
-  }
-  @keyframes caret {
-    50% {
-      opacity: 0;
-    }
   }
   /* the row's hover fill reaches past the column; its text lines up with the prose and the code blocks */
   .row {
@@ -418,6 +444,12 @@
     max-height: 320px;
     overflow: auto;
   }
+  /* while it thinks: its last lines */
+  .thought.now {
+    max-height: 118px;
+    overflow: hidden;
+    mask-image: linear-gradient(transparent, black 28px);
+  }
   .tool {
     border-radius: var(--radius);
   }
@@ -440,6 +472,16 @@
   }
   .s-completed .ic {
     color: var(--text-2);
+  }
+  /* what ended while one looked: its mark lands */
+  .landed .ic > :global(.icon) {
+    animation: land var(--dur-3) var(--spring);
+  }
+  @keyframes land {
+    from {
+      opacity: 0;
+      transform: scale(0.4);
+    }
   }
   .spin {
     width: 10px;

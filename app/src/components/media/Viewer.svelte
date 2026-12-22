@@ -1,10 +1,10 @@
 <script lang="ts">
   // One file over the whole window: arrows go through the others, Escape closes it
-  import { fade, scale } from 'svelte/transition';
+  import { fade, scale } from '../../lib/motion';
   import { cubicOut } from 'svelte/easing';
   import { app } from '../../lib/app.svelte';
   import { copy } from '../../lib/export';
-  import { hold, sizeText } from '../../lib/media';
+  import { canPlay, NO_PLAYER, hold, sizeText } from '../../lib/media';
   import { reducedMotion } from '../../lib/look';
   import Button from '../Button.svelte';
   import Icon from '../Icon.svelte';
@@ -31,6 +31,7 @@
     part = 0;
     real = false;
     if (!v || !file) return;
+    if ((file.kind === 'audio' || file.kind === 'video') && !canPlay()) return void (error = `${NO_PLAYER} Copy its path to open it with another program.`);
     let live = true;
     const h = hold(app.scope, app.media, file, v.place, (p) => live && (part = p));
     h.url.then((u) => live && (url = u), (e: Error) => live && (error = e.message));
@@ -77,7 +78,7 @@
     app.toast('ok', `Added to ${a.name}'s message`);
   }
   async function copyPath() {
-    if (file) app.toast((await copy(file.path)) ? 'ok' : 'error', 'Path copied');
+    if (file) (await copy(file.path)) ? app.toast('ok', 'Path copied') : app.toast('error', 'Could not copy the path');
   }
 </script>
 

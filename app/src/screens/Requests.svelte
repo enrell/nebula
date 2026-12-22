@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { fade, fly } from 'svelte/transition';
+  import { fade, fly } from '../lib/motion';
   import { cubicOut } from 'svelte/easing';
   import { app } from '../lib/app.svelte';
   import { fieldLabel, fieldText, routeKey } from '../lib/format';

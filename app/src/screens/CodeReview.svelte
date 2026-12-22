@@ -1,7 +1,7 @@
 <script lang="ts">
   // Code Review: the pull requests that wait for the examiner's review (gh), each opened to its diff, and handed to an
   // agent to review first. Without gh signed in, the hosts to connect.
-  import { fly, slide } from 'svelte/transition';
+  import { fly, slide } from '../lib/motion';
   import { cubicOut } from 'svelte/easing';
   import { app } from '../lib/app.svelte';
   import { ago } from '../lib/format';

@@ -2,8 +2,9 @@
   // A new investigation: a template (web, Android, a blocked scraper, a load test, or your own), then where it lives
   // (this machine or one over SSH, a folder there) and what it is about. Creating it makes the folder, opens it, and
   // starts the template's agents, each with its part of the task.
+  import { focusHere } from '../lib/focus';
   import { untrack } from 'svelte';
-  import { fade, fly, scale } from 'svelte/transition';
+  import { fade, fly, scale } from '../lib/motion';
   import { cubicOut } from 'svelte/easing';
   import { app } from '../lib/app.svelte';
   import { inTauri } from '../lib/api';
@@ -142,8 +143,7 @@
           <h2>{tpl.name}</h2>
           <div class="field">
             <label for="ni-name">Name <span class="faint">the folder it lives in</span></label>
-            <!-- svelte-ignore a11y_autofocus -->
-            <input id="ni-name" bind:value={name} placeholder="lume-refresh" autocomplete="off" spellcheck="false" autofocus />
+            <input id="ni-name" bind:value={name} placeholder="lume-refresh" autocomplete="off" spellcheck="false" use:focusHere />
           </div>
           <div class="field">
             <span class="lbl">Where <span class="faint">on {machine}</span></span>
@@ -195,8 +195,8 @@
   .art {
     display: grid;
     place-items: center;
-    background-color: #1d1d1d;
-    background-image: radial-gradient(#333 1px, transparent 1px);
+    background-color: var(--bg-3);
+    background-image: radial-gradient(var(--line-2) 1px, transparent 1px);
     background-size: 8px 8px;
     border-right: 1px solid var(--line-2);
   }

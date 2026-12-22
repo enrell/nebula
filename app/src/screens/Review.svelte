@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { fade } from 'svelte/transition';
+  import { fade } from '../lib/motion';
   import { app } from '../lib/app.svelte';
   import type { DiffFile } from '../lib/types';
   import Icon from '../components/Icon.svelte';

@@ -1,7 +1,7 @@
 <script lang="ts">
   // Automations: tasks an agent runs on a schedule in a workspace (a morning recap of the case, a nightly load test, a
   // check for a new version of the app). Each run opens an agent with the task as its first message.
-  import { fly } from 'svelte/transition';
+  import { fly } from '../lib/motion';
   import { cubicOut } from 'svelte/easing';
   import { app } from '../lib/app.svelte';
   import { ago, until } from '../lib/format';
@@ -233,7 +233,7 @@
     gap: 12px;
     padding: 12px 14px;
     border-radius: var(--radius);
-    background: color-mix(in srgb, var(--cta) 6%, #000);
+    background: color-mix(in srgb, var(--cta) 6%, var(--bg));
     color: var(--text);
     font-size: 12.5px;
     font-weight: 600;

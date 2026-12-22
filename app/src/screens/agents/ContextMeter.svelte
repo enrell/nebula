@@ -1,6 +1,6 @@
 <script lang="ts">
   // How full the agent's context is: a ring in the composer, and what fills it, the plan's limits and Compact on a click
-  import { fly } from 'svelte/transition';
+  import { fly } from '../../lib/motion';
   import { app } from '../../lib/app.svelte';
   import { tokens, until } from '../../lib/format';
   import type { Agent, Limit } from '../../lib/types';

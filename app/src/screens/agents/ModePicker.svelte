@@ -10,7 +10,7 @@
 
 <script lang="ts">
   // What a Claude agent may do without asking (Claude Code's permission modes)
-  import { fly } from 'svelte/transition';
+  import { fly } from '../../lib/motion';
   import { app } from '../../lib/app.svelte';
   import type { Agent } from '../../lib/types';
   import Icon from '../../components/Icon.svelte';

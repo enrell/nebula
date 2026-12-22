@@ -4,7 +4,7 @@
   // folders that already are workspaces marked. Keys: ↑ ↓ move, Enter goes in, Backspace on an empty filter goes up,
   // Ctrl+Enter opens the folder you are in, or the path typed in the filter (/srv/x, ~/cases); Enter goes to that path.
   import { untrack } from 'svelte';
-  import { fly } from 'svelte/transition';
+  import { fly } from '../lib/motion';
   import { cubicOut } from 'svelte/easing';
   import { app } from '../lib/app.svelte';
   import Icon from './Icon.svelte';

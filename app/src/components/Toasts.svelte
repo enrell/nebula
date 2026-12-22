@@ -1,6 +1,5 @@
 <script lang="ts">
-  import { flip } from 'svelte/animate';
-  import { fly } from 'svelte/transition';
+  import { flip, fly } from '../lib/motion';
   import { cubicOut } from 'svelte/easing';
   import { app } from '../lib/app.svelte';
   import Icon from './Icon.svelte';

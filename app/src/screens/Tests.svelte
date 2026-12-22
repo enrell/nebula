@@ -1,6 +1,5 @@
 <script lang="ts">
-  import { flip } from 'svelte/animate';
-  import { fade } from 'svelte/transition';
+  import { fade, flip } from '../lib/motion';
   import { app } from '../lib/app.svelte';
   import { ago, fieldText } from '../lib/format';
   import type { Entry } from '../lib/types';

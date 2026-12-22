@@ -1,6 +1,7 @@
 @import '@fontsource-variable/inter';
 @import '@fontsource-variable/jetbrains-mono';
 @import './tokens.css';
+@import './prose.css';
 
 *,
 *::before,
@@ -129,6 +130,40 @@ kbd,
   overflow: hidden;
   clip: rect(0 0 0 0);
   white-space: nowrap;
+}
+
+/* text as it is written: its newest characters come out of the background (Streamed.svelte) */
+::highlight(fresh-0) {
+  color: color-mix(in srgb, var(--text) 8%, transparent);
+}
+::highlight(fresh-1) {
+  color: color-mix(in srgb, var(--text) 24%, transparent);
+}
+::highlight(fresh-2) {
+  color: color-mix(in srgb, var(--text) 42%, transparent);
+}
+::highlight(fresh-3) {
+  color: color-mix(in srgb, var(--text) 60%, transparent);
+}
+::highlight(fresh-4) {
+  color: color-mix(in srgb, var(--text) 76%, transparent);
+}
+::highlight(fresh-5) {
+  color: color-mix(in srgb, var(--text) 90%, transparent);
+}
+
+/* a word that says something is going on */
+.shine {
+  background: linear-gradient(100deg, var(--text-3) 35%, var(--text) 50%, var(--text-3) 65%) 100% 0 / 260% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent !important;
+  animation: shine 1.9s linear infinite;
+}
+@keyframes shine {
+  to {
+    background-position: 0 0;
+  }
 }
 
 /* Appearance: motion left out on request, whatever the system says */

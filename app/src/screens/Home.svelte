@@ -1,7 +1,7 @@
 <script lang="ts">
   // The start: what should the agents work on. A task typed here opens an agent with it as its first message, in the
   // workspace picked below (this machine or one reached over SSH, and a folder there).
-  import { fly } from 'svelte/transition';
+  import { fly } from '../lib/motion';
   import { cubicOut } from 'svelte/easing';
   import { app } from '../lib/app.svelte';
   import { inTauri } from '../lib/api';
@@ -253,7 +253,7 @@
     display: grid;
     place-items: center;
     overflow: hidden;
-    background: #070707;
+    background: var(--ground);
   }
   .center {
     position: relative;
@@ -290,7 +290,7 @@
     padding: 12px 10px 8px 12px;
     border: 1px solid var(--line-2);
     border-radius: var(--radius);
-    background: #0d0d0d;
+    background: var(--field);
     transition: border-color var(--dur-1) var(--ease);
   }
   .box:focus-within {

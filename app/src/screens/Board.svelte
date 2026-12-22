@@ -1,8 +1,7 @@
 <script lang="ts">
   // The project's tasks: say what should change, agents plan, implement and review it, and what is ready comes back
   import { tick } from 'svelte';
-  import { flip } from 'svelte/animate';
-  import { crossfade, fade, fly, slide } from 'svelte/transition';
+  import { crossfade, fade, flip, fly, slide } from '../lib/motion';
   import { cubicOut } from 'svelte/easing';
   import { app } from '../lib/app.svelte';
   import { COLUMNS, inColumn, KINDS } from '../lib/board';

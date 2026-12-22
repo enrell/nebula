@@ -106,6 +106,12 @@ async function main() {
 
     await key('N', { ctrlKey: true, shiftKey: true });
     await until('the New agent dialog', async () => text('#na-name').then((v) => v !== null));
+    // each frame while it writes: how much of the answer shows, and whether its newest letters fade in
+    await js(`window.seen = []; (function look() {
+      const e = document.querySelector('.text .md[aria-busy]');
+      if (e) seen.push([e.textContent.length, typeof CSS !== 'undefined' && CSS.highlights ? [...CSS.highlights.values()].reduce((n, h) => n + h.size, 0) : -1, /\\*\\*|\`/.test(e.textContent)]);
+      requestAnimationFrame(look);
+    })();`);
     await fill('#na-name', 'Login and session');
     await fill('#na-goal', "Why the scraper's refresh returns 401 after ten minutes");
     await fill('#na-prompt', 'The scraper refresh fails with 401 after ten minutes. Find out why.');
@@ -115,7 +121,27 @@ async function main() {
     await until('the agent asking you', async () => (await text('.nav .agent .needs'))?.includes('Asked you'));
     const title = await js<string>('return document.title');
     if (!/^\(1\) nebula — lume$/.test(title)) throw new Error(`window title: ${title}`);
+    const seen = await until('the answer written to its end', () => js<[number, number, boolean][] | false>(`return !document.querySelector('.text .md[aria-busy]') && seen.length ? seen : false`));
+    const steps = new Set(seen.map((x) => x[0])).size;
+    if (steps < 6) throw new Error(`the answer came in ${steps} steps, not as a flow`);
+    if (seen.some((x) => x[2])) throw new Error('marks of Markdown showed as characters');
+    console.log(`the answer flowed in ${steps} steps; ${seen.some((x) => x[1] > 0) ? 'its newest letters fade in' : 'without the fade (no CSS highlights here)'}`);
     await shot('agents');
+
+    // what an agent makes, under the app's own content policy
+    await fill('.composer textarea', 'Hills at dusk, with a note and a gem');
+    await js(`document.querySelector('.composer textarea').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))`);
+    await until('the image it made', () => js<boolean>(`return [...document.querySelectorAll('.text img')].some((i) => i.complete && i.naturalWidth > 0)`));
+    // without GStreamer's plugins it says so, and the window lives
+    const sound = await until('the sound it made', () =>
+      js<string>(`const s = document.querySelector('.text .sound'); if (!s) return ''; const a = s.querySelector('audio'); return a ? (a.readyState > 0 ? 'the sound plays' : '') : s.textContent.includes('cannot play here') ? 'no GStreamer plugins here: the sound says it cannot play' : ''`),
+    );
+    console.log(sound);
+    await until('the 3D model it made', () => js<boolean>(`return [...document.querySelectorAll('.text img')].filter((i) => i.naturalWidth > 0).length > 1`), 15_000).then(
+      () => console.log('the image and the 3D model show'),
+      () => console.log('the image shows; the 3D model has no picture here (no WebGL?)'),
+    );
+    await shot('media');
 
     await key('2', { ctrlKey: true });
     await until('the Case', async () => (await js<string>(`return [...document.querySelectorAll('.row .key')].map((e) => e.textContent).join(' ')`)).includes('access_token'));

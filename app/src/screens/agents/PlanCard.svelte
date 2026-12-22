@@ -1,6 +1,6 @@
 <script lang="ts">
   // The plan an agent made before it changes anything: read it, then let it start, or say what to change
-  import { fly } from 'svelte/transition';
+  import { fly } from '../../lib/motion';
   import { cubicOut } from 'svelte/easing';
   import { app } from '../../lib/app.svelte';
   import { markdown } from '../../lib/markdown';

@@ -1,7 +1,7 @@
 <script lang="ts">
   // The repository's open pull requests (gh) or merge requests (glab): each opens to its diff here, goes to an agent to
   // review, or opens outside
-  import { slide } from 'svelte/transition';
+  import { slide } from '../lib/motion';
   import { app } from '../lib/app.svelte';
   import { ago } from '../lib/format';
   import { openOutside } from '../lib/open';

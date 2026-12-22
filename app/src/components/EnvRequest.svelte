@@ -1,7 +1,7 @@
 <script lang="ts">
   // An agent needs a key: its name, why, and a box to paste it. It stands over the page without taking the focus, so
   // what is being typed elsewhere does not end up in it. The value goes to the person's environment, never to the agent.
-  import { fly } from 'svelte/transition';
+  import { fly } from '../lib/motion';
   import { cubicOut } from 'svelte/easing';
   import { app } from '../lib/app.svelte';
   import { openOutside } from '../lib/open';

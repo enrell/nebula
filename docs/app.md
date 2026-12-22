@@ -26,6 +26,10 @@ Three columns: the navigation on the left, the agent in the middle, and a panel 
   session ID, the working directory or the conversation as Markdown, archive, tokens and cost). The session streams
   reasoning, tool calls and text. The composer names the agent the message goes to; `+` loads a skill or attaches
   another agent's context or the Case, and the model is picked beside the send button.
+- **As it is written**: an answer flows at an even pace, however its model sends it, and is Markdown from its first
+  word. The end of the conversation stays in view, unless you scroll up: then it stays where you read, and a button
+  takes you back (**New activity** when something came meanwhile). Point at an answer to copy it as Markdown, and at a
+  block of code to copy just that.
 - **Resume a session**: opencode's sessions that are not agents yet, the ones started in opencode's own window or
   terminal included, are listed under the task box on the home screen and in **Resume a session** (command palette):
   this folder's, or every folder's, searched by title. Resumed, a session becomes an agent with its whole
@@ -39,7 +43,8 @@ Three columns: the navigation on the left, the agent in the middle, and a panel 
   goes with the message as an attachment tied to the words that name it, an agent as its context. Images and files
   from this machine are pasted (`Ctrl+V`), dropped on the box or attached from `+`, up to 20 MB each; an image sent to
   a model that says it does not read images is stopped with a warning. Beside the model, the **effort** picks one of
-  that model's variants (low, high, max…), for models that have them.
+  that model's variants (low, high, max…), for models that have them. `↑` in an empty box brings back what you sent
+  before.
 - **Context**: the ring in the composer is how much of the model's context the conversation uses. It opens to what
   fills it (system prompt, tools, skills, messages…) and to **Compact**, which replaces the conversation so far with a
   summary of it.
@@ -84,7 +89,8 @@ When an answer names a file of the workspace that is an image, a video, a sound 
 click opens it large: arrows go to the next one, a model turns with the mouse, *Add to message* sends it back to the
 agent. **Gallery** (General and Games) lists everything of the kind in the folder, the newest first. Files, Review and
 the board show such files instead of "binary file". One larger than 400 MB, a video the system has no codec for and a
-model with Draco or Meshopt compression are not shown.
+model with Draco or Meshopt compression are not shown. On Linux, sound and video need the GStreamer plugins
+(`gst-plugins-base`, `gst-plugins-good` and `gst-libav`); without them nebula says so instead of playing.
 
 ## The board
 
@@ -180,7 +186,8 @@ requests the session touched. A tool can take the whole window and come back.
     limits.
   - Appearance: the theme; tool calls detailed or compact (a run of calls folded into one row); accent, background,
     text and message colors (dark theme); the UI, content and code fonts and their sizes, the terminal's size;
-    contrast; reduced motion; diffs unified or side by side, wrapped or not, marked by color, symbols or both; the
+    contrast; motion as the system asks, less of it or all of it (with less, nothing slides and answers show as they
+    come); diffs unified or side by side, wrapped or not, marked by color, symbols or both; the
     home screen's background (dots, grid, glow, none, or an image of yours).
   - Models: every model of both engines with its context, longest answer, efforts, whether it reads images and its price,
     as its engine reports them; the ones you star come first in every list; the model and effort a new agent starts with.
@@ -314,7 +321,7 @@ just app-test
   the model's tokens, so it is never run by CI.
 - `just app-bench`: the core's own speed.
 - `just app-desktop-test`: the built Linux app on WebKitGTK, driven through WebKitWebDriver on a headless sway (needs
-  sway and webkit2gtk-4.1).
+  sway and webkit2gtk-4.1). It checks that an answer flows and that what an agent makes shows there too.
 - `app/tests/desktop/desktop.spec.ts`: the same flow in the built Windows app, through its webview's debugging port
   (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333` on Windows; `NEBULA_WINDOW_OFFSCREEN=1` keeps
   the window off the screen).

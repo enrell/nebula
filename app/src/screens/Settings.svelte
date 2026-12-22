@@ -2,7 +2,7 @@
   // Settings, as a page of its own: how nebula reaches opencode, the look, defaults, the tools it can use (gh, glab,
   // ssh), the machines reached over SSH, archived agents, playbooks, skills, keys. The larger sections are in settings/. Changes save as they are made,
   // except the opencode command, which has its own Save.
-  import { fly } from 'svelte/transition';
+  import { fly } from '../lib/motion';
   import { cubicOut } from 'svelte/easing';
   import { app, TOOLS } from '../lib/app.svelte';
   import { ago } from '../lib/format';
@@ -173,6 +173,7 @@
     ['Ctrl ,', 'Settings'],
     ['Ctrl + / Ctrl −', 'Zoom in, zoom out'],
     ['Ctrl 0', 'Zoom back to 100%'],
+    ['↑ in an empty message', 'What you sent before, the latest first'],
     ['@ in a message', 'A file of the workspace, or another agent'],
     ['/ in a message', "One of its engine's commands, at the start of it"],
   ]);
@@ -653,7 +654,7 @@
     }
     .th {
       min-height: 36px;
-      background: #1a1a1a;
+      background: var(--raised);
       color: var(--text-3);
       font-size: 11px;
       text-transform: uppercase;

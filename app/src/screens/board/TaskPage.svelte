@@ -2,7 +2,7 @@
   // One task: its card (written with the planner while a draft), what its agents did, its checks, its review and its
   // changes; and, when it is the person's turn, the ways to finish it or send it back
   import { tick } from 'svelte';
-  import { fade, fly, slide } from 'svelte/transition';
+  import { fade, fly, slide } from '../../lib/motion';
   import { cubicOut } from 'svelte/easing';
   import { app } from '../../lib/app.svelte';
   import { active, agentAt, KINDS, kindOf, stageWord } from '../../lib/board';
@@ -181,7 +181,7 @@
   {#if files.length}
     <div class="tabs" role="tablist">
       <button role="tab" aria-selected={tab === 'task'} class:on={tab === 'task'} onclick={() => (tab = 'task')}>Task</button>
-      <button role="tab" aria-selected={tab === 'changes'} class:on={tab === 'changes'} onclick={() => (tab = 'changes')}>Changes <span class="faint">{files.length} file{files.length === 1 ? '' : 's'}</span>{#if added || removed} <span class="plus">+{added}</span> <span class="minus">−{removed}</span>{/if}</button>
+      <button role="tab" aria-selected={tab === 'changes'} class:on={tab === 'changes'} onclick={() => (tab = 'changes')}>Changes <span class="faint">{files.length} file{files.length === 1 ? '' : 's'}</span>{#if added || removed}{' '}<span class="plus">+{added}</span> <span class="minus">−{removed}</span>{/if}</button>
     </div>
   {/if}
 

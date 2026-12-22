@@ -1,8 +1,8 @@
 <script lang="ts">
   // One image, video, sound or 3D model, small: a click opens it large. It is read only once it is about to be seen.
-  import { fade } from 'svelte/transition';
+  import { fade } from '../../lib/motion';
   import { app } from '../../lib/app.svelte';
-  import { hold, sizeText, thumb, type Place } from '../../lib/media';
+  import { canPlay, NO_PLAYER, hold, sizeText, thumb, type Place } from '../../lib/media';
   import type { MediaFile } from '../../lib/types';
   import Icon from '../Icon.svelte';
   let { file, place = {}, square = false, onopen }: { file: MediaFile; place?: Place; square?: boolean; onopen: () => void } = $props();
@@ -28,6 +28,7 @@
     failed = '';
     // a sound plays where it is; the rest shows small
     if (f.kind === 'audio' && !square) {
+      if (!canPlay()) return void ((src = null), (failed = 'cannot play here'));
       const h = hold(app.scope, app.media, f, place);
       h.url.then((u) => live && (src = u), (e: Error) => live && ((src = null), (failed = e.message)));
       return () => ((live = false), h.release());
@@ -38,7 +39,7 @@
 </script>
 
 {#if file.kind === 'audio' && !square}
-  <div class="sound" bind:this={el}>
+  <div class="sound" bind:this={el} title={failed && !canPlay() ? NO_PLAYER : undefined}>
     <Icon name="sound" size={14} />
     <span class="name ellipsis" title={file.rel}>{name}</span>
     {#if src}<audio controls {src} preload="metadata"></audio>{:else}<span class="faint">{failed || sizeText(file.size)}</span>{/if}

@@ -219,8 +219,11 @@ impl Client {
         let body = resp.bytes().await?;
         let v: Value = if body.is_empty() { Value::Null } else { serde_json::from_slice(&body).unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&body).into_owned())) };
         if !status.is_success() {
-            let msg = v.get("message").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| v.to_string());
-            bail!("{what}: opencode answered {status}: {msg}");
+            // what opencode says is for the person who asked; where it was said helps only when it says nothing
+            if let Some(msg) = v.get("message").and_then(Value::as_str).filter(|m| !m.trim().is_empty()) {
+                bail!("opencode: {msg} ({})", status.as_u16());
+            }
+            bail!("{}: opencode answered {status}: {v}", what.split('?').next().unwrap_or(what));
         }
         Ok(v)
     }

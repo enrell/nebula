@@ -1,7 +1,7 @@
 <script lang="ts">
   // A modal dialog: focus moves in and back, Escape closes it, the page behind is dimmed and inert
   import type { Snippet } from 'svelte';
-  import { fade, scale } from 'svelte/transition';
+  import { fade, scale } from '../lib/motion';
   import { cubicOut } from 'svelte/easing';
   // onclose: told when the dialog closes itself (Escape, the close button, the scrim)
   let { open = $bindable(false), title, width = 520, children, footer, onclose }: { open?: boolean; title: string; width?: number; children: Snippet; footer?: Snippet; onclose?: () => void } = $props();

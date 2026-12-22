@@ -3,12 +3,13 @@
   // context (goal, summary, attempts, last answer), so the agent itself is left alone
   import { app } from '../lib/app.svelte';
   import Icon from '../components/Icon.svelte';
+  import { Follow } from '../lib/follow.svelte';
   import TimelineItem from '../screens/agents/TimelineItem.svelte';
 
   const agent = $derived(app.agent);
   let side = $state<string | null>(null);
   let text = $state('');
-  let scroller: HTMLDivElement | undefined = $state();
+  const follow = new Follow();
   const items = $derived(side ? (app.timelines[side] ?? []) : []);
   const busy = $derived(side ? app.ws?.agents.find((a) => a.session === agent?.session) && items.at(-1)?.streaming : false);
 
@@ -25,8 +26,7 @@
     })();
   });
   $effect(() => {
-    void items.length;
-    queueMicrotask(() => scroller?.scrollTo({ top: scroller.scrollHeight }));
+    if (side) follow.jump();
   });
   async function send() {
     const t = text.trim();
@@ -37,7 +37,7 @@
 </script>
 
 <div class="chat">
-  <div class="body scroll selectable" bind:this={scroller}>
+  <div class="body scroll selectable" use:follow.attach><div>
     {#if !agent}
       <p class="faint pad">Open an agent to ask about it here.</p>
     {:else if !side}
@@ -49,7 +49,7 @@
         <p class="faint pad">Ask about {agent.name}'s work: what it tried, why, what is left. Each question takes its current context; {agent.name} is left alone.</p>
       {/each}
     {/if}
-  </div>
+  </div></div>
   <form class="box" onsubmit={(e) => (e.preventDefault(), send())}>
     <label class="visually-hidden" for="side-chat">Ask about {agent?.name ?? 'the agent'}</label>
     <textarea id="side-chat" rows="1" bind:value={text} disabled={!side} placeholder="Ask about {agent?.name ?? 'the agent'}" onkeydown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), send())}></textarea>

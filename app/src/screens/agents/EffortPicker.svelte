@@ -1,6 +1,6 @@
 <script lang="ts">
   // How hard the agent's model thinks: opencode's variants of it (low, high, max…), shown only for models that have them
-  import { fly } from 'svelte/transition';
+  import { fly } from '../../lib/motion';
   import { app } from '../../lib/app.svelte';
   import type { Agent } from '../../lib/types';
   import Icon from '../../components/Icon.svelte';
