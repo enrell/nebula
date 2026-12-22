@@ -362,7 +362,12 @@ impl Project {
                 out.insert(name.to_string(), row);
             }
         }
-        Ok(json!({"opencode": out, "on": on.iter().map(|x| &x.id).collect::<Vec<_>>()}))
+        let mut claude = Value::Null;
+        if let Some(b) = self.0.sh.claude.lock().await.clone().filter(|b| b.alive()) {
+            let sessions: Vec<String> = self.with_ws(|ws| Ok(ws.state.agents.iter().filter(|a| claude::is(&a.session)).map(|a| a.session.clone()).collect()))?;
+            claude = b.call("mcp.status", json!({"sessions": sessions})).await.unwrap_or_default();
+        }
+        Ok(json!({"claude": claude, "opencode": out, "on": on.iter().map(|x| &x.id).collect::<Vec<_>>()}))
     }
 }
 

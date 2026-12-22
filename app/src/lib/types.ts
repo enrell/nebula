@@ -237,6 +237,10 @@ export interface Model {
   older?: boolean;
   /** it reads images (null: the model does not say) */
   image?: boolean | null;
+  /** it calls tools (null: the model does not say); an agent is of little use without them */
+  tools?: boolean | null;
+  /** dollars per million tokens (absent: the plan pays, or nobody says) */
+  cost?: { input?: number; output?: number; cacheRead?: number } | null;
   /** its efforts (opencode's variants: low, high, max…) */
   variants?: string[];
 }
@@ -285,8 +289,60 @@ export interface Settings {
   defaultModel: string;
   /** the effort a new agent starts with ('' = its model's default) */
   defaultVariant?: string;
+  /** models listed first, as provider/model */
+  favorites: string[];
+  /** MCP servers both engines get */
+  connectors: Connector[];
   /** how the window looks (see lib/look.ts) */
   appearance?: unknown;
+}
+
+/** what a workspace is for */
+export type WorkMode = 'code' | 'investigation' | 'general' | 'games';
+
+/** an MCP server the agents get, on both engines, in the modes it is on for */
+export interface Connector {
+  id: string;
+  name: string;
+  url?: string;
+  command?: string[];
+  /** the variables a local one gets, by name */
+  env?: string[];
+  modes: WorkMode[];
+  /** every use asks first */
+  ask: boolean;
+}
+
+/** a way to connect a provider (or sign in to a connector), as opencode describes it */
+export interface ConnectMethod {
+  type: 'key' | 'env' | 'oauth' | 'command' | 'external';
+  id?: string;
+  label?: string;
+  names?: string[];
+  form?: { key: string; title?: string; description?: string; required?: boolean; type?: string; placeholder?: string; default?: string; options?: { value: string; label?: string }[]; hidden?: boolean }[];
+}
+
+export interface Provider {
+  id: string;
+  name: string;
+  methods: ConnectMethod[];
+  connections: { type: string; id?: string; label?: string; name?: string }[];
+  active: boolean;
+  /** from the person's own configuration */
+  custom: boolean;
+}
+
+/** an agent asked for a key (nebula_env_request) */
+export interface EnvRequest {
+  id: string;
+  name: string;
+  reason: string;
+  link: string;
+  session: string;
+  dir: string;
+  letter: string;
+  agent: string;
+  at: number;
 }
 
 /** an open workspace, by its agents: they work whether it is in view or not */
@@ -304,6 +360,7 @@ export interface Snapshot {
   /** every open workspace, the one in view included, in the order they were opened */
   projects: Project[];
   claude: Claude;
+  envRequests: EnvRequest[];
   version: string;
   palette: number;
 }
@@ -335,6 +392,8 @@ export type CoreEvent = { dir?: string } & (
   | { type: 'resync'; missed: number }
   | { type: 'term'; id: string; data?: string; exit?: boolean }
   | { type: 'automations' }
+  | { type: 'env.requests'; requests: EnvRequest[] }
+  | { type: 'connectors' }
 );
 
 export type Schedule = { kind: 'interval'; minutes: number } | { kind: 'daily'; time: string } | { kind: 'weekdays'; time: string };

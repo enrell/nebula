@@ -1,6 +1,6 @@
 <script lang="ts">
   // Settings, as a page of its own: how nebula reaches opencode, the look, defaults, the tools it can use (gh, glab,
-  // ssh), the machines reached over SSH, archived agents, playbooks, skills, keys. Changes save as they are made,
+  // ssh), the machines reached over SSH, archived agents, playbooks, skills, keys. The larger sections are in settings/. Changes save as they are made,
   // except the opencode command, which has its own Save.
   import { fly } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
@@ -9,23 +9,31 @@
   import { copy } from '../lib/export';
   import { inTauri } from '../lib/api';
   import type { SessionRow, Settings, ClaudeSettings } from '../lib/types';
-  import { engineName, modelGroups } from '../lib/engine';
+  import { engineName } from '../lib/engine';
   import { MODES } from './agents/ModePicker.svelte';
   import type { Look } from '../lib/look';
   import { setHomeImage } from '../lib/homeImage';
   import Icon from '../components/Icon.svelte';
   import Button from '../components/Button.svelte';
+  import Models from './settings/Models.svelte';
+  import Providers from './settings/Providers.svelte';
+  import Variables from './settings/Variables.svelte';
+  import Connectors from './settings/Connectors.svelte';
 
-  type Section = 'general' | 'appearance' | 'defaults' | 'connectors' | 'machines' | 'history' | 'playbooks' | 'skills' | 'keyboard' | 'about';
+  type Section = 'general' | 'appearance' | 'models' | 'providers' | 'variables' | 'connectors' | 'machines' | 'history' | 'playbooks' | 'skills' | 'keyboard' | 'about';
   const SECTIONS: { group: string; items: { id: Section; label: string; icon: string; words: string }[] }[] = [
     { group: 'Personal', items: [
       { id: 'general', label: 'General', icon: 'settings', words: 'opencode claude server command attach summaries permission' },
       { id: 'appearance', label: 'Appearance', icon: 'eye', words: 'theme dark light system color accent font size contrast density tool calls diff motion background zoom' },
-      { id: 'defaults', label: 'Defaults', icon: 'sparkle', words: 'model effort reasoning variant new agent' },
       { id: 'history', label: 'Session history', icon: 'archive', words: 'sessions opencode archived agents restore resume' },
     ] },
+    { group: 'Models', items: [
+      { id: 'models', label: 'Models', icon: 'sparkle', words: 'default model effort reasoning variant new agent context price cost favorite star tokens' },
+      { id: 'providers', label: 'Providers', icon: 'key', words: 'api key deepseek openai anthropic google openrouter local custom sign in opencode' },
+    ] },
     { group: 'Connections', items: [
-      { id: 'connectors', label: 'Connectors', icon: 'link', words: 'github gitlab gh glab ssh opencode sign in' },
+      { id: 'connectors', label: 'Connectors', icon: 'link', words: 'mcp higgsfield tripo github gitlab gh glab ssh opencode sign in' },
+      { id: 'variables', label: 'Variables', icon: 'terminal', words: 'environment env api key token secret' },
       { id: 'machines', label: 'Machines', icon: 'display', words: 'ssh hosts remote vostro' },
     ] },
     { group: 'Investigation', items: [
@@ -36,7 +44,7 @@
     { group: 'nebula', items: [{ id: 'about', label: 'About', icon: 'note', words: 'version license' }] },
   ];
 
-  let section = $state<Section>('general');
+  const section = $derived(app.settingsSection as Section);
   let q = $state('');
   const shown = $derived(
     SECTIONS.map((g) => ({ ...g, items: g.items.filter((i) => !q.trim() || `${i.label} ${i.words}`.toLowerCase().includes(q.trim().toLowerCase())) })).filter((g) => g.items.length),
@@ -68,26 +76,6 @@
   // Claude Code: what it runs, how many at once, and what a new agent may do
   const claude = $derived(app.snap?.claude ?? null);
   const saveClaude = (patch: Partial<ClaudeSettings>) => save({ claude: { ...$state.snapshot(s!.claude), ...patch } });
-
-  // Connectors
-  type Status = { installed: boolean; ok: boolean; detail: string };
-  let connectors = $state<Record<string, Status> | null>(null);
-  let checking = $state(false);
-  async function check() {
-    checking = true;
-    connectors = await app.run('connectors.status');
-    checking = false;
-  }
-  $effect(() => {
-    if (section === 'connectors' && !connectors && !checking) void check();
-  });
-  const CONNECTORS = [
-    { id: 'opencode', name: 'opencode', icon: 'sparkle', what: 'Runs the agents. Found on PATH or where its installers put it.', how: 'curl -fsSL https://opencode.ai/install | bash', cat: 'Agents' },
-    { id: 'claude', name: 'Claude Code', icon: 'sparkle', what: 'Runs the Claude agents, with the sign-in you made in a terminal.', how: 'claude auth login', cat: 'Agents' },
-    { id: 'gh', name: 'GitHub', icon: 'github', what: 'Pull requests, reviews and repositories, through the gh command.', how: 'gh auth login', cat: 'Source control' },
-    { id: 'glab', name: 'GitLab', icon: 'gitlab', what: 'Merge requests and projects, through the glab command.', how: 'glab auth login', cat: 'Source control' },
-    { id: 'ssh', name: 'OpenSSH', icon: 'terminal', what: 'Workspaces on other machines, with your keys.', how: 'ssh-keygen -t ed25519', cat: 'Machines' },
-  ];
 
   // Machines
   let newHost = $state('');
@@ -126,14 +114,6 @@
     if (!setHomeImage(data)) return app.toast('error', 'That image is too large to keep: pick a smaller one');
     await setLook({ home: 'image' });
   }
-
-  // Defaults: the effort, among the variants of the default model (or opencode's default when none is set)
-  const defaultModel = $derived.by(() => {
-    const [providerID, ...rest] = (s?.defaultModel ?? '').split('/');
-    const id = rest.join('/');
-    const ref = providerID && id ? { providerID, id } : app.ws?.defaultModel;
-    return ref ? (app.ws?.models.find((m) => m.id === ref.id && m.providerID === ref.providerID) ?? null) : null;
-  });
 
   // Session history: opencode's sessions, this folder's or every folder's, active or archived in opencode
   let histTab = $state<'active' | 'archived'>('active');
@@ -208,7 +188,7 @@
     {#each shown as g (g.group)}
       <div class="glabel">{g.group}</div>
       {#each g.items as i (i.id)}
-        <button class="sitem" class:on={section === i.id} onclick={() => (section = i.id)}><Icon name={i.icon} size={14} /> {i.label}</button>
+        <button class="sitem" class:on={section === i.id} onclick={() => (app.settingsSection = i.id)}><Icon name={i.icon} size={14} /> {i.label}</button>
       {/each}
     {/each}
   </nav>
@@ -417,46 +397,14 @@
             {/each}
           </div>
         </div>
-      {:else if section === 'defaults'}
-        <h1>Defaults</h1>
-        <p class="lead">What a new agent starts with. Each agent can change its own from its composer.</p>
-        <div class="rows">
-          <div class="row">
-            <div class="rl"><div class="rn">Default model</div><div class="rd">{app.ws ? 'Its provider also says which engine the agent runs on: Claude, or opencode for the rest.' : 'Open a workspace to choose among the models.'}</div></div>
-            <select id="s-model" aria-label="Default model" value={s?.defaultModel ?? ''} onchange={(e) => save({ defaultModel: e.currentTarget.value, defaultVariant: '' })} disabled={!app.ws}>
-              <option value="">opencode's default{app.ws?.defaultModel?.name ? ` (${app.ws.defaultModel.name})` : ''}</option>
-              {#each modelGroups(app.ws?.models ?? []) as g (g.id)}
-                <optgroup label={g.name}>{#each g.models as m (m.providerID + '/' + m.id)}<option value="{m.providerID}/{m.id}">{m.name}{m.free ? ' · free' : ''}{g.id === 'claude' ? '' : ` — ${m.providerID}`}</option>{/each}</optgroup>
-              {/each}
-            </select>
-          </div>
-          <div class="row">
-            <div class="rl"><div class="rn">Default effort</div><div class="rd">How hard a new agent's model thinks: its reasoning level, among that model's own.</div></div>
-            <select aria-label="Default effort" value={s?.defaultVariant ?? ''} onchange={(e) => save({ defaultVariant: e.currentTarget.value })} disabled={!defaultModel?.variants?.length}>
-              <option value="">The model's default</option>
-              {#each defaultModel?.variants ?? [] as v (v)}<option value={v}>{v}</option>{/each}
-            </select>
-          </div>
-        </div>
+      {:else if section === 'models'}
+        <Models />
+      {:else if section === 'providers'}
+        <Providers />
+      {:else if section === 'variables'}
+        <Variables />
       {:else if section === 'connectors'}
-        <h1>Connectors</h1>
-        <p class="lead">The tools nebula uses on {app.remote ?? 'this machine'}, and whether they are ready. Nothing is installed or signed in for you.</p>
-        <div class="table">
-          <div class="th mono"><span class="grow">Integration</span><span class="w-desc">Description</span><span class="w-cat">Category</span><span class="w-act"><button class="mini" onclick={check} disabled={checking} aria-label="Check again"><Icon name="refresh" size={12} /></button></span></div>
-          {#each CONNECTORS as c (c.id)}
-            {@const st = connectors?.[c.id]}
-            <div class="tr">
-              <span class="grow tname"><Icon name={c.icon} size={14} /> {c.name}</span>
-              <span class="w-desc faint small ellipsis" title={st?.detail}>{c.what}</span>
-              <span class="w-cat"><span class="cat mono">{c.cat}</span></span>
-              <span class="w-act">
-                {#if !st}<span class="faint small">{checking ? 'Checking…' : ''}</span>
-                {:else if st.ok}<span class="state ok"><Icon name="check" size={12} /> Ready</span>
-                {:else}<button class="mini wide" onclick={async () => app.toast((await copy(c.how)) ? 'ok' : 'error', `Copied: ${c.how}`)} title="Copy the command that sets it up">{st.installed ? 'Sign in' : 'Install'}</button>{/if}
-              </span>
-            </div>
-          {/each}
-        </div>
+        <Connectors />
       {:else if section === 'machines'}
         <h1>Machines</h1>
         <p class="lead">Machines this window opened workspaces on, over SSH, with your keys. nebula-core runs there (<span class="mono">just app-remote-install HOST</span> puts it in place).</p>
@@ -575,11 +523,6 @@
 <svelte:window onkeydown={(e) => e.key === 'Escape' && !(e.target as HTMLElement).closest('input, textarea, select') && (app.settingsPage = false)} />
 
 <style>
-  .note {
-    margin: -4px 0 10px;
-    font-size: var(--text-sm);
-    line-height: 1.5;
-  }
   .settings {
     position: fixed;
     inset: 0;
@@ -673,231 +616,243 @@
     margin: 0 auto;
     padding: 56px 0 80px;
   }
-  h1 {
-    margin: 0;
-    font-size: 28px;
-    font-weight: 400;
-    letter-spacing: -0.015em;
-  }
-  .lead {
-    margin: 6px 0 28px;
-    color: var(--text-2);
-  }
-  h2 {
-    margin: 28px 0 10px;
-    font-size: var(--text-md);
-    font-weight: 600;
-  }
-  .table {
-    background: var(--bg-2);
-    overflow: hidden;
-  }
-  .th,
-  .tr {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    min-height: 48px;
-    padding: 8px 14px;
-  }
-  .th {
-    min-height: 36px;
-    background: #1a1a1a;
-    color: var(--text-3);
-    font-size: 11px;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-  }
-  .tr + .tr,
-  .th + .tr {
-    border-top: 1px solid var(--line-2);
-  }
-  .grow {
-    flex: 1;
-    min-width: 0;
-  }
-  .tname {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    font-weight: 500;
-  }
-  .w-desc {
-    width: 40%;
-    color: var(--text);
-  }
-  .w-desc.wide {
-    width: 64%;
-  }
-  .w-cat {
-    width: 130px;
-  }
-  .w-act {
-    width: 130px;
-    display: flex;
-    justify-content: flex-end;
-    gap: 6px;
-  }
-  .cat {
-    padding: 2px 7px;
-    border: 1px solid var(--line-2);
-    border-radius: var(--radius-sm);
-    color: var(--text-2);
-    font-size: 11px;
-  }
-  .small {
-    font-size: var(--text-sm);
-  }
-  .block {
-    display: block;
-  }
-  .mini {
-    display: grid;
-    place-items: center;
-    min-width: 26px;
-    height: 26px;
-    padding: 0 8px;
-    border: 1px solid var(--line-2);
-    border-radius: var(--radius-sm);
-    background: var(--bg);
-    font-size: var(--text-sm);
-  }
-  .mini:hover:not(:disabled) {
-    border-color: var(--line-3);
-  }
-  .mini.wide {
-    padding: 0 12px;
-  }
-  .state.ok {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    color: var(--text-2);
-    font-size: var(--text-sm);
-  }
-  .state.ok :global(.icon) {
-    color: var(--ok);
-  }
-  .prod {
-    padding: 0 5px;
-    border-radius: 3px;
-    background: var(--bad-bg);
-    color: var(--bad);
-    font-size: 10.5px;
-    font-weight: 600;
-  }
-  .field {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    max-width: 560px;
-    margin-bottom: 14px;
-  }
-  .field label {
-    font-weight: 500;
-  }
-  .field input,
-  .addhost input {
-    height: 32px;
-    padding: 0 10px;
-    border: 1px solid var(--line-2);
-    border-radius: var(--radius);
-    background: var(--bg);
-  }
-  .help {
-    font-size: var(--text-sm);
-  }
-  .actions {
-    margin-bottom: 8px;
-  }
-  .seg {
-    display: inline-flex;
-    gap: 2px;
-    margin-bottom: 14px;
-    padding: 2px;
-    border-radius: var(--radius);
-    background: var(--raised);
-  }
-  .seg button {
-    height: 28px;
-    padding: 0 12px;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: transparent;
-    color: var(--text-2);
-  }
-  .seg button.on {
-    background: var(--bg-4);
-    color: var(--text);
-  }
-  .switch {
-    position: relative;
-    width: 36px;
-    height: 20px;
-    border: 0;
-    border-radius: 10px;
-    background: var(--bg-4);
-    transition: background var(--dur-2) var(--ease);
-    flex: none;
-  }
-  .switch span {
-    position: absolute;
-    top: 3px;
-    left: 3px;
-    width: 14px;
-    height: 14px;
-    border-radius: 50%;
-    background: var(--text-2);
-    transition: transform var(--dur-2) var(--spring), background var(--dur-2) var(--ease);
-  }
-  .switch[aria-checked='true'] {
-    background: var(--cta);
-  }
-  .switch[aria-checked='true'] span {
-    transform: translateX(16px);
-    background: white;
-  }
-  .rows {
-    display: flex;
-    flex-direction: column;
-  }
-  .row {
-    display: flex;
-    align-items: center;
-    gap: 24px;
-    min-height: 56px;
-    padding: 10px 0;
-    border-bottom: 1px solid var(--line);
-  }
-  .rl {
-    flex: 1;
-    min-width: 0;
-  }
-  .rn {
-    font-weight: 500;
-  }
-  .rd {
-    margin-top: 2px;
-    color: var(--text-3);
-    font-size: var(--text-sm);
-  }
-  .row select,
-  .color {
-    height: 30px;
-    min-width: 200px;
-    padding: 0 8px;
-    border: 1px solid var(--line-2);
-    border-radius: var(--radius);
-    background: var(--bg);
-    color: var(--text);
-  }
-  .ctl {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-  .ctl select {
-    min-width: 120px;
+  /* what every section is made of: the ones in screens/settings use it too */
+  .settings :global {
+    .note {
+      margin: -4px 0 10px;
+      font-size: var(--text-sm);
+      line-height: 1.5;
+    }
+    .page > h1 {
+      margin: 0;
+      font-size: 28px;
+      font-weight: 400;
+      letter-spacing: -0.015em;
+    }
+    .lead {
+      margin: 6px 0 28px;
+      color: var(--text-2);
+    }
+    .page > h2 {
+      margin: 28px 0 10px;
+      font-size: var(--text-md);
+      font-weight: 600;
+    }
+    .table {
+      background: var(--bg-2);
+      overflow: hidden;
+    }
+    .th,
+    .tr {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      min-height: 48px;
+      padding: 8px 14px;
+    }
+    .th {
+      min-height: 36px;
+      background: #1a1a1a;
+      color: var(--text-3);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .tr + .tr,
+    .th + .tr {
+      border-top: 1px solid var(--line-2);
+    }
+    .grow {
+      flex: 1;
+      min-width: 0;
+    }
+    .tname {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-weight: 500;
+    }
+    .w-desc {
+      width: 40%;
+      color: var(--text);
+    }
+    .th .w-desc {
+      color: inherit;
+    }
+    .w-desc.wide {
+      width: 64%;
+    }
+    .w-cat {
+      width: 130px;
+    }
+    .w-act {
+      width: 130px;
+      display: flex;
+      justify-content: flex-end;
+      gap: 6px;
+    }
+    .cat {
+      padding: 2px 7px;
+      border: 1px solid var(--line-2);
+      border-radius: var(--radius-sm);
+      color: var(--text-2);
+      font-size: 11px;
+    }
+    .small {
+      font-size: var(--text-sm);
+    }
+    .block {
+      display: block;
+    }
+    .mini {
+      display: grid;
+      place-items: center;
+      min-width: 26px;
+      height: 26px;
+      padding: 0 8px;
+      border: 1px solid var(--line-2);
+      border-radius: var(--radius-sm);
+      background: var(--bg);
+      font-size: var(--text-sm);
+    }
+    .mini:hover:not(:disabled) {
+      border-color: var(--line-3);
+    }
+    .mini.wide {
+      padding: 0 12px;
+    }
+    .state.ok {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      color: var(--text-2);
+      font-size: var(--text-sm);
+    }
+    .state.ok :global(.icon) {
+      color: var(--ok);
+    }
+    .prod {
+      padding: 0 5px;
+      border-radius: 3px;
+      background: var(--bad-bg);
+      color: var(--bad);
+      font-size: 10.5px;
+      font-weight: 600;
+    }
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-width: 560px;
+      margin-bottom: 14px;
+    }
+    .field label {
+      font-weight: 500;
+    }
+    .field input,
+    .addhost input {
+      height: 32px;
+      padding: 0 10px;
+      border: 1px solid var(--line-2);
+      border-radius: var(--radius);
+      background: var(--bg);
+    }
+    .help {
+      font-size: var(--text-sm);
+    }
+    .actions {
+      margin-bottom: 8px;
+    }
+    .seg {
+      display: inline-flex;
+      gap: 2px;
+      margin-bottom: 14px;
+      padding: 2px;
+      border-radius: var(--radius);
+      background: var(--raised);
+    }
+    .seg button {
+      height: 28px;
+      padding: 0 12px;
+      border: 0;
+      border-radius: var(--radius-sm);
+      background: transparent;
+      color: var(--text-2);
+    }
+    .seg button.on {
+      background: var(--bg-4);
+      color: var(--text);
+    }
+    .switch {
+      position: relative;
+      width: 36px;
+      height: 20px;
+      border: 0;
+      border-radius: 10px;
+      background: var(--bg-4);
+      transition: background var(--dur-2) var(--ease);
+      flex: none;
+    }
+    .switch span {
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: var(--text-2);
+      transition: transform var(--dur-2) var(--spring), background var(--dur-2) var(--ease);
+    }
+    .switch[aria-checked='true'] {
+      background: var(--cta);
+    }
+    .switch[aria-checked='true'] span {
+      transform: translateX(16px);
+      background: white;
+    }
+    .rows {
+      display: flex;
+      flex-direction: column;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      min-height: 56px;
+      padding: 10px 0;
+      border-bottom: 1px solid var(--line);
+    }
+    .rl {
+      flex: 1;
+      min-width: 0;
+    }
+    .rn {
+      font-weight: 500;
+    }
+    .rd {
+      margin-top: 2px;
+      color: var(--text-3);
+      font-size: var(--text-sm);
+    }
+    .row select,
+    .row > input,
+    .color {
+      height: 30px;
+      min-width: 200px;
+      padding: 0 8px;
+      border: 1px solid var(--line-2);
+      border-radius: var(--radius);
+      background: var(--bg);
+      color: var(--text);
+    }
+    .ctl {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .ctl select {
+      min-width: 120px;
+    }
   }
   .color {
     display: flex;

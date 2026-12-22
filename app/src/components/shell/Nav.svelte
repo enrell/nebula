@@ -129,7 +129,7 @@
       <span class="ellipsis">{statusText[status] ?? status}{#if status === 'running' && app.ws}{' '}<span class="faint">{app.ws.server.version}</span>{/if}</span>
     </span>
     {#if status === 'failed' && app.ws}<button class="again" disabled={retrying} onclick={retry}>{retrying ? 'Starting…' : 'Try again'}</button>{/if}
-    <button class="tool" aria-label="Settings" title="Settings (Ctrl+,)" onclick={() => (app.settingsPage = true)}><Icon name="settings" size={15} /></button>
+    <button class="tool" aria-label="Settings" title="Settings (Ctrl+,)" onclick={() => (app.openSettings())}><Icon name="settings" size={15} /></button>
     <button class="tool" aria-label="Command palette" title="Everything else (Ctrl+K)" onclick={() => (app.palette = true)}><Icon name="more" size={15} /></button>
   </footer>
 </nav>

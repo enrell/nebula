@@ -35,6 +35,10 @@ export function want(a: Agent): string {
 
 /** an agent started waiting: tell the examiner if the window is not in front of them */
 export async function notifyWaiting(a: Agent, onOpen: () => void) {
+  await notify(`${a.letter} · ${a.name} ${want(a)}`, a.summary ? a.summary.slice(0, 160) : (a.goal ?? ''), a.session, onOpen);
+}
+
+export async function notify(title: string, body: string, tag: string, onOpen: () => void) {
   if (document.hasFocus()) return;
   if (inTauri()) {
     try {
@@ -45,8 +49,6 @@ export async function notifyWaiting(a: Agent, onOpen: () => void) {
     }
   }
   if (!(await permitted())) return;
-  const title = `${a.letter} · ${a.name} ${want(a)}`;
-  const body = a.summary ? a.summary.slice(0, 160) : (a.goal ?? '');
   if (inTauri()) {
     const { sendNotification } = await import('@tauri-apps/plugin-notification');
     sendNotification({ title, body });
@@ -54,7 +56,7 @@ export async function notifyWaiting(a: Agent, onOpen: () => void) {
     const back = () => (onOpen(), window.removeEventListener('focus', back));
     window.addEventListener('focus', back);
   } else {
-    const n = new Notification(title, { body, tag: a.session });
+    const n = new Notification(title, { body, tag });
     n.onclick = () => (window.focus(), onOpen(), n.close());
   }
 }

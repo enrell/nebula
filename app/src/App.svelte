@@ -4,6 +4,7 @@
   import { app, KEYS } from './lib/app.svelte';
   import Nav from './components/shell/Nav.svelte';
   import Panel from './components/shell/Panel.svelte';
+  import EnvRequest from './components/EnvRequest.svelte';
   import Toasts from './components/Toasts.svelte';
   import CommandPalette from './components/CommandPalette.svelte';
   import NewAgentDialog from './components/NewAgentDialog.svelte';
@@ -61,7 +62,7 @@
     }
     if (mod && e.key === ',') {
       e.preventDefault();
-      app.settingsPage = true;
+      app.openSettings();
       return;
     }
     // the tools' own keys: Ctrl+P files, Ctrl+` terminal, Ctrl+Shift+B browser, Ctrl+Alt+S side chat
@@ -152,6 +153,7 @@
 <NewInvestigation />
 <ResumeDialog />
 <MoveAgentDialog />
+<EnvRequest />
 <Toasts />
 
 <style>

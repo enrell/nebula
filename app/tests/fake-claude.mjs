@@ -183,9 +183,11 @@ async function pump() {
   busy = false;
 }
 
+let servers = [];
 function control(r) {
   switch (r.subtype) {
     case 'initialize':
+      servers = Object.keys(r.mcpServers ?? {});
       log({ initialize: { mcp: Object.keys(r.mcpServers ?? {}).sort(), ask: (typeof r.settings === 'string' ? JSON.parse(r.settings) : r.settings)?.permissions?.ask, append: r.appendSystemPrompt ?? '' } });
       return { ...(r.mcpServers ? { mcp_servers_applied: true } : {}), ...(r.settings ? { settings_applied: true } : {}), commands: [{ name: 'compact', description: 'Free up context by summarizing the conversation so far', argumentHint: '', builtin: true }, { name: 'review-pr', description: 'Review a pull request', argumentHint: '<number>' }], agents: [], output_style: 'default', available_output_styles: ['default'], models: MODELS, account: { email: 'someone@example.com', organization: 'Someone', subscriptionType: 'Claude Max', apiProvider: 'firstParty' }, pid: process.pid };
     case 'interrupt':
@@ -202,6 +204,8 @@ function control(r) {
       return {};
     case 'get_context_usage':
       return { categories: [{ name: 'System prompt', tokens: 3088, kind: 'used' }, { name: 'System tools', tokens: 11044, kind: 'used' }, { name: 'Messages', tokens: 900 * turns, kind: 'used' }, { name: 'Free space', tokens: 985868 - 900 * turns, kind: 'free' }], totalTokens: 14132 + 900 * turns, maxTokens: 1000000, rawMaxTokens: 1000000, percentage: 1, model, gridRows: [], memoryFiles: [], mcpTools: [], agents: [], isAutoCompactEnabled: true, apiUsage: null };
+    case 'mcp_status':
+      return { mcpServers: servers.map((name) => ({ name, status: name === 'nebula' ? 'connected' : 'needs-auth' })) };
     case 'stop_task':
       if (running.delete(r.task_id)) say({ type: 'system', subtype: 'task_notification', task_id: r.task_id, status: 'stopped', output_file: '', summary: 'stopped' });
       return {};

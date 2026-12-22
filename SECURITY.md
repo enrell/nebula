@@ -40,6 +40,15 @@ and is not a vulnerability follows from that:
   removes `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and
   `ANTHROPIC_BASE_URL` from its environment. Its own permission rules decide
   what asks; nebula never starts it with permissions bypassed.
+- **Keys**: a provider's key goes to opencode's own store and a variable to
+  your environment, in a file only you can read. The core does not log
+  either, send it to an agent or put it in the state it sends the window,
+  which shows a variable's value only when you ask. The programs you run,
+  agents with a shell included, can read your environment: that is not a
+  vulnerability. A tool call that gets nebula to hand out a value, or to set
+  a variable you did not confirm, is.
+- **Connectors** run or call MCP servers you add, with your account there.
+  Each use asks first unless you turn that off.
 - **Another machine** is reached with the system's `ssh` and your keys, through
   a forwarded local port. Nothing listens beyond 127.0.0.1 on either side.
 - **Background commands**: Stop ends commands an agent started, and on Linux

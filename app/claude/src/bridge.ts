@@ -351,6 +351,10 @@ class Session {
     return { total: c.totalTokens, max: c.rawMaxTokens, percentage: c.percentage, model: c.model, categories: c.categories.map((x) => ({ name: x.name, tokens: x.tokens, kind: x.kind })) };
   }
 
+  async mcp() {
+    return this.q ? await this.q.mcpServerStatus() : [];
+  }
+
   async stopTask(id: string) {
     await this.q?.stopTask(id);
   }
@@ -443,6 +447,14 @@ async function lists(dir: string) {
 
 const methods: Record<string, (p: Json) => unknown> = {
   lists: (p) => lists(p.dir),
+  // how the MCP servers do in the sessions that have a process now
+  'mcp.status': async (p) => {
+    const out: Json = {};
+    for (const id of p.sessions as string[]) {
+      for (const m of (await sessions.get(id)?.mcp()) ?? []) out[m.name] = { status: m.status, ...(m.error ? { error: m.error } : {}) };
+    }
+    return out;
+  },
   // a variable the person set or removed: the processes started from now on have it
   env: (p) => {
     if (p.value == null) delete process.env[p.name];

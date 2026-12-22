@@ -15,9 +15,13 @@
   const groups = $derived.by(() => {
     const all = (app.ws?.models ?? []).filter((m) => !q || `${m.name} ${m.providerID}/${m.id}`.toLowerCase().includes(q.toLowerCase()));
     const found = modelGroups(all);
-    if (agent) return [found.find((g) => g.id === agent.engine) ?? { id: agent.engine, name: engineName(agent.engine), models: [] }];
+    // the starred ones first, on their own
+    const fav = new Set(app.settings?.favorites ?? []);
+    const starred = all.filter((m) => fav.has(`${m.providerID}/${m.id}`) && (!agent || (m.providerID === 'claude') === (agent.engine === 'claude')));
+    const first = starred.length ? [{ id: 'starred' as const, name: 'Starred', models: starred }] : [];
+    if (agent) return [...first, found.find((g) => g.id === agent.engine) ?? { id: agent.engine, name: engineName(agent.engine), models: [] }];
     // Claude Code without models says why
-    return !q && claudeNote && !found.some((g) => g.id === 'claude') ? [{ id: 'claude' as const, name: 'Claude', models: [] }, ...found] : found;
+    return [...first, ...(!q && claudeNote && !found.some((g) => g.id === 'claude') ? [{ id: 'claude' as const, name: 'Claude', models: [] }] : []), ...found];
   });
   const claudeNote = $derived(
     claude?.status === 'starting' ? 'Asking Claude Code for its models…'
@@ -56,7 +60,7 @@
       <input placeholder="Search models" bind:value={q} autofocus aria-label="Search models" onkeydown={(e) => e.key === 'Escape' && (open = false)} />
       <ul class="scroll">
         {#each groups as g (g.id)}
-          {#if !agent}<li class="group faint">{g.name}{#if g.id === 'claude' && claude?.plan}<span class="plan">{claude.plan}</span>{/if}</li>{/if}
+          {#if !agent || groups.length > 1}<li class="group faint">{g.name}{#if g.id === 'claude' && claude?.plan}<span class="plan">{claude.plan}</span>{/if}</li>{/if}
           {#each g.models as m (m.providerID + '/' + m.id)}
             <li>
               <button class:on={current?.id === m.id && current?.providerID === m.providerID} class:older={m.older} onclick={() => pick(m)} title={m.description ?? ''}>

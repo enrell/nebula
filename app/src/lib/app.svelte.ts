@@ -2,7 +2,7 @@
 // agent in view, open dialogs). Components read it and call its actions; nothing else talks to the core.
 
 import { api, inTauri, useRemote } from './api';
-import { notifyWaiting, setTitle } from './attention';
+import { notify, notifyWaiting, setTitle } from './attention';
 import { applyLook, lookOf, type Look } from './look';
 import type { Agent, Attachment, Change, Command, CoreEvent, DiffFile, Entry, Item, Settings, Snapshot, Sub, Workspace, Project } from './types';
 
@@ -151,6 +151,10 @@ class AppState {
   sub = $state<string | null>(null);
   /** bumped when the automations change, so their page reloads */
   automationsRev = $state(0);
+  /** the connectors changed on an engine: their states are asked again */
+  connectorsRev = $state(0);
+  /** the section Settings opens at */
+  settingsSection = $state('general');
   /** the Files tool's finder takes the focus (Ctrl+P) */
   focusFinder = $state(false);
   /** each open terminal's output: base64 data, or its end */
@@ -410,6 +414,17 @@ class AppState {
       case 'automations':
         this.automationsRev++;
         break;
+      case 'connectors':
+        this.connectorsRev++;
+        break;
+      case 'env.requests': {
+        if (!this.snap) return;
+        const known = new Set(this.snap.envRequests.map((r) => r.id));
+        this.snap.envRequests = ev.requests;
+        const r = ev.requests.find((x) => !known.has(x.id));
+        if (r) void notify(`${r.letter} · ${r.agent} asks for ${r.name}`, r.reason, r.id, () => {});
+        break;
+      }
       case 'term':
         this.termListeners.get(ev.id)?.(ev.data ?? null, !!ev.exit);
         break;
@@ -532,6 +547,27 @@ class AppState {
       this.toast('error', (e as Error).message);
       return null;
     }
+  }
+
+  /** a call whose failure is shown where it was made: it throws */
+  call<T = unknown>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+    return api().call<T>(method, params);
+  }
+
+  /** a call that answers nothing: whether it went through, its failure as a toast */
+  async done(method: string, params: Record<string, unknown> = {}): Promise<boolean> {
+    try {
+      await api().call(method, params);
+      return true;
+    } catch (e) {
+      this.toast('error', (e as Error).message);
+      return false;
+    }
+  }
+
+  openSettings(section = 'general') {
+    this.settingsSection = section;
+    this.settingsPage = true;
   }
 
   /** a workspace on another machine: nebula-core starts there over SSH, and this window becomes its UI */

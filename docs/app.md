@@ -113,11 +113,15 @@ requests the session touched. A tool can take the whole window and come back.
     text and message colors (dark theme); the UI, content and code fonts and their sizes, the terminal's size;
     contrast; reduced motion; diffs unified or side by side, wrapped or not, marked by color, symbols or both; the
     home screen's background (dots, grid, glow, none, or an image of yours).
-  - Defaults: the model and the effort a new agent starts with.
+  - Models: every model of both engines with its context, longest answer, efforts, whether it reads images and its price,
+    as its engine reports them; the ones you star come first in every list; the model and effort a new agent starts with.
+  - Providers: opencode's providers, connected with a key or the provider's own sign-in. See *Models and keys*.
+  - Variables: keys and other values in your environment. See *Models and keys*.
   - Session history: opencode's sessions, this folder's or every folder's, searched by title; resume one as an
     agent, open it in its own folder, archive it in opencode or bring it back.
-  - Connectors (opencode, GitHub, GitLab, OpenSSH: ready or what to run), machines, playbooks, skills, every key,
-    and the version.
+  - Connectors: MCP servers for the agents of both engines (see *Connectors*), and whether opencode, Claude Code, GitHub,
+    GitLab and OpenSSH are ready, or what to run.
+  - Machines, playbooks, skills, every key, and the version.
 - **New investigation** (the `+` beside *Investigations*): a template (Web app and API, Android app, Blocked scraper,
   Load test, Custom), then a name, a place on this machine or the one you are connected to, and what it is about.
   nebula makes the folder, opens it and starts the template's agents with their tasks.
@@ -126,6 +130,38 @@ Keys: `Ctrl+K` the command palette, `Ctrl+N` the home screen (`Ctrl+Shift+N` an 
 `Alt+1`…`Alt+8` an agent, `Ctrl+J` the next agent waiting for you, `Ctrl+.` interrupts the current one, `Y`/`N` answers
 its permission, `/` goes to the composer, `Ctrl +` and `Ctrl −` zoom the window (`Ctrl 0` back to 100%, kept
 for next time). They work from anywhere in the window, the terminal included.
+
+## Models and keys
+
+- **A provider** is connected in opencode itself, through its own API: the key or sign-in is kept by opencode, and works
+  in every program that uses that opencode. nebula does not keep it.
+- **Your own provider** (a server with an OpenAI or Anthropic API, such as LM Studio) goes into opencode's global
+  configuration. nebula shows the change first, writes it only if the file is still what you saw, leaves comments and
+  everything else as they were, and keeps a copy beside it (`opencode.json.before-nebula-<date>`).
+- **Variables** are set for you, not only for nebula. On Linux they go to `~/.config/nebula/env.sh` (readable by you
+  only), which your `.bashrc`, `.zshenv` or `.profile`, those that exist, read with one line nebula adds, and to
+  `environment.d` and fish's `conf.d`; on Windows they are your user's variables. Programs you start from then on have
+  them.
+- **An agent that needs a key** asks with `nebula_env_request`: a box names the variable, the reason and the agent. Paste
+  the value and it is saved as a variable, and the agent is told only that it is there and how to load it. Close the box
+  and the agent is told you did not give it. If you take more than a minute, the agent goes on and gets a message when you
+  answer. Names that change how programs run (`PATH`, `LD_PRELOAD`…) or who pays for Claude (`ANTHROPIC_API_KEY`) are
+  refused.
+
+A variable is readable by every program you run, an agent with a shell included. The box keeps the key out of the
+conversation, and so away from the model's provider, as long as nothing prints it.
+
+## Connectors
+
+An MCP server set up once reaches the agents of both engines, in the modes it is on for.
+
+- **Higgsfield** (images, video, audio) is `https://mcp.higgsfield.ai/mcp`. It needs a paid plan, and generating spends
+  its credits. **Tripo** (3D) is an alpha that works through Blender with its add-on. Any other is added by its address
+  or its command.
+- **Signing in** is each engine's: opencode's opens the service's page from Settings; Claude Code's is a command you run
+  in a terminal (`claude mcp add`, then `claude mcp login`), which Settings copies for you.
+- **Ask before each use** is on for a new one, since a use may spend money. Turning it on or off starts an opencode that has
+  no agent at work again; with one at work, it applies the next time it starts.
 
 ## Sharing between agents
 
@@ -201,6 +237,8 @@ just app-test
   (`app/tests/fake-opencode.ts`) and a fake Claude Code (`app/tests/fake-claude.mjs`) in Chrome.
 - `just app-claude-test`: the core against the Claude Code of this machine, a few short turns with Haiku in a
   throw-away folder. Spends a little of your plan, so it is never run by CI.
+- `NEBULA_TEST_OPENCODE=<opencode> bun app/tests/opencode.live.ts`: providers, connectors and a request for a key against
+  a real opencode in a throw-away home, with a script for a model. Spends nothing.
 - `just app-model-test OPENCODE MODEL`: the harness against a real opencode and model, in a throw-away home. Spends
   the model's tokens, so it is never run by CI.
 - `just app-bench`: the core's own speed.
