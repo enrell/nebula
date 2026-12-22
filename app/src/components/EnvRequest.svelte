@@ -51,7 +51,7 @@
         <input type={seen ? 'text' : 'password'} class="mono" bind:value placeholder="Paste the value" aria-label="Value of {r.name}" autocomplete="off" spellcheck="false" onkeydown={(e) => e.key === 'Escape' && (e.stopPropagation(), answer())} />
         <button type="button" class="x" aria-label={seen ? 'Hide the value' : 'Show the value'} onclick={() => (seen = !seen)}><Icon name={seen ? 'eye-off' : 'eye'} size={14} /></button>
       </div>
-      <footer>
+      <footer data-act>
         <span class="faint">Saved in your environment{app.remote ? ` on ${app.remote}` : ''}. The agent is told it is there, not what it is.</span>
         <Button variant="primary" type="submit" disabled={!value.trim() || busy}>Save</Button>
       </footer>

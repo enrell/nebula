@@ -66,7 +66,7 @@
 <svelte:window onkeydown={key} />
 
 {#if q}
-  <div class="ask" role="group" aria-label="{agent.name} asks" transition:fly={{ y: 10, duration: 200, easing: cubicOut }}>
+  <div class="ask" data-act role="group" aria-label="{agent.name} asks" transition:fly={{ y: 10, duration: 200, easing: cubicOut }}>
     <div class="head">
       <span class="who"><strong>{agent.name}</strong> asks</span>
       {#if questions.length > 1}

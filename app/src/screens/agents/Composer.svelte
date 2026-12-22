@@ -210,7 +210,7 @@
   }
 </script>
 
-<div class="composer" style="--c: var(--agent-{agent.color % 8})">
+<div class="composer" data-act style="--c: var(--agent-{agent.color % 8})">
   {#if c.share.length || c.catalog || c.files.length}
     <div class="with" transition:fly={{ y: 3, duration: 140 }}>
       <span class="faint">With</span>

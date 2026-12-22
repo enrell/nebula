@@ -3,10 +3,39 @@
   import { cubicOut } from 'svelte/easing';
   import { app } from '../lib/app.svelte';
   import Icon from './Icon.svelte';
+
+  // it never sits on what is there to be pressed: the message box, a question, the buttons at the foot of a dialog
+  // (each says so with data-act). It goes above them, one after the other, and back down when they leave.
+  const FOOT = 16;
+  let list: HTMLElement;
+  let foot = $state(FOOT);
+  function place() {
+    const { offsetHeight: h, offsetWidth: w } = list;
+    if (!h) return;
+    const left = innerWidth - FOOT - w;
+    const acts = [...document.querySelectorAll('[data-act]')].map((e) => e.getBoundingClientRect()).filter((r) => r.height && r.right > left);
+    let at = FOOT;
+    for (let i = 0; i <= acts.length; i++) {
+      const [top, bottom] = [innerHeight - at - h, innerHeight - at];
+      const hit = acts.find((r) => r.top < bottom && r.bottom > top);
+      if (!hit) break;
+      at = innerHeight - hit.top + 8;
+    }
+    // no room over them
+    foot = innerHeight - at - h < 8 ? FOOT : at;
+  }
+  $effect(() => {
+    if (!app.toasts.length) return;
+    place();
+    // a screen changes under it, a message box grows
+    const every = setInterval(place, 120);
+    return () => clearInterval(every);
+  });
+
   const icons = { info: 'dot', ok: 'check', warn: 'alert', error: 'alert' } as const;
 </script>
 
-<div class="toasts" role="status" aria-live="polite">
+<div class="toasts" bind:this={list} style="bottom: {foot}px" role="status" aria-live="polite">
   {#each app.toasts as t (t.id)}
     <div class="toast t-{t.level}" animate:flip={{ duration: 180 }} in:fly={{ y: 10, duration: 200, easing: cubicOut }} out:fly={{ x: 16, duration: 160 }}>
       <Icon name={icons[t.level]} size={15} />
@@ -21,7 +50,6 @@
   .toasts {
     position: fixed;
     right: 16px;
-    bottom: 16px;
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -41,13 +69,13 @@
   .toast :global(.icon) {
     margin-top: 2px;
   }
-  .t-ok :global(.icon:first-child) {
+  .t-ok > :global(.icon) {
     color: var(--ok);
   }
-  .t-warn :global(.icon:first-child) {
+  .t-warn > :global(.icon) {
     color: var(--warn);
   }
-  .t-error :global(.icon:first-child) {
+  .t-error > :global(.icon) {
     color: var(--bad);
   }
   span {

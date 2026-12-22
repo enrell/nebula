@@ -211,7 +211,7 @@
     <div class="error-bar" transition:fly={{ y: 6, duration: 160 }}><Icon name="alert" size={14} /> <span class="selectable">{agent.activity.error}</span></div>
   {/if}
 
-  {#if agent.jobs?.length}<div class="jobs"><BackgroundJobs {agent} /></div>{/if}
+  {#if agent.jobs?.length}<div class="jobs" data-act><BackgroundJobs {agent} /></div>{/if}
   <Composer {agent} onsend={() => follow.end()} />
 </section>
 

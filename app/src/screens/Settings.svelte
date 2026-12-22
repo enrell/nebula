@@ -281,7 +281,7 @@
         </div>
       {:else if section === 'appearance'}
         <h1>Appearance</h1>
-        <p class="lead">How nebula looks: the theme, colors, type, how much of each tool call shows, and how diffs read. <span class="mono">Ctrl +</span> and <span class="mono">Ctrl −</span> zoom the whole window ({Math.round(app.zoom * 100)}% now).</p>
+        <p class="lead">How nebula looks: the theme, colors, type, how much of each tool call shows, and how diffs read. <span class="mono">Ctrl +</span> and <span class="mono">Ctrl −</span> zoom the whole window ({Math.round(app.zoom * 100)}% now).</p>
         <div class="rows">
           <div class="row">
             <div class="rl"><div class="rn">Theme</div><div class="rd">Light or dark colors, or the system's setting.</div></div>
@@ -684,10 +684,6 @@
     }
     .w-desc {
       width: 40%;
-      color: var(--text);
-    }
-    .th .w-desc {
-      color: inherit;
     }
     .w-desc.wide {
       width: 64%;

@@ -31,6 +31,15 @@ test('made things and a game', async ({ page }) => {
   const talk = page.locator('.session .timeline');
   await expect(talk.locator('.tile img')).toHaveCount(2, { timeout: 20_000 });
   await expect(talk.locator('audio')).toHaveCount(1);
+  // a notice goes above the message box, not over its Send
+  await page.keyboard.press('Control+0');
+  const notice = page.locator('.toast', { hasText: 'Zoom 100%' });
+  await expect(notice).toBeVisible();
+  const overlap = async () => {
+    const [n, c] = [(await notice.boundingBox())!, (await page.locator('.composer').boundingBox())!];
+    return { beside: n.x < c.x + c.width && n.x + n.width > c.x, over: n.y + n.height > c.y };
+  };
+  await expect.poll(overlap).toEqual({ beside: true, over: false });
   // the sound plays, to its end, from where it is put
   const note = talk.locator('audio');
   const where = () => note.evaluate((x: HTMLAudioElement) => x.currentTime);

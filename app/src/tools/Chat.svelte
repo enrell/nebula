@@ -52,7 +52,7 @@
       {/each}
     {/if}
   </div></div>
-  <form class="box" onsubmit={(e) => (e.preventDefault(), send())}>
+  <form data-act class="box" onsubmit={(e) => (e.preventDefault(), send())}>
     <label class="visually-hidden" for="side-chat">Ask about {agent?.name ?? 'the agent'}</label>
     <textarea id="side-chat" rows="1" bind:value={() => text, (v) => (app.drafts[`side ${on}`] = v)} disabled={!side} placeholder="Ask about {agent?.name ?? 'the agent'}" onkeydown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), send())}></textarea>
     <button class="send" type="submit" aria-label="Ask" disabled={!text.trim() || !side || !!busy}><Icon name="arrow" size={13} /></button>

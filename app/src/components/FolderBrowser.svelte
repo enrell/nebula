@@ -184,7 +184,7 @@
     {#if listing?.more}<li class="empty faint">Only the first 1000 folders: filter to find the others.</li>{/if}
   </ul>
 
-  <div class="foot">
+  <div class="foot" data-act>
     <span class="mono faint ellipsis" title={isPath ? filter.trim() : listing?.dir}>{error || (isPath ? filter.trim() : listing?.dir) || 'Reading…'}</span>
     <Button variant="primary" icon="folder" kbd="Ctrl ⏎" disabled={!listing} onclick={choose}>{action}</Button>
   </div>

@@ -26,7 +26,7 @@
 
 <svelte:window onkeydown={key} />
 
-<div class="perm" role="alert" transition:fly={{ y: 10, duration: 200, easing: cubicOut }}>
+<div class="perm" data-act role="alert" transition:fly={{ y: 10, duration: 200, easing: cubicOut }}>
   <div class="text">
     <span class="title"><Icon name="lock" size={14} /> <strong>{agent.name}</strong> {verb}</span>
     {#if permission.resources?.length}

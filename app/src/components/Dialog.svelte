@@ -64,7 +64,7 @@
         </button>
       </header>
       <div class="body scroll">{@render children()}</div>
-      {#if footer}<footer>{@render footer()}</footer>{/if}
+      {#if footer}<footer data-act>{@render footer()}</footer>{/if}
     </div>
   </div>
 {/if}

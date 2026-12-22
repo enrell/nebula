@@ -136,7 +136,7 @@
               </button></li>
             {/each}
           </ul>
-          <div class="foot"><Button variant="primary" onclick={next}>Continue</Button></div>
+          <div class="foot" data-act><Button variant="primary" onclick={next}>Continue</Button></div>
         </div>
       {:else}
         <div class="stepbody" in:fly={{ x: 10, duration: 180 }}>
@@ -156,7 +156,7 @@
             <label for="ni-task">What it is about <span class="faint">{tpl.agents.length ? `${tpl.agents.length} agents start with it, each with its part` : 'the first agent starts with it'}</span></label>
             <textarea id="ni-task" rows="4" bind:value={task} placeholder="What should the agents find out?"></textarea>
           </div>
-          <div class="foot">
+          <div class="foot" data-act>
             <Button variant="ghost" onclick={() => (step = 1)} disabled={busy}>Back</Button>
             <Button variant="primary" onclick={create} disabled={!name.trim() || !parent || busy}>{busy ? 'Creating…' : 'Create investigation'}</Button>
           </div>

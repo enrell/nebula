@@ -363,7 +363,7 @@
   {/if}
 
   {#if mine || sent}
-    <footer transition:slide={{ duration: 200, easing: cubicOut }}>
+    <footer data-act transition:slide={{ duration: 200, easing: cubicOut }}>
       {#if behind > 0 && task.stage === 'yours'}
         <div class="behind"><span>{task.base} moved {behind} commit{behind === 1 ? '' : 's'} since this was checked.</span><button class="link" disabled={busy} onclick={() => act('board.update')}>Bring them in and check again</button></div>
       {/if}

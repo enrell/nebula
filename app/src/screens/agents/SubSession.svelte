@@ -88,7 +88,7 @@
   {#if agent.engine === 'claude'}
     <p class="faint only">Claude Code runs its subagents by itself: write to <button onclick={() => (app.sub = null)}>{agent.name}</button> to steer it.</p>
   {:else}
-  <form class="box" onsubmit={(e) => (e.preventDefault(), send())}>
+  <form class="box" data-act onsubmit={(e) => (e.preventDefault(), send())}>
     <label class="visually-hidden" for="sub-msg">Message to the subagent</label>
     <textarea id="sub-msg" rows="1" bind:value={() => text, (v) => (app.drafts[sub.session] = v)} placeholder={running ? 'A follow-up: it gets it while it works' : 'A follow-up: it starts another round'} onkeydown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), send())}></textarea>
     <button class="send" type="submit" aria-label="Send" disabled={!text.trim()}><Icon name="arrow" size={14} /></button>

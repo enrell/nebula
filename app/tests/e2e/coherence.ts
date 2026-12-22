@@ -146,7 +146,7 @@ export function look(): Finding[] {
     }
     if (x > v.l && x < v.r && y > v.t && y < v.b) {
       const top = document.elementFromPoint(x, y);
-      if (top && !e.contains(top) && !top.contains(e) && !(e as HTMLInputElement).labels?.length && !top.closest('.toasts, [role="menu"], [role="listbox"], .pop, [role="dialog"], [role="tooltip"]') && getComputedStyle(e).pointerEvents !== 'none') add('covered', e, `by ${where(top)}`);
+      if (top && !e.contains(top) && !top.contains(e) && !(e as HTMLInputElement).labels?.length && !(top.closest('.toasts') && !e.closest('[data-act]')) && !top.closest('[role="menu"], [role="listbox"], .pop, [role="dialog"], [role="tooltip"]') && getComputedStyle(e).pointerEvents !== 'none') add('covered', e, `by ${where(top)}`);
     }
   });
   const ids = new Map<string, number>();

@@ -19,7 +19,7 @@
   }
 </script>
 
-<div class="plan" role="group" aria-label="{agent.name}'s plan" transition:fly={{ y: 10, duration: 200, easing: cubicOut }}>
+<div class="plan" data-act role="group" aria-label="{agent.name}'s plan" transition:fly={{ y: 10, duration: 200, easing: cubicOut }}>
   <div class="head"><Icon name="note" size={14} /> <span><strong>{agent.name}</strong> has a plan</span></div>
   <div class="text scroll selectable">{@html markdown(permission.plan || 'The plan is in its last message.')}</div>
   <form class="foot" onsubmit={(e) => (e.preventDefault(), reply(!changes.trim()))}>
