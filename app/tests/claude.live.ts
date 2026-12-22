@@ -133,6 +133,23 @@ try {
   }
   await idle(a);
 
+  // one that holds the agent, sent to the background by the person
+  await say(a, 'With your Bash tool, in the foreground (no run_in_background), run exactly: sleep 240 && echo later. If it goes to the background, just say moved.');
+  await until('it waits', async () => {
+    const x = await agent(a);
+    if (x.activity.permission) await call('agent.permission', { session: a, request: x.activity.permission.id, decision: 'once' });
+    return (await items(a)).some((i) => i.kind === 'tool' && i.name === 'Bash' && i.status === 'running' && !x.activity.permission);
+  }, 60_000);
+  await Bun.sleep(3000);
+  const was = (await agent(a)).jobs.length;
+  const sent = Date.now();
+  check('sent to the background', (await call('agent.background', { session: a })) === true, `${was} jobs before`);
+  const freed = await until('its agent goes on', async () => { const x = await agent(a); return x.activity.state !== 'working' && x; }, 60_000);
+  const moved = freed?.jobs.find((j: Json) => j.command?.includes('sleep 240'));
+  check('it runs in the background', moved?.status === 'running', [`${Date.now() - sent} ms`, await answer(a), moved]);
+  if (moved) check('and it stops too', (await call('job.cancel', { id: moved.id })).status === 'cancelled');
+  await idle(a);
+
   await say(a, 'Count from 1 to 400, one number per line, no tools.');
   await Bun.sleep(2500);
   await call('agent.interrupt', { session: a });

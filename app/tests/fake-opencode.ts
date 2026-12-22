@@ -36,6 +36,8 @@ interface Session {
   instructions: Record<string, string>;
   running: boolean;
   interrupted: boolean;
+  /** a command it waits for: lets it go on in the background */
+  release?: (() => void) | null;
   form?: { id: string; resolve: (v: unknown) => void } | null;
   permission: { id: string; resolve: (d: string) => void } | null;
   rules?: Json[];
@@ -305,6 +307,43 @@ function runInBackground(s: Session, text: string) {
   }, 400);
 }
 
+// a command that holds its agent until it is stopped, or sent to the background
+async function runHeld(s: Session) {
+  s.running = true;
+  s.interrupted = false;
+  s.turns++;
+  const sid = s.id;
+  const [msg, call, started] = [id('msg'), id('call'), now()];
+  const command = 'make -C firmware all && ./firmware/tools/check-image.sh build/firmware.bin';
+  emit('session.execution.started', { sessionID: sid });
+  emit('session.step.started', { sessionID: sid, assistantMessageID: msg, agent: 'build', model: s.model ?? models[0] });
+  emit('session.tool.input.started', { sessionID: sid, assistantMessageID: msg, id: call, name: 'shell' });
+  emit('session.tool.called', { sessionID: sid, assistantMessageID: msg, id: call, input: { command, description: 'Build the firmware' }, executed: false });
+  let moved = false;
+  s.release = () => (moved = true);
+  while (!moved && !s.interrupted) await sleep(40);
+  s.release = null;
+  const content: Json[] = [];
+  if (!moved) return finish(s, msg, content, started, true);
+  const job: Job = { info: { kind: 'shell', id: id('sh'), sessionID: sid, status: 'running', title: command, time: { started }, shellID: '', command }, shell: { id: '', output: 'CC main.o\nCC radio.o\n' } };
+  job.info.shellID = job.shell.id = job.info.id;
+  jobs.set(job.info.id, job);
+  shells.set(job.shell.id, job.shell);
+  emit('experimental.job.updated', { info: job.info });
+  const out = 'The command is running in the background.';
+  emit('session.tool.success', { sessionID: sid, assistantMessageID: msg, id: call, content: [{ type: 'text', text: out }] });
+  content.push({ type: 'tool', id: call, name: 'shell', state: { status: 'completed', input: { command }, content: [{ type: 'text', text: out }] }, time: { created: started, completed: now() } });
+  const note = id('msg');
+  const text = `User requested that active blocking work be moved to the background.\n\nBackgrounded work:\n- shell: ${command}\n\nThe backgrounded work is still unfinished. Move on to other work if you can.`;
+  emit('session.inbox.enqueued', { sessionID: sid, inboxID: note, item: { type: 'synthetic', payload: { text }, delivery: 'steer' } });
+  emit('session.inbox.delivered', { sessionID: sid, inboxID: note });
+  const words = 'The build goes on by itself. Meanwhile I read the image check.';
+  emit('session.text.started', { sessionID: sid, assistantMessageID: msg, ordinal: 0 });
+  emit('session.text.ended', { sessionID: sid, assistantMessageID: msg, ordinal: 0, text: words });
+  content.push({ type: 'text', text: words });
+  return finish(s, msg, content, started, false);
+}
+
 function finishJob(job: Job, status: string, told = true) {
   clearInterval(job.timer);
   if (job.info.status !== 'running') return;
@@ -455,6 +494,7 @@ async function run(s: Session, text: string) {
   if (/You (plan|review) (this|one) task|nebula's board/.test(s.instructions['nebula-role'] ?? '') && !s.parentID) return runRole(s, text);
   if (/hills at dusk/i.test(text) && !s.parentID) return runMaker(s);
   if (/subagents?/i.test(text) && !s.parentID) return runSubagents(s);
+  if (/wait for the build/i.test(text) && !s.parentID) return runHeld(s);
   if (/in the background/i.test(text) && !s.parentID) runInBackground(s, text);
   s.running = true;
   s.interrupted = false;
@@ -640,6 +680,11 @@ Bun.serve({
       // the same answer whether there was something to stop or not
       if (j?.lost) shells.delete(j.shell.id);
       else if (j) finishJob(j, 'cancelled');
+      return new Response(null, { status: 204 });
+    }
+    // nothing to let go is no error
+    if ((m = p.match(/^\/api\/session\/([^/]+)\/background$/)) && req.method === 'POST') {
+      sessions.get(m[1])?.release?.();
       return new Response(null, { status: 204 });
     }
     if ((m = p.match(/^\/api\/shell\/([^/]+)$/))) {

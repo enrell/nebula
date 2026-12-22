@@ -1,14 +1,16 @@
 <script lang="ts">
   // What the agent left running in the background (shell commands, mostly): each with how long it has run, its output
-  // as it comes, and Stop. The finished ones stay a while, folded.
+  // as it comes, and Stop. The finished ones stay a while, folded. Before them, the command or subagent that holds the
+  // agent, once it takes long enough to be in the way: it can join them.
   import { tick } from 'svelte';
   import { slide } from '../../lib/motion';
   import { app } from '../../lib/app.svelte';
   import { commandLine, duration } from '../../lib/format';
-  import type { Agent, Job } from '../../lib/types';
+  import type { Agent, Item, Job } from '../../lib/types';
+  import { isSubagent } from '../../lib/engine';
   import Icon from '../../components/Icon.svelte';
 
-  let { agent }: { agent: Agent } = $props();
+  let { agent, held: holds = [], onbackground }: { agent: Agent; held?: Item[]; onbackground?: () => Promise<void> } = $props();
   const jobs = $derived(agent.jobs ?? []);
   // one whose output was being read when it ended stays where it is until its output is hidden
   let held = $state<string | null>(null);
@@ -21,10 +23,25 @@
   let stopping = $state<Record<string, boolean>>({});
   let now = $state(Date.now());
   $effect(() => {
-    if (!running.length) return;
+    if (!running.length && !holds.length) return;
+    now = Date.now();
     const t = setInterval(() => (now = Date.now()), 1000);
     return () => clearInterval(t);
   });
+
+  // most commands end before anyone would want them out of the way
+  const LONG = 2000;
+  const slow = $derived(holds.filter((i) => now - i.time >= LONG));
+  let moving = $state(false);
+  async function background() {
+    moving = true;
+    await onbackground?.();
+    moving = false;
+  }
+  function what(i: Item) {
+    const input = (i.input ?? {}) as { command?: string; description?: string };
+    return (input.command ? commandLine(input.command) : input.description || i.title || '').trim();
+  }
 
   const label = (j: Job) => (j.command ? commandLine(j.command) : j.title || j.kind).trim();
   const HOW: Record<string, string> = { cancelled: 'stopped', error: 'failed', ended: 'ended with its opencode' };
@@ -77,6 +94,20 @@
   }
 </script>
 
+{#if slow.length}
+  {@const first = slow[0]}
+  <section class="bg" aria-label="What the agent waits for" data-act transition:slide={{ duration: 150 }}>
+    <div class="job">
+      <div class="line">
+        <span class="spin" aria-hidden="true"></span>
+        <span class="kind wait">Waiting for<span class="long"> {isSubagent(first.name) ? 'a subagent' : 'a command'}</span>{slow.length > 1 ? ` (and ${slow.length - 1} more)` : ''}</span>
+        <span class="cmd ellipsis" class:mono={!isSubagent(first.name)} title={what(first)}>{what(first)}</span>
+        <span class="took mono faint">{duration(now - first.time)}</span>
+        <button class="b" onclick={background} disabled={moving} title="It keeps running, and the agent goes on (Ctrl+B)">Move to background <kbd>Ctrl B</kbd></button>
+      </div>
+    </div>
+  </section>
+{/if}
 {#if running.length || finished.length}
   <section class="bg" aria-label="In the background">
     {#each running as j (j.id)}
@@ -216,7 +247,9 @@
   }
   /* the command says more than the word for it */
   @container jobs (max-width: 560px) {
-    .kind {
+    .b kbd,
+    .long,
+    .kind:not(.wait) {
       display: none;
     }
   }

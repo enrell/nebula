@@ -158,6 +158,24 @@ async function turn(content) {
       },
     });
     await text('One caller: main.rs.');
+  } else if (/wait for the build/.test(said)) {
+    // a command that holds it until it is stopped, or sent to the background
+    const task_id = randomUUID().slice(0, 8);
+    await tool('Bash', { command: 'npm run build' }, '', {
+      before: async (id) => {
+        say({ type: 'system', subtype: 'task_started', task_id, tool_use_id: id, description: 'Build it', task_type: 'local_bash', is_backgrounded: false });
+        const moved = await new Promise((resolve) => {
+          release = () => resolve(true);
+          const t = setInterval(() => stop && (clearInterval(t), resolve(false)), 30);
+        });
+        release = null;
+        if (!moved) return { result: 'stopped', error: true };
+        running.add(task_id);
+        say({ type: 'system', subtype: 'task_updated', task_id, patch: { is_backgrounded: true } });
+        return { result: `Command was manually backgrounded by user with ID: ${task_id}.` };
+      },
+    });
+    if (!stop) await text('It builds by itself now.');
   } else if (/background/.test(said)) {
     const task_id = randomUUID().slice(0, 8);
     await tool('Bash', { command: 'npm run dev', run_in_background: true }, `Running in the background with ID ${task_id}`, {});
@@ -186,6 +204,7 @@ async function turn(content) {
 }
 
 const running = new Set();
+let release = null;
 const queue = [];
 let busy = false;
 async function pump() {
@@ -209,6 +228,9 @@ function control(r) {
     case 'interrupt':
       stop = true;
       return {};
+    case 'background_tasks':
+      release?.();
+      return { backgrounded: true };
     case 'set_model':
       model = r.model ?? 'default';
       return {};

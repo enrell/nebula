@@ -186,6 +186,9 @@
   </div>
 {:else if item.kind === 'context' && item.name === 'moved to another folder'}
   <div class="notice"><Icon name="folder" size={13} /> <span class="selectable">{item.text}</span></div>
+{:else if item.kind === 'context' && (item.text ?? '').startsWith('User requested that active blocking work be moved')}
+  <!-- what opencode tells the agent when the person does that -->
+  <div class="notice"><Icon name="activity" size={13} /> You moved what it was waiting for to the background</div>
 {:else if item.kind === 'context'}
   <div class="context">
     <button class="row" onclick={() => (open = !open)} aria-expanded={open}>

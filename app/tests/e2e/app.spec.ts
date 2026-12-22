@@ -375,6 +375,25 @@ test('a whole investigation', async ({ page }) => {
   await dSession.locator('.bg .more').click();
   await expect(dSession.locator('.bg .job').first()).toContainText('stopped');
   // one whose opencode died: opencode has it as running for ever and a cancel does nothing; Stop says what is true
+  // --- a command that holds the agent: Ctrl+B, or the button, and it goes on by itself while the agent does too
+  const waiting = dSession.getByLabel('What the agent waits for');
+  const go = waiting.getByRole('button', { name: 'Move to background' });
+  for (const how of ['key', 'button']) {
+    await dBox.fill('Wait for the build.');
+    await dBox.press('Enter');
+    await expect(waiting).toContainText('Waiting for a command', { timeout: 15_000 });
+    await expect(waiting.locator('.cmd')).toContainText('make -C firmware all');
+    if (how === 'key') await dBox.press('Control+b');
+    else await go.click();
+    await expect(waiting).toHaveCount(0);
+    await expect(dSession.locator('.text').last()).toContainText('The build goes on by itself');
+    await expect(dSession.locator('.notice').last()).toContainText('You moved what it was waiting for to the background');
+    const moved = dSession.getByLabel('In the background').locator('.job.s-running');
+    await expect(moved.locator('.cmd')).toContainText('make -C firmware all');
+    await moved.getByRole('button', { name: 'Stop' }).click();
+    await expect(moved).toHaveCount(0);
+  }
+
   await dBox.fill('Run the lost probe in the background.');
   await dBox.press('Enter');
   const lost = dSession.locator('.bg .job.s-running');
@@ -388,7 +407,7 @@ test('a whole investigation', async ({ page }) => {
   await dBox.press('Enter');
   await expect(lost).toHaveCount(1, { timeout: 15_000 });
   await expect(lost).toHaveCount(0, { timeout: 25_000 });
-  await expect(dSession.locator('.bg')).toContainText('3 finished in the background');
+  await expect(dSession.locator('.bg')).toContainText('5 finished in the background');
 
   // --- the tools beside the agent: Files (Ctrl+P), a terminal, a side chat, pull requests, a page, the whole window
   const tools = page.getByRole('complementary', { name: 'Tools' });

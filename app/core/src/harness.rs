@@ -630,6 +630,11 @@ impl Project {
                 self.client()?.interrupt(&s("session")).await?;
                 Ok(json!(true))
             }
+            // what it is waiting for (a command, a subagent) goes on in the background, and so does the agent
+            "agent.background" => {
+                self.client()?.background(&s("session")).await?;
+                Ok(json!(true))
+            }
             "agent.model" => {
                 let session = s("session");
                 let m: ModelRef = serde_json::from_value(p.get("model").cloned().unwrap_or_default()).context("model")?;

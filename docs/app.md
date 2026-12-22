@@ -57,6 +57,10 @@ Three columns: the navigation on the left, the agent in the middle, and a panel 
   happened: stopped, or already ended. A command another opencode runs (yours, in a terminal, on a session you resumed
   here) is marked "in another opencode"; on Linux, Stop ends it too. These commands end with their opencode, so an
   agent that has one running cannot move to another folder until it ends.
+- **Move to background**: when an agent waits for a command (or a subagent) for more than two seconds, the same place
+  shows which one and for how long. **Move to background**, or `Ctrl+B`, lets it keep running among the background work
+  while the agent goes on with the rest; the agent is told when it ends. It works for both engines, and with several
+  at once all of them move. In a terminal, `Ctrl+B` stays with the shell.
 - **Subagents**: when an agent launches subagents, each shows in the session as a row with its state and how long it
   took, and *Received result for …* when its answer comes back. A row opens the subagent's own conversation, with a
   path back to its agent and a menu to copy its session ID, directory or conversation, reload or stop it.
@@ -212,7 +216,7 @@ requests the session touched. A tool can take the whole window and come back.
   nebula makes the folder, opens it and starts the template's agents with their tasks.
 
 Keys: `Ctrl+K` the command palette, `Ctrl+N` the home screen (`Ctrl+Shift+N` an agent with options), `Ctrl+,` settings,
-`Alt+1`…`Alt+8` an agent, `Ctrl+J` the next agent waiting for you, `Ctrl+.` interrupts the current one, `Y`/`N` answers
+`Alt+1`…`Alt+8` an agent, `Ctrl+J` the next agent waiting for you, `Ctrl+.` interrupts the current one, `Ctrl+B` moves what it waits for to the background, `Y`/`N` answers
 its permission, `/` goes to the composer, `Ctrl +` and `Ctrl −` zoom the window (`Ctrl 0` back to 100%, kept
 for next time). They work from anywhere in the window, the terminal included.
 

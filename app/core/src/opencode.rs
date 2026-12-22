@@ -438,6 +438,13 @@ impl Client {
         Ok(())
     }
 
+    /// The commands and subagents a session is waiting for go on in the background, and its agent goes on too. Nothing
+    /// happens when it waits for none.
+    pub async fn background(&self, id: &str) -> Result<()> {
+        self.post(&format!("/api/session/{id}/background"), &json!({})).await?;
+        Ok(())
+    }
+
     pub async fn set_model(&self, id: &str, model: &ModelRef) -> Result<()> {
         self.post(&format!("/api/session/{id}/model"), &json!({ "model": model })).await?;
         Ok(())

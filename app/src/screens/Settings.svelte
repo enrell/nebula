@@ -186,6 +186,7 @@
     { group: 'The conversation', keys: [
       ['/', 'Write to the agent'],
       ['Ctrl .', 'Stop the agent'],
+      ['Ctrl B', 'Move the command it waits for to the background'],
       ['Y / N', 'Answer a permission'],
       ['↑', 'In an empty message: what you sent before, the latest first'],
       ['@', 'In a message: a file of the workspace, or another agent'],

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { called } from '../lib/format';
+  import { holding } from '../lib/engine';
   import { focusHere } from '../lib/focus';
   import { fade, scale } from '../lib/motion';
   import { cubicOut } from 'svelte/easing';
@@ -50,6 +51,7 @@
         for (const sk of ws.skills) out.push({ id: `skill:${sk.id}`, group: `Skills for ${a.letter}`, label: `Load skill “${sk.name}” into ${a.letter}`, hint: sk.description, icon: 'sparkle', run: () => app.loadSkill(a.session, sk.id) });
         out.push({ id: 'summarize', group: `${called(a)}`, label: 'Summarize now', icon: 'refresh', run: () => app.run('agent.summarize', { session: a.session }) });
         out.push({ id: 'interrupt', group: `${called(a)}`, label: 'Stop the agent', icon: 'stop', kbd: 'Ctrl .', run: () => app.run('agent.interrupt', { session: a.session }) });
+        if (holding(a, app.timelines[a.session] ?? []).length) out.push({ id: 'background', group: `${called(a)}`, label: 'Move what it waits for to the background', icon: 'activity', kbd: 'Ctrl B', run: () => app.run('agent.background', { session: a.session }) });
       }
       if (ws.mode === 'investigation') out.push({ id: 'seen', group: 'Case', label: 'Mark the catalog as seen', icon: 'check', run: () => app.run('catalog.seen') });
       out.push({ id: 'skills', group: 'Workspace', label: 'Reload skills and models', icon: 'refresh', run: () => app.run('skills.refresh').then(() => app.refresh()) });

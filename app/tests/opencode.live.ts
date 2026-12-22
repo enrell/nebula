@@ -66,8 +66,9 @@ const model = Bun.serve({
     }
     // MCP tools are called from code: opencode's `execute` tool
     const named = /call (\S+) with (\{.*\})/.exec(text);
-    const calling = named && last.role !== 'tool';
-    const delta = last.role === 'tool' ? { content: `the tool said: ${text}` } : calling ? { tool_calls: [{ index: 0, id: `call_${Date.now()}`, type: 'function', function: { name: 'execute', arguments: JSON.stringify({ code: `return await tools.${named[1]}(${named[2]})` }) } }] } : { content: 'hello' };
+    const command = last.role !== 'tool' && /^run (.+)$/s.exec(text)?.[1];
+    const calling = (named || command) && last.role !== 'tool';
+    const delta = last.role === 'tool' ? { content: `the tool said: ${text}` } : calling ? { tool_calls: [{ index: 0, id: `call_${Date.now()}`, type: 'function', function: named ? { name: 'execute', arguments: JSON.stringify({ code: `return await tools.${named[1]}(${named[2]})` }) } : { name: 'shell', arguments: JSON.stringify({ command, description: 'x' }) } }] } : { content: 'hello' };
     const chunk = (x: Json) => `data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 1, model: b.model, ...x })}\n\n`;
     return new Response(chunk({ choices: [{ index: 0, delta: { role: 'assistant', ...delta }, finish_reason: null }] }) + chunk({ choices: [{ index: 0, delta: {}, finish_reason: calling ? 'tool_calls' : 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }) + 'data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
   },
@@ -175,6 +176,22 @@ try {
   await until(async () => (await call('mcp.status')).opencode.stub?.status === 'connected');
   const second = await call('agent.create', { model: ref, prompt: 'call stub.echo with {"text":"two"}' });
   check('without asking, it just runs', await said(second.session, 'echo two'), await tail(second.session));
+
+  // a command that holds its agent goes on in the background when the person says so, and the agent goes on too
+  const held = await call('agent.create', { model: ref, prompt: 'run sleep 25 && echo out-of-the-way' });
+  const waits = await until(async () => (await items(held.session)).find((i) => i.kind === 'tool' && i.status === 'running'));
+  check('a command holds its agent', waits, waits ?? (await tail(held.session)));
+  await Bun.sleep(1500);
+  const t0 = Date.now();
+  check('sent to the background', (await call('agent.background', { session: held.session })) === true);
+  const free = await until(async () => (await agent(held.session)).activity.state !== 'working', 15_000);
+  check('its agent went on', free, `${Date.now() - t0} ms: ${JSON.stringify(await tail(held.session)).slice(0, 420)}`);
+  const job = (await agent(held.session)).jobs.at(-1);
+  check('and it runs in the background', job?.status === 'running' && job.command.includes('sleep 25'), job);
+  if (job) {
+    check('it can be stopped', (await call('job.cancel', { id: job.id })).status === 'cancelled');
+    check('nothing to send is no error', (await call('agent.background', { session: held.session })) === true);
+  }
 
   // the board: an implementer and a reviewer in a worktree, with what each may not do
   const git = (...a: string[]) => spawnSync('git', a, { cwd: dir, encoding: 'utf8' }).stdout.trim();

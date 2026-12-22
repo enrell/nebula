@@ -16,7 +16,7 @@
   import Composer from './Composer.svelte';
   import QuestionCard from './QuestionCard.svelte';
   import PlanCard from './PlanCard.svelte';
-  import { isSubagent, toolLabel } from '../../lib/engine';
+  import { holding, isSubagent, toolLabel } from '../../lib/engine';
   import { Follow } from '../../lib/follow.svelte';
   import BackgroundJobs from './BackgroundJobs.svelte';
 
@@ -86,6 +86,21 @@
   }
 
   const working = $derived(agent.activity.state === 'working');
+  // the command or subagent it waits for goes on by itself, and the agent goes on too
+  const held = $derived(holding(agent, items));
+  async function background() {
+    if ((await app.run('agent.background', { session: agent.session })) === false) app.toast('info', 'It had already ended');
+  }
+  function keys(e: KeyboardEvent) {
+    if (e.key === 'Escape' && menu) menu = false;
+    if (!(e.ctrlKey || e.metaKey)) return;
+    if (e.key === '.' && working) void app.run('agent.interrupt', { session: agent.session });
+    // a terminal's Ctrl+B is its shell's
+    if (e.key.toLowerCase() === 'b' && !e.shiftKey && !e.altKey && !e.repeat && held.length && !(e.target as HTMLElement).closest?.('.xterm')) {
+      e.preventDefault();
+      void background();
+    }
+  }
   let elapsed = $state(0);
   $effect(() => {
     if (!working) return;
@@ -211,11 +226,11 @@
     <div class="error-bar" transition:fly={{ y: 6, duration: 160 }}><Icon name="alert" size={14} /> <span class="selectable">{agent.activity.error}</span></div>
   {/if}
 
-  {#if agent.jobs?.length}<div class="jobs" data-act><BackgroundJobs {agent} /></div>{/if}
+  {#if agent.jobs?.length || held.length}<div class="jobs" data-act><BackgroundJobs {agent} {held} onbackground={background} /></div>{/if}
   <Composer {agent} onsend={() => follow.end()} />
 </section>
 
-<svelte:window onclick={(e) => menu && !e.composedPath().some((n) => n instanceof HTMLElement && n.classList.contains('more')) && (menu = false)} onkeydown={(e) => (e.ctrlKey || e.metaKey) && e.key === '.' && working && app.run('agent.interrupt', { session: agent.session })} />
+<svelte:window onclick={(e) => menu && !e.composedPath().some((n) => n instanceof HTMLElement && n.classList.contains('more')) && (menu = false)} onkeydown={keys} />
 
 <style>
   .to-task {

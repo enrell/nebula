@@ -292,6 +292,17 @@ impl Project {
         let session = p.get("session").and_then(Value::as_str).filter(|s| claude::is(s))?.to_string();
         Some(match method {
             "agent.interrupt" => self.claude_interrupt(&session).await.map(|_| json!(true)),
+            "agent.background" => {
+                // a subagent's command is among its agent's own
+                let root = self.with_ws(|ws| ws.root_of(&session).ok_or_else(|| anyhow!("no agent {session}")));
+                match root {
+                    Ok(root) => match self.claude_open(&root).await {
+                        Some(b) => b.call("session.background", json!({"session": root})).await,
+                        None => Ok(json!(false)),
+                    },
+                    Err(e) => Err(e),
+                }
+            }
             "agent.model" => self.claude_model(&session, p).await,
             "agent.mode" => self.claude_mode(&session, p.get("mode").and_then(Value::as_str).unwrap_or_default()).await,
             "agent.permission" => self.claude_permission(&session, p).await,

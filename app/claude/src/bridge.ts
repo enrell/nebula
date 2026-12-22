@@ -306,6 +306,11 @@ class Session {
     this.finish('interrupted');
   }
 
+  /** What it waits for goes on in the background, as Ctrl+B does in Claude Code; false when there was nothing */
+  async background(): Promise<boolean> {
+    return working.has(this) && !!this.q && (await this.q.backgroundTasks());
+  }
+
   private ask(tool: string, input: Json, o: Parameters<NonNullable<Options['canUseTool']>>[2]): Promise<PermissionResult> {
     // nebula's own tools need no asking: the server this process registered, not one that took its name
     if (o.mcpServer?.name === 'nebula' && o.mcpServer.source === 'dynamic') return Promise.resolve({ behavior: 'allow', updatedInput: input });
@@ -519,6 +524,7 @@ const methods: Record<string, (p: Json) => unknown> = {
     return { state: s.prompt(await contentOf(p.text ?? '', p.files ?? [])) };
   },
   'session.interrupt': async (p) => (await session(p).interrupt(), true),
+  'session.background': (p) => session(p).background(),
   'session.reply': (p) => (session(p).reply(p.request, p.decision, p), true),
   'session.context': (p) => session(p).context(),
   'session.close': (p) => {

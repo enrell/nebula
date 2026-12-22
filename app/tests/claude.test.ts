@@ -181,6 +181,21 @@ test('a subagent and a command left running show under the agent, and stop', asy
   expect(await call('job.cancel', { id: v.jobs[0].id })).toEqual({ status: 'cancelled' });
 });
 
+test('a command that holds the agent goes on in the background, and so does the agent', async () => {
+  await call('agent.prompt', { session: a, text: 'wait for the build' });
+  await until('it waits', async () => (await items(a)).find((i) => i.kind === 'tool' && i.name === 'Bash' && i.status === 'running'));
+  // a command its agent waits for is no background work yet
+  expect((await agent(a)).jobs.some((j: Json) => j.command === 'npm run build')).toBe(false);
+  expect(await call('agent.background', { session: a })).toBe(true);
+  const v = await settled(a);
+  expect((await items(a)).at(-1)!.text).toBe('It builds by itself now.');
+  const job = v.jobs.find((j: Json) => j.command === 'npm run build');
+  expect(job).toMatchObject({ kind: 'shell', status: 'running' });
+  expect(await call('job.cancel', { id: job.id })).toEqual({ status: 'cancelled' });
+  // it waits for nothing now
+  expect(await call('agent.background', { session: a })).toBe(false);
+});
+
 test('two work at once and the third waits; an interrupt frees its place', async () => {
   const make = async (text: string) => (await call('agent.create', { model: { id: 'haiku', providerID: 'claude' }, prompt: text })).session as string;
   const b = await make('work slowly');
