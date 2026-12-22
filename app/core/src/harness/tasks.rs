@@ -134,6 +134,18 @@ impl Project {
         }
     }
 
+    /// A change by the step that is at it; false, and nothing changed, once another took its place. Asked under the
+    /// board's lock: a stop that comes in between would be written over.
+    fn change_in(&self, n: u32, id: u64, f: impl FnOnce(&mut Task)) -> Result<bool> {
+        self.change(n, |t| {
+            let at_it = self.is_step(n, id);
+            if at_it {
+                f(t);
+            }
+            Ok(at_it)
+        })
+    }
+
     fn block(&self, n: u32, why: impl Into<String>) {
         let why = why.into();
         let t = self.change(n, |t| {
@@ -254,21 +266,22 @@ impl Project {
             }
             if !config.setup.trim().is_empty() {
                 let setup = gates::Gate { name: "Setup".into(), command: config.setup.clone() };
-                self.change(n, |t| {
+                let at_it = self.change_in(n, id, |t| {
                     t.doing = format!("Preparing it: {}", setup.command);
                     t.runs = vec![Run { name: setup.name.clone(), command: setup.command.clone(), state: "running".into(), ..Default::default() }];
-                    Ok(())
                 })?;
+                if !at_it {
+                    return Ok(());
+                }
                 let (run, full) = gates::run(&setup, &dir, gates::LIMIT, stop).await;
                 if !self.is_step(n, id) {
                     return Ok(());
                 }
                 self.keep_output(n, &run.name, &full);
                 let ok = run.state == "passed";
-                self.change(n, |t| {
-                    t.runs = vec![run];
-                    Ok(())
-                })?;
+                if !self.change_in(n, id, |t| t.runs = vec![run])? {
+                    return Ok(());
+                }
                 if !ok {
                     // the next start prepares it from nothing
                     let _ = git::remove_worktree(&repo.top, &tree).await;
@@ -508,11 +521,13 @@ impl Project {
             Ok(())
         })?;
         for (i, g) in config.gates.iter().enumerate() {
-            self.change(n, |t| {
+            let at_it = self.change_in(n, id, |t| {
                 t.runs[i].state = "running".into();
                 t.doing = format!("Running {}: {}", g.name.to_lowercase(), g.command);
-                Ok(())
             })?;
+            if !at_it {
+                return Ok(());
+            }
             let (mut run, full) = if g.command.contains(gates::SHOTS) {
                 let at = self.0.dir.join(format!(".nebula/app/checks/{n}/shots/{}", slug(&g.name)));
                 gates::capture(g, &dir, &at, gates::LIMIT, stop.clone()).await
@@ -526,10 +541,9 @@ impl Project {
                 return Ok(());
             }
             self.keep_output(n, &g.name, &full);
-            self.change(n, |t| {
-                t.runs[i] = run;
-                Ok(())
-            })?;
+            if !self.change_in(n, id, |t| t.runs[i] = run)? {
+                return Ok(());
+            }
         }
         // what the checks wrote over is not part of the change
         self.clean(&self.task(n)?).await?;
