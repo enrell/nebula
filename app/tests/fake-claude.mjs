@@ -204,7 +204,7 @@ function control(r) {
       servers = Object.keys(r.mcpServers ?? {});
       prompt = r.appendSystemPrompt ?? '';
       nebula = r.mcpServers?.nebula?.url ?? '';
-      log({ initialize: { mcp: Object.keys(r.mcpServers ?? {}).sort(), ask: (typeof r.settings === 'string' ? JSON.parse(r.settings) : r.settings)?.permissions?.ask, append: r.appendSystemPrompt ?? '' } });
+      log({ initialize: { tools: nebula, mcp: Object.keys(r.mcpServers ?? {}).sort(), ask: (typeof r.settings === 'string' ? JSON.parse(r.settings) : r.settings)?.permissions?.ask, append: r.appendSystemPrompt ?? '' } });
       return { ...(r.mcpServers ? { mcp_servers_applied: true } : {}), ...(r.settings ? { settings_applied: true } : {}), commands: [{ name: 'compact', description: 'Free up context by summarizing the conversation so far', argumentHint: '', builtin: true }, { name: 'review-pr', description: 'Review a pull request', argumentHint: '<number>' }], agents: [], output_style: 'default', available_output_styles: ['default'], models: MODELS, account: { email: 'someone@example.com', organization: 'Someone', subscriptionType: 'Claude Max', apiProvider: 'firstParty' }, pid: process.pid };
     case 'interrupt':
       stop = true;

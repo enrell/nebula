@@ -28,8 +28,9 @@ nebula runs coding agents that read files and execute commands as you. What is
 and is not a vulnerability follows from that:
 
 - **The app's local server** listens on 127.0.0.1 only, behind a random token:
-  the agents' MCP endpoint and, when nebula-core serves a UI, its WebSocket. A
-  way to use it without the token is a vulnerability.
+  the agents' MCP endpoint and, when nebula-core serves a UI, its WebSocket,
+  each with its own. A way to use one without its token, or the WebSocket
+  with the agents', is a vulnerability.
 - **opencode**, when nebula starts it, listens on 127.0.0.1 with a random
   password. What its agents may do without asking is opencode's permission
   configuration.
@@ -51,7 +52,9 @@ and is not a vulnerability follows from that:
   Each use asks first unless you turn that off.
 - **The board** runs commands: the checks, the setup and, when you press Play,
   the command that opens it, all confirmed by you for a
-  project, as you, in a task's worktree, on code an agent wrote. A way to
+  project, as you, in a task's worktree, on code an agent wrote. What you
+  confirmed is kept in nebula's settings, never in the project, so a
+  repository cannot confirm its own commands. A way to
   make it run a command you did not confirm, or to merge, push or open a
   request without your click, is a vulnerability. Planners and reviewers are
   refused edits and most commands, and implementers `git push` and pull

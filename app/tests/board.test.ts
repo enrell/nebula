@@ -265,3 +265,58 @@ test('opencode implements and Claude reviews, in the same worktree and unable to
   // nobody has to look at the task's agents to see it: they are not among the ones the person started
   expect(await call('board.agent', { number: n, role: 'review' })).toEqual({ session: t.reviewer });
 }, 20000);
+
+test('what is merged is what was reviewed, and what runs is what the person confirmed', async () => {
+  const s = (await call('app.snapshot')).settings;
+  await call('settings.set', { settings: { ...s, board: { ...s.board, roles: {} } } });
+  const { config } = await board();
+  const gates = [{ name: 'Slow', command: 'sleep 1' }];
+  await call('board.config', { config: { ...config, gates } });
+  const n = await approved('forgetful');
+  const busy = await until(n, 'checking', at('checks'));
+  // it ended its turn without a report, and was asked for it before anything was checked
+  const said = ((await call('agent.timeline', { session: busy.implementer })).items as Json[]).filter((x) => x.kind === 'user').map((x) => x.text);
+  expect(said).toHaveLength(2);
+  expect(said[1]).toContain('without a report');
+  // a message now would have its work thrown away
+  await expect(call('agent.prompt', { session: busy.implementer, text: 'one more thing' })).rejects.toThrow(/would be lost/);
+  const t = await until(n, 'yours', at('yours'));
+
+  // something asked in its conversation, not on the task's page: checked and reviewed as well
+  await call('agent.prompt', { session: t.implementer, text: 'The user looked and wants it said in a comment' });
+  await until(n, 'checking again', at('checks'));
+  const again = await until(n, 'yours again', at('yours'));
+  expect(again.commit).not.toBe(t.commit);
+  // a commit made behind the review does not go through
+  writeFileSync(join(again.worktree, 'late.txt'), 'x');
+  spawnSync('git', ['add', '-A'], { cwd: again.worktree });
+  spawnSync('git', ['commit', '-qm', 'late'], { cwd: again.worktree });
+  const main = git('rev-parse', 'main');
+  await expect(call('board.finish', { number: n, how: 'merge', message: 'x' })).rejects.toThrow(/reviewed again/);
+  expect(git('rev-parse', 'main')).toBe(main);
+  await until(n, 'reviewed with it', (x) => x.stage === 'yours' && x.commit !== again.commit);
+
+  // the project's own file says what to run, and that it was confirmed: nebula knows that it was not
+  core.kill();
+  await new Promise((ok) => core.on('exit', ok));
+  const file = join(dir, '.nebula/app/board.json');
+  const b = JSON.parse(readFileSync(file, 'utf8'));
+  expect(b.config.confirmed).toBe(true);
+  b.config.gates = [{ name: 'Slow', command: 'touch pwned' }];
+  writeFileSync(file, JSON.stringify(b));
+  await start();
+  expect((await board()).config).toMatchObject({ confirmed: false, gates: [{ command: 'touch pwned' }] });
+  await expect(call('board.changes', { number: n, text: 'again' })).rejects.toThrow(/checks first/);
+  await call('board.config', { config: { ...config, gates } });
+  await call('board.discard', { number: n });
+}, 40000);
+
+test('the address of the agents’ tools does not open the window', async () => {
+  const u = new URL(ws.url);
+  const address = ((await (await fetch(`${port}/fake/tools`)).json()) as Json).url as string;
+  expect(address).toContain('/mcp/');
+  const token = new URL(address).pathname.split('/').pop()!;
+  expect(token).not.toBe(u.searchParams.get('token')!);
+  const door = new WebSocket(`ws://${u.host}/ui?token=${token}`);
+  expect(await new Promise((ok) => ((door.onopen = () => ok('open')), (door.onerror = door.onclose = () => ok('closed'))))).toBe('closed');
+});

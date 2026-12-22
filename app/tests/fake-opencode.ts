@@ -419,7 +419,7 @@ async function runRole(s: Session, text: string) {
     }
     if (!s.interrupted) {
       await mcp(sid, 'nebula_live', { text: 'A comma before the bracket ends the list', state: 'ok' });
-      await mcp(sid, 'nebula_report', { summary: 'A comma before the closing bracket now ends the list. The check is in `list()`, where the item is read; nothing else changed.', verify: 'Run the tests, or load a file whose lists end with a comma.', commit: 'Accept trailing commas in lists\n\nLists written over several lines end with one.' });
+      if (!(goal.includes('forgetful') && s.turns === 1)) await mcp(sid, 'nebula_report', { summary: 'A comma before the closing bracket now ends the list. The check is in `list()`, where the item is read; nothing else changed.', verify: 'Run the tests, or load a file whose lists end with a comma.', commit: 'Accept trailing commas in lists\n\nLists written over several lines end with one.' });
       await say('Done: a list may end with a comma now, and there is a test for it.');
     }
   }
@@ -612,6 +612,8 @@ Bun.serve({
     const body = req.method === 'GET' || req.method === 'DELETE' ? {} : await req.json().catch(() => ({}));
     let m: RegExpMatchArray | null;
 
+    // what an agent could read of its own environment
+    if (p === '/fake/tools') return json({ url: mcpUrl });
     if (p === '/api/info') return json({ version: '2.5.1-fake', pid: process.pid, urls: [], paths: { tmp: '/tmp' } });
     if (p === '/api/event') {
       let ctl!: ReadableStreamDefaultController<Uint8Array>;

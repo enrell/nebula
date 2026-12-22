@@ -5,7 +5,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { cleanEnv } from '../src/env.ts';
+import { cleanEnv, versionNote } from '../src/env.ts';
 import { stored, Translator, type Json } from '../src/translate.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'nebula-claude-'));
@@ -182,6 +182,20 @@ test('interrupted, failed, and one more agent than may work at once waits its tu
   expect((await until('session.execution.failed', 'cc1', from)).error.message).toContain('overloaded');
 });
 
+test('one that waited its turn does not start after it is closed', async () => {
+  const from = events.length;
+  await call('limit', { agents: 1 });
+  await call('session.prompt', { session: 'cc1', text: 'work slowly' });
+  await until('session.execution.started', 'cc1', from);
+  await opened(3);
+  expect(await call('session.prompt', { session: 'cc3', text: 'edit everything' })).toEqual({ state: 'waiting' });
+  await call('session.close', { session: 'cc3' });
+  await call('session.interrupt', { session: 'cc1' });
+  await until('session.execution.interrupted', 'cc1', from);
+  await Bun.sleep(400);
+  expect(events.slice(from).some((e) => e.data.sessionID === 'cc3')).toBe(false);
+});
+
 test('when the plan’s limit is reached the others wait until it resets', async () => {
   const from = events.length;
   await call('limit', { agents: 2 });
@@ -224,4 +238,13 @@ test('messages that did not stream still show, and a dead process takes its work
   t.ended();
   expect(t.running()).toHaveLength(0);
   expect(stored([{ type: 'user', uuid: 'a', session_id: 's', message: { content: '<command-name>/clear</command-name>' }, parent_tool_use_id: null, parent_agent_id: null }], 's')).toEqual([]);
+});
+
+test('a Claude Code of another kind is told, not guessed at', () => {
+  expect(versionNote('2.1.354', '2.1.354')).toBeNull();
+  expect(versionNote('2.2.0', '2.1.354')).toBeNull();
+  expect(versionNote('2.1.9', '2.1.354')).toContain('older than the 2.1.354');
+  expect(versionNote('1.9.999', '2.1.354')).toContain('claude update');
+  expect(versionNote('3.0.0', '2.1.354')).toContain('newer');
+  expect(versionNote('', '2.1.354')).toContain('did not say its version');
 });

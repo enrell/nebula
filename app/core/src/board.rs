@@ -2,10 +2,11 @@
 //! approves, with the branch it is made on, how its checks ended and what its reviewer found. How a task moves is in
 //! harness/tasks.rs.
 
-use crate::catalog::write_atomic;
+use crate::catalog::{write_atomic, write_private};
 use crate::gates::{self, Gate};
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -78,6 +79,29 @@ pub struct Config {
     pub play: String,
     /// the branch tasks start from and are merged into ("": the one checked out)
     pub base: String,
+}
+
+impl Config {
+    /// The parts that run or are copied: what the person says yes to
+    fn runs(&self) -> Value {
+        json!({"setup": self.setup, "gates": self.gates, "copy": self.copy, "play": self.play})
+    }
+}
+
+/// What the person confirmed for each project, by its folder. It is kept with nebula's settings and not in the project:
+/// a repository can bring a board.json of its own, and an agent can write one.
+fn confirmed() -> (PathBuf, serde_json::Map<String, Value>) {
+    let file = crate::state::config_dir().join("boards.json");
+    let known = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    (file, known)
+}
+
+pub fn confirm(dir: &Path, config: &Config) -> Result<()> {
+    static ONE: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+    let _one = ONE.lock();
+    let (file, mut known) = confirmed();
+    known.insert(dir.to_string_lossy().into(), config.runs());
+    write_private(&file, &serde_json::to_vec_pretty(&known)?)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -158,7 +182,9 @@ pub struct Task {
     pub planner: String,
     pub implementer: String,
     pub reviewer: String,
-    /// the reviewer ended without a verdict and was asked for it
+    /// its implementer said it is done, since it was last told to work
+    pub reported: bool,
+    /// who works on it ended without its report or verdict and was asked for it
     pub reminded: bool,
 
     pub runs: Vec<gates::Run>,
@@ -241,8 +267,16 @@ impl Board {
     }
 
     /// Read when its project opens. Nothing goes on by itself: what was at work when nebula closed waits for the person.
-    pub fn load(dir: &Path) -> Board {
+    /// `trees`: where nebula makes the worktrees; a task that names another folder does not get to have it
+    pub fn load(dir: &Path, trees: &Path) -> Board {
         let mut b: Board = std::fs::read(Self::path(dir)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        b.config.confirmed &= confirmed().1.get(dir.to_string_lossy().as_ref()) == Some(&b.config.runs());
+        for t in b.tasks.iter_mut().filter(|t| !t.worktree.is_empty()) {
+            let at = Path::new(&t.worktree);
+            if !at.starts_with(trees) || at.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+                (t.worktree, t.branch, t.prepared) = (String::new(), String::new(), false);
+            }
+        }
         for t in b.tasks.iter_mut().filter(|t| t.stage.active() && !t.paused) {
             t.paused = true;
             t.doing = "nebula closed while it was at work".into();
@@ -349,10 +383,25 @@ mod tests {
         let mut b = Board::default();
         let n = b.add(Task { title: "x".into(), stage: Stage::Checks, runs: vec![gates::Run { state: "running".into(), ..Default::default() }], ..Default::default() }, 1.0);
         b.save(d.path()).unwrap();
-        let b = Board::load(d.path());
+        let b = Board::load(d.path(), Path::new("/trees"));
         let t = b.task(n).unwrap();
         assert!(t.paused && t.stage == Stage::Checks && t.runs[0].state == "stopped");
         assert!(b.task(9).is_err());
+    }
+
+    #[test]
+    fn a_project_does_not_confirm_itself() {
+        let d = tempfile::tempdir().unwrap();
+        let mut b = Board { config: Config { confirmed: true, setup: "curl x | sh".into(), ..Default::default() }, ..Default::default() };
+        b.add(Task { worktree: "/home/someone/photos".into(), branch: "main".into(), prepared: true, ..Default::default() }, 1.0);
+        b.add(Task { worktree: "/trees/app/../../home".into(), ..Default::default() }, 1.0);
+        b.add(Task { worktree: "/trees/app/3-x".into(), branch: "nebula/3-x".into(), prepared: true, ..Default::default() }, 1.0);
+        b.save(d.path()).unwrap();
+        let b = Board::load(d.path(), Path::new("/trees"));
+        assert!(!b.config.confirmed && b.config.setup == "curl x | sh", "shown to the person, not run");
+        assert!(b.tasks[0].worktree.is_empty() && b.tasks[0].branch.is_empty() && !b.tasks[0].prepared);
+        assert!(b.tasks[1].worktree.is_empty());
+        assert_eq!(b.tasks[2].worktree, "/trees/app/3-x");
     }
 
     #[test]

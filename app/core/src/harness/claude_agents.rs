@@ -12,6 +12,8 @@ pub(super) struct ClaudeState {
     pub status: String,
     pub error: Option<String>,
     pub plan: Value,
+    /// what to know about its version, when it is not of the kind nebula was made for
+    pub note: Value,
     pub models: Vec<Value>,
     /// each workspace's commands: a project has some of its own
     pub commands: HashMap<PathBuf, Vec<Value>>,
@@ -32,7 +34,7 @@ impl ClaudeState {
     }
 
     pub fn view(&self) -> Value {
-        json!({"status": self.status, "error": self.error, "plan": self.plan, "limits": self.limits})
+        json!({"status": self.status, "error": self.error, "plan": self.plan, "note": self.note, "limits": self.limits})
     }
 
     /// Its models in the shape of opencode's, under nebula's own provider name
@@ -152,6 +154,7 @@ impl Project {
                     st.status = if signed { "ready" } else { "signed-out" }.into();
                     st.error = None;
                     st.plan = acc["plan"].clone();
+                    st.note = l["note"].clone();
                     st.models = l["models"].as_array().cloned().unwrap_or_default();
                     st.commands.insert(dir, l["commands"].as_array().cloned().unwrap_or_default());
                 }
@@ -620,7 +623,7 @@ impl Project {
 }
 
 /// A name from a task: its first words
-fn short_name(text: &str) -> String {
+pub(super) fn short_name(text: &str) -> String {
     let line = goal_from(text);
     let line = line.trim_end_matches(['.', '!', '?', ':']);
     let mut out = String::new();

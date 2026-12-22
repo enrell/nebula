@@ -2,8 +2,8 @@
 //! this opencode, not only nebula), and custom ones, written into the person's own global configuration after they saw
 //! what changes, with a copy of the file kept. And the connectors: MCP servers set up once for both engines.
 
+use crate::catalog::write_atomic_as;
 use super::*;
-use crate::catalog::write_atomic;
 use serde::Deserialize;
 use jsonc_parser::cst::{CstInputValue, CstRootNode};
 
@@ -294,7 +294,8 @@ impl Project {
                         if let Some(b) = &backup {
                             std::fs::copy(&real, b).context("keeping a copy of the file")?;
                         }
-                        write_atomic(&real, after.as_bytes())?;
+                        // it may hold keys: who can read it stays as it was
+                        write_atomic_as(&real, after.as_bytes())?;
                         // opencode reads its configuration again by itself; the models follow
                         tokio::time::sleep(Duration::from_millis(800)).await;
                         self.relist().await;

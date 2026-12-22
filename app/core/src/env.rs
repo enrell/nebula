@@ -195,12 +195,7 @@ mod unix {
         let line = "[ -r \"${XDG_CONFIG_HOME:-$HOME/.config}/nebula/env.sh\" ] && . \"${XDG_CONFIG_HOME:-$HOME/.config}/nebula/env.sh\" # nebula's variables\n";
         let at = if text.starts_with("#!") { text.find('\n').map_or(text.len(), |i| i + 1) } else { 0 };
         let real = std::fs::canonicalize(rc).unwrap_or_else(|_| rc.to_path_buf());
-        let mode = std::fs::metadata(&real).map(|m| m.permissions()).ok();
-        crate::catalog::write_atomic(&real, format!("{}{line}{}", &text[..at], &text[at..]).as_bytes())?;
-        if let Some(m) = mode {
-            let _ = std::fs::set_permissions(&real, m);
-        }
-        Ok(())
+        crate::catalog::write_atomic_as(&real, format!("{}{line}{}", &text[..at], &text[at..]).as_bytes())
     }
 
     /// The desktop session that is running: what it starts from now on has the change too. The value goes in the

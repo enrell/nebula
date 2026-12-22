@@ -17,7 +17,10 @@ use std::path::PathBuf;
 #[derive(Clone)]
 struct Ctx {
     hub: Hub,
+    /// the UI's
     token: String,
+    /// the agents': it opens their tools and nothing else
+    mcp: String,
     ui: Option<PathBuf>,
     bridge: bool,
 }
@@ -30,14 +33,16 @@ pub struct Served {
 
 /// Starts the server. `bridge`: the UI may connect over the WebSocket (`/ui?token=`); `ui`: a built UI to serve at `/`.
 pub async fn serve(hub: Hub, port: u16, bridge: bool, ui: Option<PathBuf>) -> anyhow::Result<Served> {
-    let token = {
+    let random = || {
         use rand::RngCore;
         let mut b = [0u8; 18];
         rand::rng().fill_bytes(&mut b);
         b.iter().map(|x| format!("{x:02x}")).collect::<String>()
     };
-    let token = std::env::var("NEBULA_UI_TOKEN").ok().filter(|t| t.len() >= 16).unwrap_or(token);
-    let ctx = Ctx { hub: hub.clone(), token: token.clone(), ui, bridge };
+    let token = std::env::var("NEBULA_UI_TOKEN").ok().filter(|t| t.len() >= 16).unwrap_or_else(random);
+    // an agent can read the address of its tools; with it, it must not be able to press the person's buttons
+    let mcp_token = random();
+    let ctx = Ctx { hub: hub.clone(), token: token.clone(), mcp: mcp_token.clone(), ui, bridge };
     let app = Router::new()
         .route("/mcp/{token}", any(mcp))
         .route("/ui", get(ws))
@@ -51,13 +56,13 @@ pub async fn serve(hub: Hub, port: u16, bridge: bool, ui: Option<PathBuf>) -> an
             tracing::error!("nebula's local server stopped: {e}");
         }
     });
-    let mcp_url = format!("http://127.0.0.1:{port}/mcp/{token}");
+    let mcp_url = format!("http://127.0.0.1:{port}/mcp/{mcp_token}");
     hub.set_mcp_url(mcp_url.clone());
     Ok(Served { port, token, mcp_url })
 }
 
 async fn mcp(State(c): State<Ctx>, UrlPath(token): UrlPath<String>, Query(q): Query<HashMap<String, String>>, method: axum::http::Method, body: axum::body::Bytes) -> Response {
-    if token != c.token {
+    if token != c.mcp {
         return StatusCode::NOT_FOUND.into_response();
     }
     if method != axum::http::Method::POST {

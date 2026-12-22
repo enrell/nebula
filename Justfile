@@ -60,6 +60,11 @@ app-model-test OPENCODE MODEL:
 app-claude-test: claude-bridge
     cd app && cargo build -p nebula-core && env -i HOME="$HOME" PATH="$PATH" bun tests/claude.live.ts
 
+# A whole task of the board with real agents: a free opencode model plans and implements, Claude reviews (spends a little
+# of your plan): just app-board-test ~/.opencode/bin/opencode
+app-board-test OPENCODE: claude-bridge
+    cd app && cargo build -p nebula-core && env -i HOME="$HOME" PATH="$PATH" NEBULA_TEST_OPENCODE={{OPENCODE}} LIVE_REVIEWER="${LIVE_REVIEWER:-claude/haiku}" bun tests/board.live.ts
+
 # The core's own speed: event reduction, catalog writes and loads
 app-bench:
     cd app && cargo test --release -p nebula-core --test bench -- --ignored --nocapture

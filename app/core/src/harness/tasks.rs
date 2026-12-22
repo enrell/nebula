@@ -14,6 +14,9 @@ const SETTLE: Duration = Duration::from_millis(700);
 /// Reading, on Claude Code: what a planner and a reviewer may do without asking
 const CLAUDE_READS: &[&str] = &["Read", "Grep", "Glob", "Bash(git log:*)", "Bash(git diff:*)", "Bash(git show:*)", "Bash(git status:*)", "Bash(git blame:*)", "Bash(git grep:*)", "Bash(ls:*)", "Bash(cat:*)", "Bash(rg:*)", "Bash(wc:*)"];
 const SHELL_READS: &[&str] = &["git log*", "git diff*", "git show*", "git status*", "git blame*", "git grep*", "git ls-files*", "ls*", "cat *", "rg *", "grep *", "wc *", "head *", "tail *", "pwd"];
+/// The reading commands above, with an option that writes a file or runs a program
+const CLAUDE_WRITES: &[&str] = &["Bash(* --output*)", "Bash(* --ext-diff*)", "Bash(rg --pre *)", "Bash(rg --pre=*)", "Bash(rg * --pre *)", "Bash(rg * --pre=*)", "Bash(rg *--hostname-bin*)", "Bash(* --open-files-in-pager*)", "Bash(git grep * -O*)", "Bash(git grep -O*)"];
+const SHELL_WRITES: &[&str] = &["*>*", "* --output*", "* --ext-diff*", "rg --pre *", "rg --pre=*", "rg * --pre *", "rg * --pre=*", "rg *--hostname-bin*", "* --open-files-in-pager*", "git grep * -O*", "git grep -O*"];
 /// What an implementer never does: publishing is the person's
 const CLAUDE_NEVER: &[&str] = &["Bash(git push:*)", "Bash(gh pr:*)", "Bash(glab mr:*)", "Bash(git worktree:*)"];
 const SHELL_NEVER: &[&str] = &["git push*", "gh pr*", "glab mr*", "git worktree*"];
@@ -27,7 +30,7 @@ pub(super) fn claude_limits(role: &str) -> (Vec<&'static str>, Vec<&'static str>
             if role == "plan" {
                 allow.extend(["WebSearch", "WebFetch"]);
             }
-            (allow, vec!["Edit", "Write", "NotebookEdit", "Bash(* --output*)", "Bash(* --ext-diff*)"])
+            (allow, ["Edit", "Write", "NotebookEdit"].into_iter().chain(CLAUDE_WRITES.iter().copied()).collect())
         }
         "implement" | "design" | "art" => (allow, CLAUDE_NEVER.to_vec()),
         // an agent of the person's own
@@ -46,7 +49,7 @@ fn opencode_rules(role: &str) -> Value {
             rules.push(rule("shell", "*", if role == "plan" { "ask" } else { "deny" }));
             rules.extend(SHELL_READS.iter().map(|c| rule("shell", c, "allow")));
             // reading commands that write: the last rule that matches holds
-            rules.extend(["*>*", "*--output*", "*--ext-diff*"].iter().map(|c| rule("shell", c, "deny")));
+            rules.extend(SHELL_WRITES.iter().map(|c| rule("shell", c, "deny")));
         }
         "implement" | "design" | "art" => rules.extend(SHELL_NEVER.iter().map(|c| rule("shell", c, "deny"))),
         _ => {}
@@ -148,6 +151,9 @@ impl Project {
 
     /// Starts the approved tasks there is room for
     pub(super) fn wake_board(&self) {
+        if !self.0.board.lock().config.confirmed {
+            return;
+        }
         loop {
             let parallel = self.0.sh.settings.lock().board.parallel;
             let next = self.board(|b| {
@@ -191,7 +197,8 @@ impl Project {
         let t = self.task(n)?;
         let base = [t.base.clone(), config.base.clone(), repo.branch.clone()].into_iter().find(|b| !b.is_empty()).ok_or_else(|| anyhow!("no branch is checked out in {}: check one out, or name one in the board's settings", self.0.dir.display()))?;
         let tree = if t.worktree.is_empty() { self.worktree_of(&t) } else { PathBuf::from(&t.worktree) };
-        let fresh = !tree.exists();
+        // one left half made is made again: `git worktree add` writes .git first
+        let fresh = !tree.join(".git").exists();
         let branch = if t.branch.is_empty() {
             // never one that is there already: it is somebody's
             let name = format!("nebula/{}-{}", n, slug(&t.title));
@@ -206,12 +213,10 @@ impl Project {
         } else {
             t.branch.clone()
         };
-        if fresh {
-            git::add_worktree(&repo.top, &tree, &branch, &base).await?;
-        }
         if !self.is_step(n, id) {
             return Ok(());
         }
+        // kept before it is made: stopped in the middle, the task goes on in the same one
         let t = self.change(n, |t| {
             t.base = base;
             t.branch = branch;
@@ -220,6 +225,18 @@ impl Project {
             t.prepared &= !fresh;
             Ok(t.clone())
         })?;
+        if fresh {
+            if tree.exists() {
+                std::fs::remove_dir_all(&tree).with_context(|| format!("clearing {}", tree.display()))?;
+            }
+            git::add_worktree(&repo.top, &tree, &t.branch, &t.base).await?;
+        } else if !t.prepared {
+            // nobody worked in it yet: whatever is missing of its files comes back
+            git::git(&tree, &["reset", "--hard", "-q"]).await?;
+        }
+        if !self.is_step(n, id) {
+            return Ok(());
+        }
         let dir = Self::task_dir(&t);
         if !t.prepared {
             for f in config.copy.iter().filter(|f| self.0.dir.join(f).exists()) {
@@ -231,7 +248,7 @@ impl Project {
                     }
                     // a file git does not ignore would be committed with the task
                     let at = if repo.prefix.is_empty() { f.clone() } else { format!("{}/{f}", repo.prefix) };
-                    git::exclude(&self.0.dir, f, &format!("/{}", at.replace('\\', "/"))).await?;
+                    git::exclude(&dir, f, &format!("/{}", at.replace('\\', "/"))).await?;
                     std::fs::copy(&from, &to).with_context(|| format!("copying {f}"))?;
                 }
             }
@@ -288,6 +305,8 @@ impl Project {
             t.stage = Stage::Implementing;
             t.implementer = session.clone();
             t.paused = false;
+            t.reported = false;
+            t.reminded = false;
             t.doing = doing.into();
             Ok(())
         })?;
@@ -369,6 +388,13 @@ impl Project {
             let Ok(t) = p.task(n) else { return };
             let stage = if role == "review" { Stage::Review } else { Stage::Implementing };
             let its = if role == "review" { &t.reviewer } else { &t.implementer };
+            if t.stage == Stage::Yours && stage == Stage::Implementing && *its == session {
+                // the person asked it for something more in its conversation: that is checked and reviewed too
+                if p.touched(&t).await {
+                    p.go(n, { let p = p.clone(); async move { p.check(n).await } });
+                }
+                return;
+            }
             if t.stage != stage || t.paused || *its != session {
                 return;
             }
@@ -384,11 +410,46 @@ impl Project {
                 p.wake_board();
                 return;
             }
-            let r = if role == "review" { p.judged(n).await } else { p.check(n).await };
+            let r = if role == "review" { p.judged(n).await } else { p.implemented(&t).await };
             if let Err(e) = r {
                 p.block(n, format!("{e:#}"));
             }
         });
+    }
+
+    /// Whether its worktree is no longer what was reviewed
+    async fn touched(&self, t: &Task) -> bool {
+        let tree = PathBuf::from(&t.worktree);
+        let head = git::git(&tree, &["rev-parse", "HEAD"]).await;
+        let left = git::git(&tree, &["status", "--porcelain"]).await;
+        head.is_ok_and(|h| h != t.commit) || left.is_ok_and(|l| !l.is_empty())
+    }
+
+    /// The implementer's turn ended. It is done when it reported; what it left running in the background may still
+    /// change files, and wakes it when it ends.
+    async fn implemented(&self, t: &Task) -> Result<()> {
+        let n = t.number;
+        if t.reported {
+            return self.check(n).await;
+        }
+        let running = self.with_ws(|ws| {
+            let its = |s: &str| ws.root_of(s).as_deref() == Some(t.implementer.as_str());
+            Ok(ws.jobs.values().any(|j| j["root"] == json!(t.implementer) && j["status"] == "running") || ws.children.values().any(|s| !s.side && s.status == "running" && its(&s.session)))
+        })?;
+        if running {
+            return self.change(n, |t| {
+                t.doing = "Waiting for what its agent left running in the background".into();
+                Ok(())
+            });
+        }
+        if t.reminded {
+            return self.check(n).await;
+        }
+        self.change(n, |t| {
+            t.reminded = true;
+            Ok(())
+        })?;
+        self.prompt(&json!({"session": t.implementer, "text": "Your turn ended without a report. If the task is done, call nebula_report and end your turn; if it is not, go on until it is. Nobody is here to answer a question: decide it yourself and say so in the report."})).await.map(|_| ())
     }
 
     /// The project's checks on what the implementer left, then a review; what fails goes back
@@ -487,6 +548,49 @@ impl Project {
         self.implement(n, id, format!("{text}\n\nWhen it is done, call nebula_report again and end your turn."), &format!("Fixing it: {}", lower_first(why))).await
     }
 
+    /// A message to the implementer of a task that is being checked: what it changed would be thrown away
+    pub(super) fn may_prompt(&self, session: &str) -> Result<()> {
+        let b = self.0.board.lock();
+        match b.tasks.iter().find(|t| t.implementer == session && matches!(t.stage, Stage::Checks | Stage::Review) && !t.paused) {
+            Some(t) => bail!("task {} is being {}, and what its agent changed now would be lost: wait for it, or stop the task first", t.number, if t.stage == Stage::Checks { "checked" } else { "reviewed" }),
+            None => Ok(()),
+        }
+    }
+
+    /// opencode started again, or its events were not heard for a while: a task whose agent is no longer at work does
+    /// not wait for a turn that already ended. `ended`: opencode itself did, and everything in it.
+    pub(super) async fn task_recover(&self, ended: bool) {
+        let at_work: Vec<(u32, String)> = self.0.board.lock().tasks.iter().filter(|t| matches!(t.stage, Stage::Implementing | Stage::Review) && !t.paused).map(|t| (t.number, if t.stage == Stage::Review { t.reviewer.clone() } else { t.implementer.clone() })).filter(|(_, s)| !s.is_empty() && !claude::is(s)).collect();
+        if at_work.is_empty() {
+            return;
+        }
+        if ended {
+            for (n, _) in at_work {
+                self.step(n);
+                let why = "opencode ended while its agent worked";
+                let _ = self.change(n, |t| {
+                    t.paused = true;
+                    t.doing = why.into();
+                    t.log(now_ms(), "stopped", why);
+                    self.board_news(t);
+                    Ok(())
+                });
+            }
+            self.wake_board();
+            return;
+        }
+        let Ok(c) = self.client() else { return };
+        let Ok(active) = c.active().await else { return };
+        for (_, s) in at_work.into_iter().filter(|(_, s)| !active.contains(s)) {
+            // one that was just told to start is not at work yet either: only what was seen working has ended
+            let was = self.with_ws(|ws| Ok(ws.activity.get_mut(&s).filter(|a| a.state == "working").map(|a| *a = Activity::idle()).is_some())).unwrap_or(false);
+            if was {
+                self.emit_agent(&s);
+                self.task_turn(&s, "session.execution.succeeded");
+            }
+        }
+    }
+
     /// Another agent, in a session that knows nothing of how the change was made and cannot write
     async fn review(&self, n: u32) -> Result<()> {
         let (id, _) = self.step(n);
@@ -578,6 +682,13 @@ impl Project {
             let (run, full) = gates::run_with(&gate, &dir, Duration::from_secs(24 * 3600), stop, &[], false).await;
             me.0.playing.lock().remove(&n);
             me.keep_output(n, "Play", &full);
+            // what trying it wrote in the worktree is not part of the change
+            if let Ok(t) = me.task(n) {
+                let idle = me.with_ws(|ws| Ok(ws.activity.get(&t.implementer).is_none_or(|a| a.state == "idle"))).unwrap_or(false);
+                if t.stage == Stage::Yours && idle && Path::new(&t.worktree).exists() {
+                    let _ = me.clean(&t).await;
+                }
+            }
             if run.state == "failed" {
                 let last = run.output.lines().rev().find(|l| !l.trim().is_empty() && !l.starts_with('(')).unwrap_or(&run.output).to_string();
                 me.toast("error", format!("It ended with an error: {last}"));
@@ -694,6 +805,7 @@ impl Project {
             return Err("say in `summary` what you changed".into());
         }
         self.change(n, |t| {
+            t.reported = true;
             t.report = s("summary", 6000);
             t.verify = s("verify", 3000);
             t.message = s("commit", 3000);
@@ -738,6 +850,10 @@ impl Project {
     pub(super) async fn board_call(&self, method: &str, p: &Value) -> Result<Value> {
         let n = p.get("number").and_then(Value::as_u64).unwrap_or(0) as u32;
         let s = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or_default().trim().to_string();
+        // these run commands in the project
+        if matches!(method, "board.approve" | "board.start" | "board.resume" | "board.changes" | "board.update" | "board.play") && !self.0.board.lock().config.confirmed {
+            bail!("look at the board's checks first: they run commands in this project");
+        }
         match method {
             // what the project has, for the screen that shows and sets it
             "board.info" => {
@@ -754,6 +870,10 @@ impl Project {
                         git::git(&self.0.dir, &["init", "-q"]).await?;
                     }
                     git::exclude_nebula(&self.0.dir).await?;
+                    // secrets the project forgot to ignore stay out of its first commit
+                    for f in gates::detect(&self.0.dir).copy {
+                        git::exclude(&self.0.dir, &f, &format!("/{}", f.replace('\\', "/"))).await?;
+                    }
                     git::git(&self.0.dir, &["add", "-A"]).await?;
                     git::git(&self.0.dir, &["commit", "-q", "--allow-empty", "-m", "First commit"]).await?;
                 }
@@ -774,6 +894,7 @@ impl Project {
                 }
                 c.copy.retain(|f| !f.trim().is_empty());
                 c.confirmed = true;
+                crate::board::confirm(&self.0.dir, &c)?;
                 self.board(|b| {
                     b.config = c;
                     Ok(())
@@ -843,9 +964,6 @@ impl Project {
                 Ok(json!(true))
             }
             "board.approve" => {
-                if !self.0.board.lock().config.confirmed {
-                    bail!("look at the board's checks first: they run commands in this project");
-                }
                 if git::repo(&self.0.dir).await.is_none() {
                     bail!("tasks need a git repository with at least one commit");
                 }
@@ -930,6 +1048,8 @@ impl Project {
                 let me = self.clone();
                 self.go(n, async move { match t.stage {
                     Stage::Checks if ready => me.check(n).await,
+                    // its implementer may have been told something meanwhile
+                    Stage::Review if ready && me.touched(&t).await => me.check(n).await,
                     Stage::Review if ready => me.review(n).await,
                     _ if ready && !t.implementer.is_empty() => {
                         let (id, _) = me.step(n);
@@ -1008,7 +1128,7 @@ impl Project {
                 }
                 if !t.worktree.is_empty() {
                     let top = git::repo(&self.0.dir).await.map(|r| r.top).unwrap_or_else(|| self.0.dir.clone());
-                    git::remove_worktree(&top, Path::new(&t.worktree)).await?;
+                    self.tidy(&top, &t).await;
                     if t.outcome.is_empty() && !t.branch.is_empty() {
                         let _ = git::git(&top, &["branch", "-D", &t.branch]).await;
                     }
@@ -1066,6 +1186,15 @@ impl Project {
         if t.stage != Stage::Yours {
             bail!("task {n} is not waiting for you");
         }
+        let working = self.with_ws(|ws| Ok(ws.activity.get(&t.implementer).is_some_and(|a| a.state != "idle"))).unwrap_or(false);
+        if working {
+            bail!("its agent is at work on it: wait for it to end, or stop it");
+        }
+        if how != "keep" && git::git(Path::new(&t.worktree), &["rev-parse", "HEAD"]).await? != t.commit {
+            let me = self.clone();
+            self.go(n, async move { me.check(n).await });
+            bail!("it changed after it was reviewed: it is checked and reviewed again first");
+        }
         let message = if message.is_empty() { t.title.clone() } else { message.to_string() };
         let top = git::repo(&self.0.dir).await.map(|r| r.top).ok_or_else(|| anyhow!("the project's repository cannot be read"))?;
         let tree = PathBuf::from(&t.worktree);
@@ -1085,16 +1214,6 @@ impl Project {
             "keep" => ("kept", String::new(), format!("Left on the branch {}", t.branch)),
             _ => bail!("unknown way to finish: {how:?}"),
         };
-        for a in t.agents() {
-            self.retire(&a).await;
-        }
-        // a request may still get changes: its worktree waits for them
-        if outcome != "request" {
-            git::remove_worktree(&top, &tree).await?;
-        }
-        if outcome == "merged" {
-            let _ = git::git(&top, &["branch", "-D", &t.branch]).await;
-        }
         self.change(n, |t| {
             t.stage = Stage::Done;
             t.outcome = outcome.into();
@@ -1107,7 +1226,29 @@ impl Project {
             t.log(now_ms(), "merged", said);
             Ok(())
         })?;
+        for a in t.agents() {
+            self.retire(&a).await;
+        }
+        // a request may still get changes: its worktree waits for them
+        if outcome != "request" {
+            self.tidy(&top, &t).await;
+        }
+        if outcome == "merged" {
+            let _ = git::git(&top, &["branch", "-D", &t.branch]).await;
+        }
         Ok(json!({"url": url}))
+    }
+
+    /// Its worktree gone. What the person decided holds when some file of it cannot be removed: they are told where it is.
+    async fn tidy(&self, top: &Path, t: &Task) {
+        let open = self.0.playing.lock().get(&t.number).map(|tx| tx.send(true)).is_some();
+        if open {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+        }
+        let tree = Path::new(&t.worktree);
+        if let Err(e) = git::remove_worktree(top, tree).await {
+            self.toast("warn", format!("Task {}'s worktree could not be removed whole ({e:#}). What is left is in {}", t.number, tree.display()));
+        }
     }
 }
 

@@ -86,10 +86,19 @@ pub async fn add_worktree(repo: &Path, path: &Path, branch: &str, base: &str) ->
 }
 
 pub async fn remove_worktree(repo: &Path, path: &Path) -> Result<()> {
-    if path.exists() {
-        git(repo, &["worktree", "remove", "--force", &path.to_string_lossy()]).await?;
+    // a program that is still closing (an agent's, on Windows) holds the folder for a moment; git forgets the worktree
+    // even when it cannot delete all of it, so what is left goes by hand
+    for wait in [0, 300, 1200] {
+        tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+        if !path.exists() || git(repo, &["worktree", "remove", "--force", &path.to_string_lossy()]).await.is_ok() || std::fs::remove_dir_all(path).is_ok() {
+            break;
+        }
     }
-    git(repo, &["worktree", "prune"]).await.map(|_| ())
+    git(repo, &["worktree", "prune"]).await?;
+    if path.exists() {
+        bail!("some of its files cannot be deleted");
+    }
+    Ok(())
 }
 
 /// Everything in the worktree, committed on its branch; false when there was nothing new. The project's own hooks do

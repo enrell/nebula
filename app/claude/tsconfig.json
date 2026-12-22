@@ -6,6 +6,7 @@
     "lib": ["ES2023"],
     "types": ["bun"],
     "strict": true,
+    "resolveJsonModule": true,
     "noUnusedLocals": true,
     "skipLibCheck": true,
     "allowImportingTsExtensions": true,

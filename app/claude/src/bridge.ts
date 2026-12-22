@@ -22,11 +22,14 @@ import {
   type SDKMessage,
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
+import { execFile } from 'node:child_process';
 import { open, readFile } from 'node:fs/promises';
 import { extname } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { cleanEnv } from './env.ts';
+// the Claude Code this Agent SDK was made for
+import { claudeCodeVersion as MADE_FOR } from '../node_modules/@anthropic-ai/claude-agent-sdk/package.json';
+import { cleanEnv, versionNote } from './env.ts';
 import { agentIdOf, contextUsed, stored, Translator, type Json } from './translate.ts';
 
 const CLAUDE = process.env.NEBULA_CLAUDE ?? 'claude';
@@ -118,6 +121,8 @@ class Session {
   private interrupted = false;
   private idle: ReturnType<typeof setTimeout> | null = null;
   private stderr = '';
+  /** counts what closes or interrupts it, for a start that was under way */
+  private epoch = 0;
   /** told once to each process, at its start; a change later goes with the next message */
   instructions = new Map<string, string>();
 
@@ -156,14 +161,18 @@ class Session {
     };
   }
 
+  /** false when it was closed or interrupted meanwhile */
   private async start() {
-    if (this.q) return;
+    if (this.q) return true;
+    const epoch = this.epoch;
     const known = await getSessionInfo(this.uuid, { dir: this.setup.dir }).catch(() => undefined);
+    if (epoch !== this.epoch) return false;
     this.stderr = '';
     this.input = new Input();
     const q = query({ prompt: this.input, options: this.options(!!known) });
     this.q = q;
     void this.follow(q);
+    return true;
   }
 
   private async follow(q: Query) {
@@ -246,7 +255,7 @@ class Session {
     this.begin();
     const held = this.held.splice(0);
     this.start().then(
-      () => held.forEach((m) => this.input?.push(m)),
+      (started) => started && held.forEach((m) => this.input?.push(m)),
       (e) => this.finish('failed', (e as Error).message),
     );
   }
@@ -291,7 +300,10 @@ class Session {
     if (!working.has(this)) return;
     this.interrupted = true;
     this.dropAsks();
-    await this.q?.interrupt();
+    if (this.q) return void (await this.q.interrupt());
+    // it was about to start
+    this.epoch++;
+    this.finish('interrupted');
   }
 
   private ask(tool: string, input: Json, o: Parameters<NonNullable<Options['canUseTool']>>[2]): Promise<PermissionResult> {
@@ -369,6 +381,10 @@ class Session {
 
   close() {
     this.stale = false;
+    this.epoch++;
+    this.held = [];
+    const at = waiting.indexOf(this);
+    if (at >= 0) waiting.splice(at, 1);
     const q = this.q;
     this.q = null;
     this.input?.end();
@@ -418,6 +434,11 @@ export async function contentOf(text: string, files: Json[]): Promise<Json[]> {
   return out;
 }
 
+const version = () =>
+  new Promise<string>((ok) => {
+    execFile(CLAUDE, ['--version'], { env: cleanEnv(process.env), timeout: 15_000, windowsHide: true }, (_, out) => ok(/\d+\.\d+\.\d+/.exec(String(out))?.[0] ?? ''));
+  });
+
 /** What Claude Code offers in a folder (models, commands, who is signed in), asked without sending a message */
 async function lists(dir: string) {
   const input = new Input();
@@ -428,6 +449,7 @@ async function lists(dir: string) {
   const drain = (async () => {
     for await (const _ of q);
   })();
+  const installed = version();
   let late: ReturnType<typeof setTimeout>;
   try {
     const r = await Promise.race([
@@ -440,7 +462,12 @@ async function lists(dir: string) {
       commands: r.commands.map((c) => ({ name: c.name, description: c.description })),
       // never the address or the organization: only the plan, to say what the agents use
       account: { plan: r.account.subscriptionType ?? null, provider: r.account.apiProvider ?? null, apiKey: !!r.account.apiKeySource && r.account.apiKeySource !== 'none' },
+      note: versionNote(await installed, MADE_FOR),
     };
+  } catch (e) {
+    // most likely the reason, when there is one
+    const note = versionNote(await installed, MADE_FOR);
+    throw note ? new Error(`${(e as Error).message}. ${note}`) : e;
   } finally {
     clearTimeout(late!);
     input.end();

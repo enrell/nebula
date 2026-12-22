@@ -285,7 +285,8 @@ impl Project {
         let v = {
             let g = self.0.ws.lock();
             let Some(ws) = g.as_ref() else { return };
-            let Some(a) = ws.state.agent(session) else { return };
+            // what its last step still sends after it was archived does not bring it back to the window
+            let Some(a) = ws.state.agent(session).filter(|a| !a.archived) else { return };
             Self::agent_view(ws, a)
         };
         self.emit("agent", json!({"agent": v}));
@@ -818,7 +819,7 @@ impl Project {
         let dir = self.0.dir.clone();
         let mut state = WorkspaceState::load(&dir);
         let catalog = Catalog::load(&dir);
-        *self.0.board.lock() = Board::load(&dir);
+        *self.0.board.lock() = Board::load(&dir, &modes::data_dir().join("worktrees"));
         self.settle_mode(&mut state, !catalog.entries.is_empty(), from);
         let generation = self.0.generation.fetch_add(1, Ordering::SeqCst) + 1;
         self.emit("server", json!({"status": "starting"}));
@@ -1002,6 +1003,7 @@ impl Project {
         for s in agents {
             self.emit("timeline.reset", json!({"session": s}));
         }
+        self.task_recover(true).await;
         tracing::debug!("opencode runs again in {}", dir.display());
         Ok(())
     }
@@ -1082,7 +1084,10 @@ impl Project {
                 // what ended while nobody listened sent its event to nobody
                 if ev.get("type").and_then(Value::as_str) == Some("server.connected") {
                     let hub = self.clone();
-                    tokio::spawn(async move { hub.sync_background().await });
+                    tokio::spawn(async move {
+                        hub.sync_background().await;
+                        hub.task_recover(false).await;
+                    });
                 }
                 backoff = Duration::from_millis(400);
             }
@@ -2003,6 +2008,7 @@ impl Project {
         if text.trim().is_empty() && command.is_none() && files.is_empty() {
             bail!("the message is empty");
         }
+        self.may_prompt(&session)?;
         let on_claude = claude::is(&session);
         let said = match &command {
             Some(name) => format!("/{name} {text}").trim().to_string(),
@@ -2020,6 +2026,10 @@ impl Project {
                 return Ok(false);
             }
             a.goal = goal_from(&said);
+            // named after it at once; an opencode agent's model may still give it a better one
+            if a.auto_name && !a.goal.is_empty() {
+                a.name = claude_agents::short_name(&a.goal);
+            }
             Self::save_state(ws);
             Ok(true)
         })?;
@@ -2144,7 +2154,6 @@ pub fn goal_from(text: &str) -> String {
     }
 }
 
-/// Whether an answer ends by asking the examiner something (its last sentence is a question)
 /// Whether an answer ends by asking the examiner something: its last line is a question, a question followed only by
 /// the options to choose from, or a closing line that hands the decision over ("let me know", "should I ...").
 pub fn ends_with_question(text: &str) -> bool {
