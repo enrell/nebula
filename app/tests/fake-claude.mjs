@@ -98,7 +98,10 @@ async function turn(content) {
   say({ type: 'system', subtype: 'init', claude_code_version: '2.1.354', model, apiKeySource: 'none', cwd: process.cwd(), tools: [], mcp_servers: [], permissionMode: mode, slash_commands: [], output_style: 'default', skills: [], plugins: [] });
   say({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.16, resetsAt: Math.floor(Date.now() / 1000) + 3600, unifiedWindows: { five_hour: { utilization: 0.16, resetsAt: Math.floor(Date.now() / 1000) + 3600, status: 'allowed' }, seven_day: { utilization: 0.42, resetsAt: Math.floor(Date.now() / 1000) + 86400, status: 'allowed' } } } });
   let error = null;
-  if (/needs permission/.test(said)) {
+  if (/reach the limit/.test(said)) {
+    say({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour', utilization: 1, isUsingOverage: false, resetsAt: Math.ceil(Date.now() / 1000) + 1 } });
+    error = 'You have reached your usage limit';
+  } else if (/needs permission/.test(said)) {
     let allowed = true;
     await tool('Bash', { command: 'git push' }, '', {
       before: async (id) => {

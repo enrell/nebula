@@ -26,6 +26,8 @@ interface Open {
 /** Follows one session's messages. `session` is the id the core knows it by. */
 export class Translator {
   private streams = new Map<string, Open>();
+  /** what each shell call runs: a command left running is announced by its description alone */
+  private commands = new Map<string, string>();
   /** messages whose text was streamed: their complete form adds nothing but the tools' input */
   private streamed = new Set<string>();
   private tools = new Set<string>();
@@ -121,6 +123,7 @@ export class Translator {
     for (const [n, c] of ((msg.content ?? []) as Json[]).entries()) {
       if (c.type === 'tool_use') {
         this.toolStart(sessionID, c.id, c.name);
+        if (typeof c.input?.command === 'string') this.commands.set(c.id, c.input.command);
         this.emit('session.tool.called', { sessionID, id: c.id, input: c.input, ...(LAUNCHERS.has(c.name) ? { child: subSession(this.session, c.id) } : {}) });
       } else if (!seen && (c.type === 'text' || c.type === 'thinking')) {
         const text = c.text ?? c.thinking ?? '';
@@ -175,7 +178,7 @@ export class Translator {
         info.agent = m.subagent_type ?? '';
       } else {
         info.shellID = m.task_id;
-        info.command = m.prompt ?? m.description;
+        info.command = this.commands.get(m.tool_use_id) ?? m.prompt ?? m.description;
       }
       // a command its agent waits for is a tool call like any other: only one left running is background work
       const job: Json = { info, shown: agent || m.is_backgrounded !== false };

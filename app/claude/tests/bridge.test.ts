@@ -182,6 +182,15 @@ test('interrupted, failed, and one more agent than may work at once waits its tu
   expect((await until('session.execution.failed', 'cc1', from)).error.message).toContain('overloaded');
 });
 
+test('when the plan’s limit is reached the others wait until it resets', async () => {
+  const from = events.length;
+  await call('limit', { agents: 2 });
+  await call('session.prompt', { session: 'cc1', text: 'reach the limit' });
+  await until('session.execution.failed', 'cc1', from);
+  expect(await call('session.prompt', { session: 'cc2', text: 'after it' })).toEqual({ state: 'waiting' });
+  await until('session.execution.succeeded', 'cc2', from);
+});
+
 test('a session is read back and resumed by another process', async () => {
   const { messages: back } = await call('session.messages', { session: 'cc1', uuid: uuid(1), dir });
   expect(back[0]).toMatchObject({ type: 'user', text: 'hello there' });

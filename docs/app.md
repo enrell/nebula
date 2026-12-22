@@ -1,8 +1,8 @@
 # The desktop app
 
-`app/` is nebula's window: a desktop app (Tauri 2) for running an investigation with several
-[opencode](https://opencode.ai) agents. opencode does the agents' work. nebula starts or attaches to one opencode
-server and adds the parts it lacks: what each agent is doing, the case's source of truth, the requests, the tests,
+`app/` is nebula's window: a desktop app (Tauri 2) for running an investigation with several agents, on
+[opencode](https://opencode.ai) or on [Claude Code](#agents-on-claude). They do the agents' work. nebula starts or
+attaches to an opencode server for each open workspace and adds the parts it lacks: what each agent is doing, the case's source of truth, the requests, the tests,
 playbooks, and a review of what changed. The forensic layer (`nebula-fx`, [forensics.md](forensics.md)) is a
 C++ engine. `nebula mcp`, `nebula fx ...` and the other forensic subcommands run it from the app's binary.
 
@@ -11,9 +11,13 @@ C++ engine. `nebula mcp`, `nebula fx ...` and the other forensic subcommands run
 Three columns: the navigation on the left, the agent in the middle, and a panel of tools on the right.
 
 - **Navigation**: search (`Ctrl+K`), **New agent**, **Automations**, **Code Review**, then the investigations: the
-  open one with its agents (each with its state on the right: *now*, how long ago, *Needs you*, *Asked you*; hover
-  for its summary, its playbook's progress and its `Alt` key), and the others you opened before. At the bottom, the
-  opencode server, settings and the palette.
+  open ones with their agents (each with its state on the right: *now*, how long ago, *Needs you*, *Asked you*; hover
+  for its summary, its playbook's progress and its `Alt` key), and the ones you opened before. At the bottom, the
+  opencode server (with **Try again** when it did not start), settings and the palette.
+- **Several workspaces open at once**: opening a folder leaves the others open, with their agents at work. One is in
+  view; a click on another, or on one of its agents, brings it into view as it was. The agents waiting for you are
+  counted, announced and reached with `Ctrl+J` across all of them. The `x` beside a workspace's name closes it: its
+  agents and its opencode stop, their conversations stay.
 - **Home** (`Ctrl+N`): *What should we work on?* Type the task and an agent opens with it as its first message and
   goal, with every skill at hand; its model names it. The machine (this one, or a host over SSH) and the folder are
   picked under the box. `Ctrl+Shift+N` opens an agent with a name, goal, model and skills set up front.
@@ -35,6 +39,11 @@ Three columns: the navigation on the left, the agent in the middle, and a panel 
   from this machine are pasted (`Ctrl+V`), dropped on the box or attached from `+`, up to 20 MB each; an image sent to
   a model that says it does not read images is stopped with a warning. Beside the model, the **effort** picks one of
   that model's variants (low, high, max…), for models that have them.
+- **Context**: the ring in the composer is how much of the model's context the conversation uses. It opens to what
+  fills it (system prompt, tools, skills, messages…) and to **Compact**, which replaces the conversation so far with a
+  summary of it.
+- **Questions**: an agent that asks something with options shows them above the composer: `1`…`9` or a click picks one,
+  or you write your own answer.
 - **In the background**: what an agent left running (a shell command, mostly) shows above its composer with how long
   it has run, its output as it comes and **Stop**; the finished ones stay folded below. The navigation marks an agent
   with work running in the background. nebula checks with opencode every 15 seconds that it still runs, since opencode keeps a
@@ -45,6 +54,29 @@ Three columns: the navigation on the left, the agent in the middle, and a panel 
 - **Subagents**: when an agent launches subagents, each shows in the session as a row with its state and how long it
   took, and *Received result for …* when its answer comes back. A row opens the subagent's own conversation, with a
   path back to its agent and a menu to copy its session ID, directory or conversation, reload or stop it.
+
+## Agents on Claude
+
+An agent can run on Claude Code instead of opencode: pick one of the models under **Claude** for it, when it is created
+or as the default. Both kinds work side by side, in the same screens and with the same nebula tools.
+
+- **What it runs**: the `claude` installed on the machine the workspace is on, unmodified, through Anthropic's
+  [Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview), with your own sign-in. Your `CLAUDE.md`, skills,
+  hooks, MCP servers and permission rules apply. It needs `node` or `bun` there.
+- **Signing in** is Claude Code's: when it is signed out, Settings says to run `claude auth login` in a terminal. nebula
+  has no sign-in of its own and does not read Claude Code's credentials.
+- **Usage** counts toward your plan's limits, shown in Settings. `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and
+  `ANTHROPIC_BASE_URL` are taken out of its environment, so it does not bill an API account by surprise. At most two
+  Claude agents work at the same time (Settings → Claude); the others wait, and all wait once a limit is reached.
+- **What it may do** is picked in the composer: *Ask first*, *Edit files*, *Plan* (it proposes a plan, which you approve
+  or send back) or *Auto* (Claude Code decides what is safe to do). Permissions it asks for show as any other.
+- **Its sessions** are Claude Code's, kept by folder: they are listed in **Resume a session** with opencode's, and can
+  be resumed in a terminal with `claude --resume`. An agent stays on the engine it started with, and one on Claude does
+  not move to another folder.
+
+nebula is not made or endorsed by Anthropic. Using it with your own sign-in is one person using Claude Code; to offer it
+to other people on their Claude plans, or inside a product, ask Anthropic first
+([legal and compliance](https://code.claude.com/docs/en/legal-and-compliance)).
 
 ## Tools
 
@@ -60,21 +92,23 @@ requests the session touched. A tool can take the whole window and come back.
 | **Review** (`Ctrl+5`) | What each agent changed in the folder, file by file. `J`/`K` move between files, `R` marks one reviewed, and **Ask** sends a question about a hunk to the agent that wrote it. |
 | **Subagents** | Every subagent the agent launched, running or done. |
 | **Files** (`Ctrl+P`) | The workspace's files: go to a file by typing part of its path, browse the tree, read one, and add it to the message. Only files inside the workspace are read. |
-| **Terminal** (`` Ctrl+` ``) | A shell in the workspace, on the machine nebula runs on. |
+| **Terminal** (`` Ctrl+` ``) | A shell in the workspace, on the machine nebula runs on. It goes on while another tool or workspace is in view. |
 | **Browser** (`Ctrl+Shift+B`) | A page beside the agent. |
-| **Side chat** (`Ctrl+Alt+S`) | Another opencode session that is given the agent's context, to ask about its work without adding to its conversation. |
+| **Side chat** (`Ctrl+Alt+S`) | Another session, on the agent's engine, that is given the agent's context, to ask about its work without adding to its conversation. |
 | **Pull requests** | The repository's open pull requests (`gh`) or merge requests (`glab`), with their diff. |
 
 ## Pages
 
 - **Automations**: an agent that starts on a schedule (every N minutes, daily or on weekdays at a time) in an
   investigation, with a prompt. Start from a template or write your own; run one now, pause, edit or remove it (with
-  undo). They run while nebula is open on that investigation, and each run opens an agent. Agents can create one
+  undo). They run while that investigation is open, and each run opens an agent. Agents can create one
   with the `nebula_automation` tool. Stored in `automations.json` beside the settings.
 - **Code Review**: whether `gh` and `glab` are signed in, the pull requests waiting for your review, their diff, and
   **Review with an agent**, which opens an agent with the pull request as its task.
 - **Settings** (`Ctrl+,`):
   - General: opencode (start one or attach to a server) and summaries.
+  - Claude: on or off, its program, how many of its agents work at the same time, what new ones may do, its plan and
+    limits.
   - Appearance: the theme; tool calls detailed or compact (a run of calls folded into one row); accent, background,
     text and message colors (dark theme); the UI, content and code fonts and their sizes, the terminal's size;
     contrast; reduced motion; diffs unified or side by side, wrapped or not, marked by color, symbols or both; the
@@ -110,7 +144,7 @@ for next time). They work from anywhere in the window, the terminal included.
   Windows, `~/.opencode/bin` and `~/.bun/bin`. Holds which opencode to start (or a server
   to attach to), the default model (also picked on the home screen, under the task), the theme, and whether nebula asks each agent's model for its summary (one small
   extra request after a step, at most every 50 seconds per agent).
-- An opencode nebula started that ends while the workspace is open is started again, with a toast saying how it
+- An opencode nebula started that ends while the workspace is open is started again (Claude's agents go on), with a toast saying how it
   ended; one that ends within 20 seconds of starting is reported as failed instead. On Windows it runs without a
   console window.
 - A workspace's state: `<folder>/.nebula/app/state.json` (agents, live entries, playbook runs, what was reviewed) and
@@ -130,7 +164,7 @@ navigation name the host; the command
 palette has **Disconnect** and the hosts you used before.
 
 - The other machine needs `nebula-core` on its PATH or in `~/.local/bin` (`just app-remote-install HOST`) and
-  opencode. Its nebula settings and opencode are its own.
+  opencode, Claude Code or both. Its nebula settings, opencode and Claude Code (with its sign-in) are its own.
 - nebula uses the system's `ssh` with your keys and no password prompt (`BatchMode`). It starts
   `nebula-core serve --lifeline` there and forwards a local port to it, so nothing listens beyond `127.0.0.1` on
   either machine.
@@ -143,7 +177,9 @@ The core listens on `127.0.0.1` only, on a random port, behind a random token: t
 `/mcp/<token>`. Opencode's own server is started with a random password. In the desktop app, the UI talks to the
 core through Tauri's IPC, not the network. The Files tool reads only inside the workspace (no links out of it, at
 most 1 MiB a file). The Terminal runs your shell as you, in the workspace, on the machine nebula runs on. Code
-Review and Pull requests run `gh` and `glab` with your sign-in; nebula never signs in for you. The Browser shows a
+Review and Pull requests run `gh` and `glab` with your sign-in; nebula never signs in for you. Claude's
+agents run in a helper process that nebula-core writes to its settings folder (`engines/`) and starts with `node` or
+`bun`; they talk over its standard input and output, and nothing listens. The Browser shows a
 page in a sandboxed frame on its own origin, with no referrer. `nebula-core serve` (development and tests) also serves the UI and a
 WebSocket bridge on the same port and token.
 
@@ -162,7 +198,9 @@ just app-test
 - `just app-build`: release build and bundles in `app/target/release/bundle`.
 - `just app-windows [IMAGE]`: the Windows `nebula.exe` cross-compiled in a container with `cargo-xwin`.
 - `just app-test`: core unit tests, UI unit tests, type check, and the whole UI end to end against a fake opencode
-  (`app/tests/fake-opencode.ts`) in Chrome.
+  (`app/tests/fake-opencode.ts`) and a fake Claude Code (`app/tests/fake-claude.mjs`) in Chrome.
+- `just app-claude-test`: the core against the Claude Code of this machine, a few short turns with Haiku in a
+  throw-away folder. Spends a little of your plan, so it is never run by CI.
 - `just app-model-test OPENCODE MODEL`: the harness against a real opencode and model, in a throw-away home. Spends
   the model's tokens, so it is never run by CI.
 - `just app-bench`: the core's own speed.

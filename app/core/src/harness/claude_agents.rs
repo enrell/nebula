@@ -362,7 +362,8 @@ impl Project {
                     if let Some(c) = change {
                         self.emit("timeline", json!({"session": session, "changes": [c]}));
                     }
-                    self.toast("info", "This agent starts when another Claude agent finishes: Settings has the limit.");
+                    let over = self.0.sh.claude_state.lock().limits["status"] == "rejected";
+                    self.toast("info", if over { "Your Claude plan's limit was reached: this agent starts when it resets." } else { "This agent starts when another Claude agent finishes: Settings has the limit." });
                 }
                 Ok(json!({"id": id, "state": r["state"]}))
             }

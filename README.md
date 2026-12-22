@@ -2,7 +2,7 @@
 
 <p align="center">
   <b>A desktop workspace where a team of AI agents investigates web and mobile apps.</b><br>
-  Several <a href="https://opencode.ai">opencode</a> agents side by side, on Linux and Windows.
+  Agents on <a href="https://opencode.ai">opencode</a> and Claude Code side by side, on Linux and Windows.
 </p>
 
 <p align="center">
@@ -12,7 +12,7 @@
 
 ## Agents, side by side
 
-Open a folder, press `Ctrl+N` and write the task. Each agent shows whether it is working, needs a permission or asked you something. Resume any opencode session as an agent, move one to another folder with its conversation, follow its subagents, and see or stop what it left running in the background. Files, a terminal, a side chat, pull requests and a browser open beside the conversation. The window can run on Windows while the agents work on a Linux machine over SSH. [The app →](docs/app.md)
+Open a folder, press `Ctrl+N` and write the task. An agent runs on opencode, or on your own Claude Code, and several folders stay open at once. Each agent shows whether it is working, needs a permission or asked you something. Resume any opencode session as an agent, move one to another folder with its conversation, follow its subagents, and see or stop what it left running in the background. Files, a terminal, a side chat, pull requests and a browser open beside the conversation. The window can run on Windows while the agents work on a Linux machine over SSH. [The app →](docs/app.md)
 
 ## Evidence you can defend
 

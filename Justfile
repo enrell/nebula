@@ -56,6 +56,10 @@ app-model-test OPENCODE MODEL:
     cd app && NEBULA_TEST_OPENCODE={{OPENCODE}} cargo test -p nebula-core --test opencode_live -- --nocapture
     cd app && NEBULA_TEST_OPENCODE={{OPENCODE}} NEBULA_TEST_MODEL={{MODEL}} cargo test -p nebula-core --test model_live -- --nocapture
 
+# The core against this machine's Claude Code, with your sign-in: a few short turns with Haiku (spends a little of your plan)
+app-claude-test: claude-bridge
+    cd app && cargo build -p nebula-core && env -i HOME="$HOME" PATH="$PATH" bun tests/claude.live.ts
+
 # The core's own speed: event reduction, catalog writes and loads
 app-bench:
     cd app && cargo test --release -p nebula-core --test bench -- --ignored --nocapture

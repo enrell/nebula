@@ -41,8 +41,27 @@ let limit = Math.max(1, Number(process.env.NEBULA_CLAUDE_AGENTS ?? 2));
 const working = new Set<Session>();
 const waiting: Session[] = [];
 
+/** when the plan's limit that was reached resets: until then no agent starts, instead of each one failing in turn */
+let pausedUntil = 0;
+const free = () => working.size < limit && Date.now() >= pausedUntil;
+
 function next() {
-  while (working.size < limit && waiting.length) waiting.shift()!.release();
+  while (free() && waiting.length) waiting.shift()!.release();
+}
+
+function limits(l: Json) {
+  // a limit of one model alone does not stop the others
+  const all = ['five_hour', 'seven_day'].includes(l.rateLimitType);
+  if (l.status === 'rejected' && all && !l.isUsingOverage && l.resetsAt * 1000 > Date.now()) {
+    pausedUntil = l.resetsAt * 1000;
+    // looked at again every so often: a computer that slept wakes with its timers late
+    const wait = () => (Date.now() >= pausedUntil ? next() : void setTimeout(wait, Math.min(60_000, pausedUntil - Date.now() + 500)));
+    wait();
+  } else if (l.status !== 'rejected' && pausedUntil) {
+    pausedUntil = 0;
+    next();
+  }
+  emit('claude.limits', { limits: l });
 }
 
 /** A list the SDK reads as it grows */
@@ -167,7 +186,7 @@ class Session {
       this.setup.mode = m.permissionMode;
       emit('claude.mode', { sessionID, mode: m.permissionMode });
     } else if (m.type === 'rate_limit_event') {
-      emit('claude.limits', { limits: m.rate_limit_info });
+      limits(m.rate_limit_info);
     } else if (m.type === 'result') {
       for (const [id, u] of Object.entries(m.modelUsage ?? {})) if (u.contextWindow) emit('claude.model', { id: u.canonicalModel ?? id, context: u.contextWindow, output: u.maxOutputTokens });
       if (this.interrupted) this.finish('interrupted');
@@ -237,7 +256,7 @@ class Session {
       if (this.input) for (const m of this.held.splice(0)) this.input.push(m);
       return 'sent';
     }
-    if (working.size < limit) {
+    if (free()) {
       this.release();
       return 'sent';
     }

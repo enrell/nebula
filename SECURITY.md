@@ -33,6 +33,13 @@ and is not a vulnerability follows from that:
 - **opencode**, when nebula starts it, listens on 127.0.0.1 with a random
   password. What its agents may do without asking is opencode's permission
   configuration.
+- **Claude Code**, for the agents that run on it, is the `claude` installed
+  on the machine, unmodified, run through Anthropic's Agent SDK by a helper
+  process that nebula-core starts and talks to over standard input and
+  output. nebula never reads its credentials, has no sign-in for it, and
+  removes `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and
+  `ANTHROPIC_BASE_URL` from its environment. Its own permission rules decide
+  what asks; nebula never starts it with permissions bypassed.
 - **Another machine** is reached with the system's `ssh` and your keys, through
   a forwarded local port. Nothing listens beyond 127.0.0.1 on either side.
 - **Background commands**: Stop ends commands an agent started, and on Linux
