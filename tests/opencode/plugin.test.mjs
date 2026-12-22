@@ -835,13 +835,14 @@ test("opencode's own tools are recorded in custody, nebula's are not recorded tw
 });
 
 test("records are queued one at a time and never hold up opencode", async () => {
-  const t = await start({ sessions: SESSIONS }, { env: { FAKE_FX_RECORD_MS: "150" } });
+  const t = await start({ sessions: SESSIONS }, { env: { FAKE_FX_RECORD_MS: "600" } });
   try {
     const after = t.m.hooks["tool.execute.after"];
     const t0 = Date.now();
     for (let i = 0; i < 4; i++)
       await after({ sessionID: "ses_child", agent: "forensic/web", messageID: "m", id: `q${i}`, status: "completed", tool: "websearch", input: { query: `q${i}` } });
-    assert.ok(Date.now() - t0 < 120, `the hook returned at once (${Date.now() - t0} ms)`);
+    // less than one record takes, on a slow machine too
+    assert.ok(Date.now() - t0 < 500, `the hook returned at once (${Date.now() - t0} ms)`);
     const done = await waitFor(() => (callsOf(t.log, "activity.record").length >= 4 ? callsOf(t.log, "activity.record") : null), "four records");
     assert.deepEqual(
       done.map((e) => JSON.parse(e.input).query),
