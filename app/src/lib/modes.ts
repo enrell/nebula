@@ -23,29 +23,29 @@ export interface ModeInfo {
   board: boolean;
 }
 
-const WORK: Tool[] = ['live', 'review', 'files', 'terminal', 'browser', 'subagents', 'chat', 'prs'];
+const WORK: Tool[] = ['overview', 'review', 'files', 'terminal', 'browser', 'subagents', 'chat', 'prs'];
 
 export const MODE_INFO: ModeInfo[] = [
   {
     id: 'code', label: 'Code', icon: 'code', many: 'Projects', one: 'project', agent: 'agent',
     heading: 'What should we build?', placeholder: 'Describe a change, a bug or a question about the code',
-    tools: WORK, keys: ['agents', 'board', 'files', 'terminal', 'review'], panel: { open: true, tab: 'live' }, codeReview: true, board: true,
+    tools: WORK, keys: ['agents', 'board', 'files', 'terminal', 'review'], panel: { open: true, tab: 'overview' }, codeReview: true, board: true,
   },
   {
     id: 'investigation', label: 'Investigation', icon: 'search', many: 'Investigations', one: 'investigation', agent: 'agent',
     heading: 'What should we work on?', placeholder: 'Describe a task or ask a question',
-    tools: ['live', 'case', 'requests', 'tests', 'review', 'subagents', 'files', 'terminal', 'browser', 'chat', 'prs'],
-    keys: ['agents', 'case', 'requests', 'tests', 'review'], panel: { open: true, tab: 'live' }, codeReview: true, board: false,
+    tools: ['overview', 'case', 'requests', 'tests', 'review', 'subagents', 'files', 'terminal', 'browser', 'chat', 'prs'],
+    keys: ['agents', 'case', 'requests', 'tests', 'review'], panel: { open: true, tab: 'overview' }, codeReview: true, board: false,
   },
   {
     id: 'general', label: 'General', icon: 'chat', many: 'Conversations', one: 'conversation', agent: 'conversation',
     heading: 'What do you need?', placeholder: 'Ask, study, research, write or make something',
-    tools: ['gallery', 'files', 'browser', 'chat', 'subagents', 'terminal'], keys: ['agents', 'gallery', 'files', 'browser', 'chat'], panel: { open: false, tab: 'gallery' }, codeReview: false, board: false,
+    tools: ['gallery', 'files', 'browser', 'chat', 'overview', 'subagents', 'terminal'], keys: ['agents', 'gallery', 'files', 'browser', 'chat'], panel: { open: false, tab: 'gallery' }, codeReview: false, board: false,
   },
   {
     id: 'games', label: 'Games', icon: 'game', many: 'Games', one: 'game', agent: 'agent',
     heading: 'What are we making?', placeholder: 'Describe a mechanic, a level, an asset or a bug',
-    tools: ['live', 'review', 'gallery', ...WORK.slice(2)], keys: ['agents', 'board', 'files', 'terminal', 'review'], panel: { open: true, tab: 'live' }, codeReview: true, board: true,
+    tools: ['overview', 'review', 'gallery', ...WORK.slice(2)], keys: ['agents', 'board', 'files', 'terminal', 'review'], panel: { open: true, tab: 'overview' }, codeReview: true, board: true,
   },
 ];
 

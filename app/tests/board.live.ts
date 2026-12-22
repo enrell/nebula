@@ -41,7 +41,7 @@ git('config', 'user.email', 'live@example.invalid');
 git('add', '-A');
 git('commit', '-qm', 'Start');
 
-writeFileSync(join(tmp, 'config/app.json'), JSON.stringify({ opencode: { mode: 'spawn', command: [opencode], env: [] }, summaries: false, claude: { enabled: true, command: 'claude', agents: 1 } }));
+writeFileSync(join(tmp, 'config/app.json'), JSON.stringify({ opencode: { mode: 'spawn', command: [opencode], env: [] }, claude: { enabled: true, command: 'claude', agents: 1 } }));
 const xdg = Object.fromEntries(['CONFIG', 'DATA', 'STATE', 'CACHE'].map((k) => [`XDG_${k}_HOME`, join(tmp, 'xdg', k.toLowerCase())]));
 const core = spawn(join(root, 'target/debug/nebula-core'), ['serve', '--workspace', dir], {
   stdio: ['ignore', 'pipe', 'inherit'],

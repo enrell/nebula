@@ -15,16 +15,16 @@ or a key: `Ctrl+Shift+\` the navigation, `Ctrl+\` the tools. The window remember
 - **Navigation**: the [kind of work](#kinds-of-work), search (`Ctrl+K`), **New agent**, **Automations**, **Code
   Review**, then the folders of that kind: the
   open ones with their agents (each with its state on the right: *now*, how long ago, *Needs you*, *Asked you*; hover
-  for its summary, its playbook's progress and its `Alt` key), and the ones you opened before. At the bottom, the
+  for the opening of its last answer, its playbook's progress and its `Alt` key), and the ones you opened before. At the bottom, the
   opencode server (with **Try again** when it did not start), settings and the palette.
 - **Several workspaces open at once**: opening a folder leaves the others open, with their agents at work. One is in
   view; a click on another, or on one of its agents, brings it into view as it was. The agents waiting for you are
   counted, announced and reached with `Ctrl+J` across all of them. The `x` beside a workspace's name closes it: its
   agents and its opencode stop, their conversations stay.
 - **Home** (`Ctrl+N`): *What should we work on?* Type the task and an agent opens with it as its first message and
-  goal, with every skill at hand; its model names it. The machine (this one, or a host over SSH) and the folder are
+  goal, with every skill at hand; it is named after it. The machine (this one, or a host over SSH) and the folder are
   picked under the box. `Ctrl+Shift+N` opens an agent with a name, goal, model and skills set up front.
-- **The agent**: the folder and the agent's name, its state, and a menu (goal, summarize, rename, reload, copy the
+- **The agent**: the folder and the agent's name, its state, and a menu (goal, rename, reload, copy the
   session ID, the working directory or the conversation as Markdown, archive, tokens and cost). The session streams
   reasoning, tool calls and text. The composer names the agent the message goes to; `+` loads a skill or attaches
   another agent's context or the Case, and the model is picked beside the send button.
@@ -80,7 +80,7 @@ for you.
 
 | | Lists | Its agents | Its tools |
 |---|---|---|---|
-| **Code** | Projects | Follow the project's own instructions and run its checks before saying something works | Live working, Review, Files, Terminal, Browser, Subagents, Side chat, Pull requests |
+| **Code** | Projects | Follow the project's own instructions and run its checks before saying something works | Overview, Review, Files, Terminal, Browser, Subagents, Side chat, Pull requests |
 | **Investigation** | Investigations | Keep the Case: credentials, protections, routes, requests, hypotheses, measurements | Those, and Case, Requests, Tests |
 | **General** | Conversations | Study, research with sources, write and make things; no folder to choose: they share one of nebula's own (`~/.local/share/nebula/general`, `%LOCALAPPDATA%\nebula\general` on Windows) | Gallery, Files, Browser, Side chat, Subagents, Terminal |
 | **Games** | Games | Keep the game running at every step, and ask before generating anything paid | Code's |
@@ -175,7 +175,7 @@ requests the session touched. A tool can take the whole window and come back.
 
 | Tool | What it is for |
 |---|---|
-| **Live working** | What the agent is trying, written by the agent itself (`nebula_live`) as it works: *trying*, *ok*, *failed*, *blocked*, *note*, under its summary (rewritten by its own model after each step). Attempts still running when its turn ends show as *left open*. Below them, the **playbooks**: procedures started with one click and followed step by step (*New investigation*, *Load test*, *Review*, *Deploy*). A playbook that changes production asks first. |
+| **Overview** | What is going on in the conversation, read from it and never asked of a model: the agent's to-do list, each thing you asked with how its answer opens, how long it took and what it changed (a click goes to the message), and, while it works, what it is doing now. Below, the **playbooks**: procedures started with one click and followed step by step (*New investigation*, *Load test*, *Review*, *Deploy*). A playbook that changes production asks first. |
 | **Case** (`Ctrl+2`) | The case's source of truth, written by the agents (`nebula_catalog_put`) and editable by you: credentials and session cookies, tokens (JWTs decoded, with their expiry), protections (anti-tamper, pinning, signing), cryptography, routes, hypotheses and measurements. Secrets are masked until you reveal them. Changes since you last looked are marked. |
 | **Requests** (`Ctrl+3`) | Every request the agents recorded, in order, with status, latency and where it came from. Filter to the ones not yet analyzed or to the errors. A request opens to its headers and body, and **Compare** puts it beside the same route from another source, with the headers only one side sends marked. |
 | **Tests** (`Ctrl+4`) | Hypotheses (open, confirmed, rejected: you decide) and the measurements, drawn as charts. |
@@ -196,7 +196,7 @@ requests the session touched. A tool can take the whole window and come back.
 - **Code Review**: whether `gh` and `glab` are signed in, the pull requests waiting for your review, their diff, and
   **Review with an agent**, which opens an agent with the pull request as its task.
 - **Settings** (`Ctrl+,`):
-  - General: opencode (start one or attach to a server) and summaries.
+  - General: opencode (start one or attach to a server).
   - Claude: on or off, its program, how many of its agents work at the same time, what new ones may do, its plan and
     limits.
   - Appearance: the theme; tool calls detailed or compact (a run of calls folded into one row); accent, background,
@@ -256,7 +256,7 @@ An MCP server set up once reaches the agents of both engines, in the modes it is
 
 ## Sharing between agents
 
-- **Attach context**: the composer takes another agent's goal, summary, recent attempts and last answer, or the
+- **Attach context**: the composer takes another agent's goal, last steps and last answer, or the
   whole Case, and sends them with your message.
 - **Send to**: under each answer, the other agents' letters add that answer (or the part you selected) to their
   draft as a quote. Asking about a request or a hunk does the same: it goes to the agent's draft, you stay where you
@@ -269,12 +269,11 @@ An MCP server set up once reaches the agents of both engines, in the modes it is
 - Settings: `~/.config/nebula/app.json`, `%APPDATA%\nebula\app.json` on Windows (`NEBULA_CONFIG_DIR` overrides).
   `opencode` is looked up on PATH, then where its installers put it: the OpenCode desktop app's `opencode-cli.exe` on
   Windows, `~/.opencode/bin` and `~/.bun/bin`. Holds which opencode to start (or a server
-  to attach to), the default model (also picked on the home screen, under the task), the theme, and whether nebula asks each agent's model for its summary (one small
-  extra request after a step, at most every 50 seconds per agent).
+  to attach to), the default model (also picked on the home screen, under the task) and the theme.
 - An opencode nebula started that ends while the workspace is open is started again (Claude's agents go on), with a toast saying how it
   ended; one that ends within 20 seconds of starting is reported as failed instead. On Windows it runs without a
   console window.
-- A workspace's state: `<folder>/.nebula/app/state.json` (agents, live entries, playbook runs, what was reviewed) and
+- A workspace's state: `<folder>/.nebula/app/state.json` (agents, playbook runs, what was reviewed) and
   `<folder>/.nebula/app/catalog.json` (the Case).
 - Playbooks: built in, then `~/.config/nebula/playbooks/*.md` and `<folder>/.nebula/playbooks/*.md`. A playbook is
   Markdown with a front matter (`name`, `description`, `danger: true` for those that change production) and one
@@ -359,5 +358,4 @@ On a Ryzen desktop (release build):
   runs (the free model's latency varies):
   - opencode's server ready: 0.24 s;
   - one agent calling two nebula tools and answering: 3.8 to 11.5 s, 3 steps; its first output after 1.7 s;
-  - its summary: 1.0 to 2.4 s;
   - three agents prompted at once: each wrote its first output after about 0.6 s, and all had answered within 1.1 s.

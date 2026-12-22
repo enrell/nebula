@@ -216,7 +216,7 @@
       <span class="faint">With</span>
       {#each c.share as x (x)}
         {@const o = app.agentBy(x)}
-        {#if o}<button class="att" onclick={() => toggleShare(x)} title="{o.letter}'s goal, summary, recent attempts and last answer: click to remove"><AgentBadge letter={o.letter} color={o.color} size={16} /> {o.name}'s context <Icon name="x" size={10} /></button>{/if}
+        {#if o}<button class="att" onclick={() => toggleShare(x)} title="{o.letter}'s goal, last steps and last answer: click to remove"><AgentBadge letter={o.letter} color={o.color} size={16} /> {o.name}'s context <Icon name="x" size={10} /></button>{/if}
       {/each}
       {#if c.catalog}<button class="att" onclick={() => (c.catalog = false)} title="Click to remove"><Icon name="database" size={11} /> the case catalog <Icon name="x" size={10} /></button>{/if}
       {#each c.files as f, i (f.path ?? `${i}:${f.name}`)}

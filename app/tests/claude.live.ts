@@ -157,9 +157,9 @@ try {
   check('interrupted', stopped?.activity.state === 'stopped', stopped?.activity.state);
 
   const mcp = events.length;
-  await say(a, 'Call the nebula_live tool with text "looking" and state "ok", then say done.');
+  await say(a, 'Call the nebula_agents tool, then say done.');
   await idle(a);
-  check('nebula’s own tools', (await agent(a)).live.some((l: Json) => l.text === 'looking'), events.length - mcp);
+  check('nebula’s own tools', (await items(a)).some((i) => i.name === 'mcp__nebula__nebula_agents' && i.status === 'completed'), events.length - mcp);
   const before = (await items(a)).filter((i) => i.kind !== 'context').map((i) => i.kind);
 
   // nebula closes and opens again

@@ -466,12 +466,6 @@ impl Client {
         Ok(())
     }
 
-    /// Text the session's model writes from the session's context, outside the conversation
-    pub async fn generate(&self, id: &str, prompt: &str) -> Result<String> {
-        let v = Self::data(self.post(&format!("/api/session/{id}/generate"), &json!({ "prompt": prompt })).await?);
-        Ok(v.get("text").and_then(Value::as_str).unwrap_or_default().to_string())
-    }
-
     pub async fn diff(&self, id: &str) -> Result<Vec<Value>> {
         let v = Self::data(self.get(&format!("/api/session/{id}/diff")).await?);
         Ok(v.as_array().cloned().unwrap_or_default())

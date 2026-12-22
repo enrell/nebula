@@ -18,8 +18,7 @@ use crate::catalog::Catalog;
 use crate::claude;
 use crate::opencode::{Client, Launch, ModelRef, Server};
 use crate::playbooks::{self, Playbook};
-use crate::state::{Agent, Live, PlaybookRun, Settings, Step, WorkspaceState};
-use crate::summary;
+use crate::state::{Agent, PlaybookRun, Settings, Step, WorkspaceState};
 use crate::timeline::{session_of, Activity, Timeline};
 use anyhow::{anyhow, bail, Context, Result};
 use parking_lot::Mutex;
@@ -36,8 +35,6 @@ use tokio::sync::{broadcast, mpsc, watch};
 
 /// The UI's palette has this many agent colors
 pub const PALETTE: usize = 8;
-/// A summary at most this often per agent while it works
-const SUMMARY_EVERY_MS: f64 = 50_000.0;
 
 /// How long opencode lets a call to nebula's tools take: a request for a key waits for the person
 const MCP_TIMEOUT: u64 = 180_000;
@@ -189,7 +186,6 @@ struct Inner {
     client: Mutex<Option<Client>>,
     server: tokio::sync::Mutex<Option<Server>>,
     generation: AtomicU64,
-    summaries: Mutex<(HashSet<String>, HashMap<String, f64>)>,
     /// one of state::MODES: what it is for
     mode: Mutex<String>,
     /// the terminals opened in it, which end with it
@@ -230,7 +226,6 @@ impl Project {
             client: Mutex::new(None),
             server: tokio::sync::Mutex::new(None),
             generation: AtomicU64::new(0),
-            summaries: Mutex::new((HashSet::new(), HashMap::new())),
             mode: Mutex::new("investigation".into()),
             terms: Mutex::new(vec![]),
             connected: Mutex::new(HashMap::new()),
@@ -674,11 +669,6 @@ impl Project {
                     return Ok(json!(true));
                 }
                 self.client()?.reply_permission(&session, &s("request"), &decision).await?;
-                Ok(json!(true))
-            }
-            "agent.summarize" => {
-                let session = s("session");
-                self.summarize(&session).await?;
                 Ok(json!(true))
             }
             "agent.diff" => {
@@ -1196,7 +1186,11 @@ impl Project {
             if ty == "session.execution.started" && claude::is(&session) {
                 changes.extend(ws.timelines.get_mut(&session).map(|t| t.deliver_all()).unwrap_or_default());
             }
-            let act = ws.activity.entry(session.clone()).or_insert_with(Activity::idle).apply(ev);
+            let mut act = ws.activity.entry(session.clone()).or_insert_with(Activity::idle).apply(ev);
+            if ty == "session.tool.called" {
+                let now = ws.timelines.get(&session).and_then(|t| t.items.iter().rev().find(|i| i.kind == "tool")).and_then(|i| i.title.clone().or_else(|| i.name.clone()));
+                act |= ws.activity.get_mut(&session).is_some_and(|a| std::mem::replace(&mut a.doing, now.clone()) != now);
+            }
             if ty == "session.model.selected" {
                 if let Some(m) = ev.pointer("/data/model") {
                     ws.sessions.entry(session.clone()).or_insert_with(|| json!({}))["model"] = m.clone();
@@ -1214,16 +1208,8 @@ impl Project {
         if activity_changed || ty == "session.model.selected" {
             self.emit_agent(&session);
         }
-        if claude::is(&session) {
-            if matches!(ty, "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted") {
-                self.claude_summary(&session);
-            }
-            return;
-        }
-        match ty {
-            "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted" => self.schedule_summary(&session, 1500),
-            "session.step.ended" => self.schedule_summary(&session, 4000),
-            _ => {}
+        if matches!(ty, "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted") {
+            self.answered(&session);
         }
     }
 
@@ -1629,8 +1615,7 @@ impl Project {
         all
     }
 
-    /// The end of a turn: an agent that ends on a question waits for the examiner; one that was stopped says so; what
-    /// it said it was trying and never closed is left open
+    /// The end of a turn: an agent that ends on a question waits for the examiner; one that was stopped says so
     fn end_turn(&self, session: &str, ty: &str) {
         let _ = self.with_ws(|ws| {
             let asked = ty == "session.execution.succeeded"
@@ -1643,82 +1628,8 @@ impl Project {
                     a.state = "stopped".into();
                 }
             }
-            if let Some(agent) = ws.state.agent_mut(session) {
-                let mut changed = false;
-                for l in agent.live.iter_mut().filter(|l| l.state == "trying") {
-                    l.state = "open".into();
-                    changed = true;
-                }
-                if changed {
-                    Self::save_state(ws);
-                }
-            }
             Ok(())
         });
-    }
-
-    fn schedule_summary(&self, session: &str, delay_ms: u64) {
-        if !self.0.sh.settings.lock().summaries {
-            return;
-        }
-        let delay = {
-            let mut g = self.0.summaries.lock();
-            if g.0.contains(session) {
-                return;
-            }
-            let last = g.1.get(session).copied().unwrap_or(0.0);
-            let wait = (last + SUMMARY_EVERY_MS - now_ms()).max(delay_ms as f64);
-            g.0.insert(session.to_string());
-            wait as u64
-        };
-        let hub = self.clone();
-        let session = session.to_string();
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(delay)).await;
-            if let Err(e) = hub.summarize(&session).await {
-                tracing::debug!("summary of {session}: {e:#}");
-            }
-            hub.0.summaries.lock().0.remove(&session);
-        });
-    }
-
-    async fn summarize(&self, session: &str) -> Result<()> {
-        if claude::is(session) {
-            self.claude_summary(session);
-            return Ok(());
-        }
-        self.0.summaries.lock().1.insert(session.to_string(), now_ms());
-        let answer = self.client()?.generate(session, summary::PROMPT).await?;
-        let Some(summary::Summary { doing, live, title }) = summary::parse(&answer) else { bail!("the model's answer had no summary") };
-        let mut renamed = None;
-        self.with_ws(|ws| {
-            // a summary that arrives after the turn ended can no longer say the agent is trying something
-            let working = ws.activity.get(session).is_some_and(|a| a.state == "working");
-            let a = ws.state.agent_mut(session).ok_or_else(|| anyhow!("no agent"))?;
-            // an agent opened without a name takes the one its model gives the work, once
-            if let Some(t) = title.filter(|_| a.auto_name) {
-                a.name = t;
-                a.auto_name = false;
-                renamed = Some(format!("{} · {}", a.letter, a.name));
-            }
-            a.summary = doing;
-            a.summary_at = now_ms();
-            // the agent's own live entries stay; nebula's reading of the session replaces its previous one
-            a.live.retain(|l| l.source != "summary");
-            for mut l in live.into_iter().rev() {
-                if !working && l.state == "trying" {
-                    l.state = "open".into();
-                }
-                a.push_live(l);
-            }
-            Self::save_state(ws);
-            Ok(())
-        })?;
-        if let Some(title) = renamed {
-            let _ = self.client()?.rename(session, &title).await;
-        }
-        self.emit_agent(session);
-        Ok(())
     }
 
     async fn create_agent(&self, p: &Value) -> Result<Value> {
@@ -1803,6 +1714,7 @@ impl Project {
         let (model, mode) = if on_claude { (model, mode) } else { (None, String::new()) };
         let mut agent = Agent { session: session.clone(), letter, name, goal, color, auto_name, model, mode, created: now_ms(), ..Default::default() };
         agent.role = role;
+        agent.told = patch_hash(&instructions(&self.mode()));
         if let Some(at) = place {
             agent.task = at.task;
             agent.dir = at.dir.map(|d| d.to_string_lossy().to_string()).unwrap_or_default();
@@ -1996,20 +1908,20 @@ impl Project {
         self.emit("agent.removed", json!({"session": session}));
     }
 
-    /// Context from another agent: its goal, what it is doing, its recent attempts and its last answer
+    /// Context from another agent: its goal, what it did last and its last answer
     fn context_of(&self, from: &str) -> Result<(String, String)> {
         self.with_ws(|ws| {
             let a = ws.state.agent(from).ok_or_else(|| anyhow!("no agent {from}"))?;
             let last = ws.timelines.get(from).and_then(|t| t.items.iter().rev().find(|i| i.kind == "text").map(|i| i.text.clone())).unwrap_or_default();
             let last: String = if last.chars().count() > 2400 { last.chars().rev().take(2400).collect::<Vec<_>>().into_iter().rev().collect() } else { last };
-            let live: Vec<String> = a.live.iter().rev().take(6).map(|l| format!("- [{}] {}", l.state, l.text)).collect();
+            let did = ws.timelines.get(from).map(|t| t.items.iter().rev().filter(|i| matches!(i.kind.as_str(), "tool" | "shell")).take(8).collect::<Vec<_>>()).unwrap_or_default();
+            let did: Vec<String> = did.into_iter().rev().map(|i| format!("- {}{}", i.title.as_deref().or(i.name.as_deref()).unwrap_or("shell"), if i.status.as_deref() == Some("error") { " (failed)" } else { "" })).collect();
             let text = format!(
-                "Context from agent {} ({}), shared by the examiner.\nIts goal: {}\nWhat it is doing: {}\nIts recent attempts:\n{}\nIts last answer:\n{}",
+                "Context from agent {} ({}), shared by the examiner.\nIts goal: {}\nWhat it did last:\n{}\nIts last answer:\n{}",
                 a.letter,
                 a.name,
                 if a.goal.is_empty() { "(none set)" } else { &a.goal },
-                if a.summary.is_empty() { "(no summary yet)" } else { &a.summary },
-                if live.is_empty() { "(none)".to_string() } else { live.join("\n") },
+                if did.is_empty() { "(nothing yet)".to_string() } else { did.join("\n") },
                 if last.is_empty() { "(nothing yet)" } else { &last }
             );
             Ok((text, format!("context from {} · {}", a.letter, a.name)))
@@ -2043,7 +1955,7 @@ impl Project {
                 return Ok(false);
             }
             a.goal = goal_from(&said);
-            // named after it at once; an opencode agent's model may still give it a better one
+            // named after it at once; its session's title follows once it answers
             if a.auto_name && !a.goal.is_empty() {
                 a.name = claude_agents::short_name(&a.goal);
             }
@@ -2084,6 +1996,18 @@ impl Project {
                 None => format!("Use these skills for this: {}.\n\n{text}", skills.join(", ")),
             };
             return self.claude_send(&session, &text, &files, &said).await;
+        }
+        let how = instructions(&self.mode());
+        let told = patch_hash(&how);
+        if self.with_ws(|ws| Ok(ws.state.agent(&session).is_some_and(|a| a.told != told)))? {
+            self.instruct(&session, "nebula", &how, "nebula").await?;
+            self.with_ws(|ws| {
+                if let Some(a) = ws.state.agent_mut(&session) {
+                    a.told = told;
+                }
+                Self::save_state(ws);
+                Ok(())
+            })?;
         }
         let c = self.client()?;
         if let Some(name) = &command {
@@ -2227,22 +2151,6 @@ pub fn patch_hash(patch: &str) -> String {
 
 /// What the agents' tools do in it (`mcp::Host`, through the hub)
 impl Project {
-    pub(super) fn live(&self, session: &str, text: &str, state: &str) -> Result<String, String> {
-        let state = match state {
-            s @ ("trying" | "ok" | "failed" | "blocked" | "note") => s,
-            _ => "note",
-        };
-        self.with_ws(|ws| {
-            let a = ws.state.agent_mut(session).ok_or_else(|| anyhow!("this session is not one of nebula's agents"))?;
-            a.push_live(Live { text: text.to_string(), state: state.into(), time: now_ms(), source: "agent".into() });
-            Self::save_state(ws);
-            Ok(())
-        })
-        .map_err(|e| e.to_string())?;
-        self.emit_agent(session);
-        Ok("on the examiner's live panel".into())
-    }
-
     pub(super) fn catalog_put(&self, session: &str, kind: &str, key: &str, fields: Map<String, Value>) -> Result<String, String> {
         let e = self
             .with_ws(|ws| {

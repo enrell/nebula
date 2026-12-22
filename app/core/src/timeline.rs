@@ -490,6 +490,9 @@ pub struct Activity {
     pub question: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// the last thing it set out to do in this turn: a tool's one-line title
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub doing: Option<String>,
     pub cost: f64,
     pub tokens: u64,
     pub steps: u64,
@@ -523,6 +526,7 @@ impl Activity {
                 set(self, "working");
                 self.error = None;
                 self.question = false;
+                self.doing = None;
                 self.step_started = Some(now);
                 self.awaiting_first = true;
             }
@@ -704,7 +708,7 @@ mod tests {
         assert_eq!(tool_title("nebula_catalog_put", &json!({"text": "x"})), "x");
         assert_eq!(tool_title("webfetch", &json!({"url": "https://a.b/c"})), "https://a.b/c");
         assert_eq!(tool_title("whatever", &json!({})), "");
-        assert_eq!(tool_title("execute", &json!({"code": "// call the tools\n\nawait nebula.nebula_live({text: 'x'})\nreturn 1"})), "await nebula.nebula_live({text: 'x'})");
+        assert_eq!(tool_title("execute", &json!({"code": "// call the tools\n\nawait nebula.nebula_agents({})\nreturn 1"})), "await nebula.nebula_agents({})");
         assert_eq!(tool_title("bash", &json!({"command": "a".repeat(300)})).chars().count(), 160);
     }
 

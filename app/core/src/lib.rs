@@ -19,7 +19,6 @@ pub mod opencode;
 mod orphan;
 pub mod playbooks;
 pub mod state;
-pub mod summary;
 pub mod timeline;
 pub mod web;
 

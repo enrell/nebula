@@ -1,5 +1,5 @@
-//! The harness with a real model: an agent that calls nebula's MCP tools by itself, its answer streamed back, the
-//! summary its model writes, and how long all of it takes (one agent, then three at once). Runs when
+//! The harness with a real model: an agent that calls nebula's MCP tools by itself, its answer streamed back,
+//! and how long all of it takes (one agent, then three at once). Runs when
 //! NEBULA_TEST_OPENCODE names an opencode binary and NEBULA_TEST_MODEL a model ("opencode/deepseek-v4.1-flash-free");
 //! opencode runs in a throw-away home, so the user's own configuration and plugins stay out of it.
 //! Prints one JSON line per measurement, prefixed with "bench ".
@@ -63,7 +63,7 @@ async fn a_real_model() {
     std::env::set_var("NEBULA_CONFIG_DIR", root.path().join("nebula"));
     let ws = root.path().join("case");
     std::fs::create_dir_all(&ws).unwrap();
-    let hub = Hub::new(Settings { opencode: Launch::Spawn { command: vec![oc], env: home_env(root.path()) }, summaries: true, claude: ClaudeSettings { enabled: false, ..Default::default() }, ..Default::default() });
+    let hub = Hub::new(Settings { opencode: Launch::Spawn { command: vec![oc], env: home_env(root.path()) }, claude: ClaudeSettings { enabled: false, ..Default::default() }, ..Default::default() });
     web::serve(hub.clone(), 0, false, None).await.unwrap();
     let t0 = Instant::now();
     hub.open(&ws).await.expect("opencode starts");
@@ -78,7 +78,7 @@ async fn a_real_model() {
     let t1 = Instant::now();
     hub.call(
         "agent.prompt",
-        json!({"session": s, "text": "This is a test of the workspace tools. Do exactly this and nothing else: 1) call the tool nebula_live with text \"checking the workspace\" and state \"trying\"; 2) call the tool nebula_catalog_put with kind \"note\", key \"smoke\" and fields {\"text\": \"tools work\"}; 3) reply with the single word DONE."}),
+        json!({"session": s, "text": "This is a test of the workspace tools. Do exactly this and nothing else: 1) call the tool nebula_agents; 2) call the tool nebula_catalog_put with kind \"note\", key \"smoke\" and fields {\"text\": \"tools work\"}; 3) reply with the single word DONE."}),
     )
     .await
     .unwrap();
@@ -90,9 +90,8 @@ async fn a_real_model() {
     let text: String = items.iter().filter(|i| i["kind"] == "text").map(|i| i["text"].as_str().unwrap_or_default().to_string()).collect::<Vec<_>>().join("\n");
     eprintln!("tools called: {tools:?}\nanswer: {text}");
     // the tools are called by name, or from code (opencode's Code Mode runs them inside "execute"): what counts is
-    // that the live entry and the catalog entry arrived
-    assert!(tools.iter().any(|t| t.contains("nebula_live") || t == "execute"), "the agent called no tool: {tools:?}");
-    assert!(a["live"].as_array().unwrap().iter().any(|l| l["text"].as_str().unwrap_or_default().contains("checking the workspace") && l["source"] == "agent"), "live: {}", a["live"]);
+    // that the catalog entry arrived
+    assert!(tools.iter().any(|t| t.contains("nebula_catalog_put") || t == "execute"), "the agent called no tool: {tools:?}");
     let snap = hub.call("app.snapshot", json!({})).await.unwrap();
     assert!(snap["workspace"]["catalog"].as_array().unwrap().iter().any(|e| e["kind"] == "note" && e["key"] == "smoke"), "catalog: {}", snap["workspace"]["catalog"]);
     assert!(text.to_uppercase().contains("DONE"), "answer: {text}");
@@ -101,12 +100,9 @@ async fn a_real_model() {
         json!({"what": "one agent, tools and answer", "model": model, "server_start_ms": started_ms, "turn_ms": turn_ms, "first_token_ms": a["activity"]["firstTokenMs"], "steps": a["activity"]["steps"], "tokens": a["activity"]["tokens"]})
     );
 
-    // --- its summary, written by its model
-    let t2 = Instant::now();
-    hub.call("agent.summarize", json!({"session": s})).await.expect("summary");
-    let a = agent(&hub, &s).await;
-    assert!(!a["summary"].as_str().unwrap_or_default().is_empty(), "no summary: {a}");
-    println!("bench {}", json!({"what": "summary", "ms": t2.elapsed().as_millis(), "summary": a["summary"]}));
+    // --- the line the window shows for it: its own answer, with no model asked
+    let line = agent(&hub, &s).await["summary"].as_str().unwrap_or_default().to_string();
+    assert!(line.to_uppercase().contains("DONE"), "its line: {line}");
 
     // --- three agents at once
     let mut sessions = vec![];

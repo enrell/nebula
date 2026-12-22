@@ -87,7 +87,7 @@ const mcp = Bun.serve({
   },
 });
 
-writeFileSync(join(tmp, 'config/app.json'), JSON.stringify({ opencode: { mode: 'spawn', command: [opencode], env: [] }, summaries: false, claude: { enabled: false } }));
+writeFileSync(join(tmp, 'config/app.json'), JSON.stringify({ opencode: { mode: 'spawn', command: [opencode], env: [] }, claude: { enabled: false } }));
 const core = spawn(join(root, 'target/debug/nebula-core'), ['serve', '--workspace', dir], {
   stdio: ['ignore', 'pipe', 'inherit'],
   env: { PATH: process.env.PATH, HOME: join(tmp, 'home'), XDG_CONFIG_HOME: cfg, XDG_DATA_HOME: join(tmp, 'data'), XDG_STATE_HOME: join(tmp, 'state'), XDG_CACHE_HOME: join(tmp, 'cache'), OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', HTTPS_PROXY: 'http://127.0.0.1:9', HTTP_PROXY: 'http://127.0.0.1:9', NO_PROXY: '127.0.0.1,localhost', NEBULA_CONFIG_DIR: join(tmp, 'config'), NEBULA_LOG: process.env.NEBULA_LOG ?? 'nebula_core=warn' },

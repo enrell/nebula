@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { doingLine } from '../../lib/turns';
   import { app } from '../../lib/app.svelte';
   import { active, agentAt, kindOf, stageWord } from '../../lib/board';
   import { ago } from '../../lib/format';
@@ -13,12 +14,11 @@
   const started = $derived(active(task.stage) || task.stage === 'yours' || task.stage === 'blocked');
   const rounds = $derived(app.settings?.board.rounds ?? 3);
   const tone = $derived(task.stage === 'blocked' ? 'bad' : asks || task.stage === 'yours' || (task.paused && active(task.stage)) ? 'needs' : '');
-  // what its agent said last, while it works
+  // what its agent is doing, while it works
   const doing = $derived.by(() => {
     if (asks) return agent?.activity.permission ? 'Its agent wants your permission' : 'Its agent asked you something';
     if (planning) return 'Being planned';
-    const live = agent?.live?.[agent.live.length - 1];
-    if (task.stage === 'implementing' && !task.paused && agent?.activity.state === 'working' && live) return live.text;
+    if (task.stage === 'implementing' && !task.paused && agent?.activity.state === 'working' && agent.activity.doing) return doingLine(agent.activity.doing);
     return task.doing;
   });
 </script>

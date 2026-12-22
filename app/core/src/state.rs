@@ -1,5 +1,5 @@
 //! What nebula keeps about a workspace besides opencode's own sessions (`<workspace>/.nebula/app/state.json`): which
-//! sessions are its agents and how the examiner named them, what each one is doing (its summary and live entries),
+//! sessions are its agents and how the examiner named them, what each one said last,
 //! the playbook it follows, and what the examiner already reviewed. And the app's settings, kept per user.
 
 use crate::catalog::write_atomic;
@@ -13,19 +13,6 @@ use std::path::{Path, PathBuf};
 pub const MAX_AGENTS: usize = 8;
 /// The kinds of work a workspace is for
 pub const MODES: &[&str] = &["code", "investigation", "general", "games"];
-pub const LIVE_KEEP: usize = 24;
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct Live {
-    pub text: String,
-    /// trying | failed | ok | blocked | note
-    pub state: String,
-    pub time: f64,
-    /// agent (written by the agent itself, through nebula_live) or summary (nebula's reading of the session)
-    #[serde(default)]
-    pub source: String,
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -61,7 +48,7 @@ pub struct Agent {
     /// skills sent with every message to this agent
     #[serde(default)]
     pub skills: Vec<String>,
-    /// a Claude agent's model and mode (one of claude::MODES), which Claude Code is told at each start; opencode keeps
+    /// a Claude or Antigravity agent's model and mode (one of engine::MODES), which its program is told at each start; opencode keeps
     /// its agents' models itself
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<ModelRef>,
@@ -73,12 +60,10 @@ pub struct Agent {
     #[serde(default)]
     pub summary_at: f64,
     #[serde(default)]
-    pub live: Vec<Live>,
-    #[serde(default)]
     pub playbook: Option<PlaybookRun>,
     #[serde(default)]
     pub archived: bool,
-    /// opened without a name: its model names it in its first summary
+    /// opened without a name: it is named after its first message
     #[serde(default)]
     pub auto_name: bool,
     /// its side chat: an opencode session for questions about it that leave it alone
@@ -91,6 +76,9 @@ pub struct Agent {
     pub role: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub dir: String,
+    /// which of nebula's instructions it has (their hash): an opencode agent from before they changed is told again
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub told: String,
     /// a planner that wrote its card already: another title is another card
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wrote: bool,
@@ -162,21 +150,6 @@ impl WorkspaceState {
     }
 }
 
-impl Agent {
-    pub fn push_live(&mut self, l: Live) {
-        // the same text again (an agent repeating itself) updates the entry instead of adding one
-        if let Some(last) = self.live.iter_mut().rev().take(3).find(|x| x.text == l.text) {
-            *last = l;
-        } else {
-            self.live.push(l);
-        }
-        let n = self.live.len();
-        if n > LIVE_KEEP {
-            self.live.drain(..n - LIVE_KEEP);
-        }
-    }
-}
-
 /// What a mode's new agents start with ("": what every mode's do)
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(rename_all = "camelCase", default)]
@@ -192,9 +165,6 @@ pub struct Settings {
     pub opencode: Launch,
     #[serde(default)]
     pub claude: ClaudeSettings,
-    /// nebula asks each agent's model for a short summary of what it is doing (a small extra request after a step)
-    #[serde(default = "yes")]
-    pub summaries: bool,
     #[serde(default)]
     pub recent: Vec<String>,
     /// dark | light | system
@@ -225,16 +195,13 @@ pub struct Settings {
     pub appearance: serde_json::Value,
 }
 
-fn yes() -> bool {
-    true
-}
 fn dark() -> String {
     "dark".into()
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { opencode: Launch::default(), claude: ClaudeSettings::default(), summaries: true, recent: vec![], theme: dark(), default_model: String::new(), default_variant: String::new(), modes: BTreeMap::new(), folder_modes: BTreeMap::new(), favorites: vec![], connectors: vec![], board: Default::default(), appearance: serde_json::Value::Null }
+        Settings { opencode: Launch::default(), claude: ClaudeSettings::default(), recent: vec![], theme: dark(), default_model: String::new(), default_variant: String::new(), modes: BTreeMap::new(), folder_modes: BTreeMap::new(), favorites: vec![], connectors: vec![], board: Default::default(), appearance: serde_json::Value::Null }
     }
 }
 
@@ -311,19 +278,6 @@ mod tests {
     }
 
     #[test]
-    fn live_entries() {
-        let mut a = agent("A", 0, false);
-        for i in 0..30 {
-            a.push_live(Live { text: format!("try {i}"), state: "trying".into(), time: i as f64, source: "agent".into() });
-        }
-        assert_eq!(a.live.len(), LIVE_KEEP);
-        assert_eq!(a.live.last().unwrap().text, "try 29");
-        a.push_live(Live { text: "try 28".into(), state: "ok".into(), time: 99.0, source: "agent".into() });
-        assert_eq!(a.live.len(), LIVE_KEEP);
-        assert_eq!(a.live[LIVE_KEEP - 2].state, "ok");
-    }
-
-    #[test]
     fn state_and_settings_round_trip() {
         let dir = tempfile::tempdir().unwrap();
         let mut s = WorkspaceState::default();
@@ -335,7 +289,6 @@ mod tests {
         assert_eq!(back.reviewed["ses_A"]["a.rs"], "h");
 
         let mut st: Settings = serde_json::from_str("{}").unwrap();
-        assert!(st.summaries);
         assert_eq!(st.opencode, Launch::default());
         for i in 0..30 {
             st.remember(Path::new(&format!("/w{i}")), "code");

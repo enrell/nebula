@@ -73,6 +73,12 @@ export class Follow {
     this.frame = 0;
   }
 
+  /** the person goes to read something further up */
+  leave() {
+    this.asked = performance.now();
+    this.stop();
+  }
+
   jump() {
     this.on = true;
     if (this.box) this.box.scrollTop = this.box.scrollHeight;

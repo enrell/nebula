@@ -53,7 +53,7 @@ async fn harness_against_real_opencode() {
     let ws = root.path().join("case");
     std::fs::create_dir_all(ws.join(".opencode/skills/probe-skill")).unwrap();
     std::fs::write(ws.join(".opencode/skills/probe-skill/SKILL.md"), "---\nname: probe-skill\ndescription: A skill for the test\n---\nSay PROBE.\n").unwrap();
-    let settings = Settings { opencode: Launch::Spawn { command: vec![oc], env: isolated_env(root.path()) }, summaries: false, claude: ClaudeSettings { enabled: false, ..Default::default() }, ..Default::default() };
+    let settings = Settings { opencode: Launch::Spawn { command: vec![oc], env: isolated_env(root.path()) }, claude: ClaudeSettings { enabled: false, ..Default::default() }, ..Default::default() };
     let hub = Hub::new(settings);
     let served = web::serve(hub.clone(), 0, true, None).await.unwrap();
     let mut rx = hub.subscribe();
@@ -108,8 +108,6 @@ async fn harness_against_real_opencode() {
     let init = mcp(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}})).await.unwrap().json::<Value>().await.unwrap();
     assert_eq!(init["result"]["serverInfo"]["name"], "nebula");
     let call = |name: &str, args: Value| json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": name, "arguments": args, "_meta": {"ai.opencode/sessionID": session}}});
-    let r = mcp(call("nebula_live", json!({"text": "refresh without the header", "state": "failed"}))).await.unwrap().json::<Value>().await.unwrap();
-    assert!(r["result"].get("isError").is_none(), "{r}");
     let r = mcp(call("nebula_catalog_put", json!({"kind": "route", "key": "refresh", "fields": {"method": "POST", "path": "/auth/refresh"}}))).await.unwrap().json::<Value>().await.unwrap();
     assert!(r["result"]["content"][0]["text"].as_str().unwrap().contains("recorded route/refresh"));
     let cat = next_event(&mut rx, |v| v["type"] == "catalog").await;
@@ -125,13 +123,12 @@ async fn harness_against_real_opencode() {
     let snap = hub.call("app.snapshot", json!({})).await.unwrap();
     let a = snap["workspace"]["agents"].as_array().unwrap().iter().find(|a| a["letter"] == "A").unwrap().clone();
     assert_eq!(a["playbook"]["steps"][1]["state"], "now");
-    assert_eq!(a["live"][0]["text"], "refresh without the header");
 
     // the diff of a session with no changes, and state that survives a restart
     let d = hub.call("agent.diff", json!({"session": session})).await.unwrap();
     assert!(d["files"].as_array().unwrap().is_empty());
     hub.close().await;
-    let hub2 = Hub::new(Settings { opencode: Launch::Spawn { command: vec![opencode().unwrap()], env: isolated_env(root.path()) }, summaries: false, claude: ClaudeSettings { enabled: false, ..Default::default() }, ..Default::default() });
+    let hub2 = Hub::new(Settings { opencode: Launch::Spawn { command: vec![opencode().unwrap()], env: isolated_env(root.path()) }, claude: ClaudeSettings { enabled: false, ..Default::default() }, ..Default::default() });
     hub2.open(&ws).await.unwrap();
     let snap = hub2.call("app.snapshot", json!({})).await.unwrap();
     assert_eq!(snap["workspace"]["agents"].as_array().unwrap().len(), 2);

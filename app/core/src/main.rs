@@ -28,9 +28,6 @@ async fn main() -> anyhow::Result<()> {
             if args.iter().any(|a| a == "--no-claude") {
                 settings.claude.enabled = false;
             }
-            if args.iter().any(|a| a == "--no-summaries") {
-                settings.summaries = false;
-            }
             let hub = Hub::new(settings);
             {
                 let h = hub.clone();
@@ -76,7 +73,7 @@ async fn main() -> anyhow::Result<()> {
             Ok(())
         }
         _ => {
-            eprintln!("usage: nebula-core serve [--port N] [--ui DIR] [--workspace DIR] [--opencode CMD | --attach URL] [--claude PROGRAM | --no-claude] [--no-summaries] [--lifeline]");
+            eprintln!("usage: nebula-core serve [--port N] [--ui DIR] [--workspace DIR] [--opencode CMD | --attach URL] [--claude PROGRAM | --no-claude] [--lifeline]");
             std::process::exit(2);
         }
     }

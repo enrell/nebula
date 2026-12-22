@@ -15,7 +15,7 @@ export function holding(agent: Agent, items: Item[]): Item[] {
   return items.filter((i) => i.kind === 'tool' && i.status === 'running' && (isCommand(i.name) || isSubagent(i.name)));
 }
 
-/** a tool's name without the MCP prefix Claude Code gives it: mcp__nebula__nebula_live_set is nebula_live_set */
+/** a tool's name without the MCP prefix Claude Code gives it: mcp__nebula__nebula_agents is nebula_agents */
 export const toolBase = (name = '') => name.replace(/^mcp__(.+?)__/, '');
 
 /** a tool's name as a person reads it */

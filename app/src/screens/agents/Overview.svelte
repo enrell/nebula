@@ -1,23 +1,30 @@
 <script lang="ts">
+  // An agent at a glance: its own to-do list, what it was asked and what came of each request (a click goes there), and
+  // its playbook. Nothing here asks a model: it is all in the conversation already.
   import { flip, fly, slide } from '../../lib/motion';
   import { cubicOut } from 'svelte/easing';
+  import { duration } from '../../lib/format';
+  import { doingLine, todosOf, turnsOf } from '../../lib/turns';
   import { app } from '../../lib/app.svelte';
   import { ago } from '../../lib/format';
-  import type { Agent, Live, Playbook } from '../../lib/types';
+  import type { Agent, Playbook } from '../../lib/types';
   import Icon from '../../components/Icon.svelte';
   import Button from '../../components/Button.svelte';
 
   let { agent }: { agent: Agent } = $props();
   let now = $state(Date.now());
+  const items = $derived(app.timelines[agent.session] ?? []);
+  const turns = $derived(turnsOf(items).reverse());
+  const todos = $derived(todosOf(items));
+  const ticked = $derived(todos.filter((t) => t.state === 'done').length);
+  const busy = $derived(agent.activity.state === 'working' || (agent.activity.state === 'waiting' && !agent.activity.question));
+  // each second while it works, for how long it has; else as often as "how long ago" changes
   $effect(() => {
-    const t = setInterval(() => (now = Date.now()), 10_000);
+    now = Date.now();
+    const t = setInterval(() => (now = Date.now()), busy ? 1000 : 10_000);
     return () => clearInterval(t);
   });
-
-  const live = $derived([...agent.live].reverse());
-  const icon: Record<string, string> = { trying: 'activity', ok: 'check', failed: 'x', blocked: 'alert', note: 'note', open: 'dot' };
-  const word: Record<string, string> = { trying: 'trying', ok: 'worked', failed: 'failed', blocked: 'blocked', note: 'note', open: 'left open' };
-  const key = (l: Live) => `${l.source}:${l.time}:${l.text}`;
+  const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
   const run = $derived(agent.playbook);
   const done = $derived(run ? run.steps.filter((s) => s.state === 'done').length : 0);
@@ -52,23 +59,45 @@
   }
 </script>
 
-<aside class="aside scroll" style="--c: var(--agent-{agent.color % 8})" aria-label="Live working and playbook">
-  <section class="live">
-    <header><h3>Attempts</h3></header>
-    {#if agent.summary}<p class="doing selectable" title="Its summary, rewritten as it works">{agent.summary}</p>{/if}
-    <ul class="entries">
-      {#each live as l (key(l))}
-        <li class="entry st-{l.state}" animate:flip={{ duration: 200 }} in:fly={{ y: 6, duration: 180, easing: cubicOut }}>
-          <span class="ic" aria-label={word[l.state] ?? l.state}><Icon name={icon[l.state] ?? 'dot'} size={11} stroke={2.2} /></span>
-          <span class="txt selectable">{l.text}</span>
-          <span class="meta faint">{word[l.state] ?? l.state} · {ago(l.time, now)}{l.source === 'summary' ? ' · summary' : ''}</span>
+<aside class="overview scroll" style="--c: var(--agent-{agent.color % 8})" aria-label="Overview">
+  {#if todos.length}
+    <section class="todo">
+      <header><h3>To do</h3><span class="faint sub">{ticked} of {todos.length}</span></header>
+      <ol class="todos">
+        {#each todos as d, i (i)}
+          <li class="step s-{d.state}"><span class="mark" aria-hidden="true">{#if d.state === 'done'}<Icon name="check" size={11} stroke={2.4} />{/if}</span><span class="selectable">{d.text}</span></li>
+        {/each}
+      </ol>
+    </section>
+  {/if}
+
+  <section class="asked">
+    <header><h3>What you asked</h3></header>
+    <ul class="turns">
+      {#each turns as t, i (t.id)}
+        {@const now_ = i === 0 && busy}
+        <li animate:flip={{ duration: 200 }} in:fly={{ y: 6, duration: 180, easing: cubicOut }}>
+          <button class="turn" onclick={() => app.showItem(t.id)} title="Go to it in the conversation">
+            <span class="q">{t.asked}</span>
+            {#if now_}
+              <span class="a doing">{agent.activity.state === 'waiting' ? 'Waiting for you' : doingLine(agent.activity.doing) || 'Thinking'}</span>
+            {:else if t.said}<span class="a">{t.said}</span>{/if}
+            <span class="meta faint">
+              <span>{ago(t.at, now)}</span>
+              {#if now_}{#if now - t.at >= 1000}<span>working for {Math.round((now - t.at) / 1000) < 60 ? `${Math.round((now - t.at) / 1000)} s` : duration(now - t.at)}</span>{/if}{:else if t.ended > t.at}<span>took {duration(t.ended - t.at)}</span>{/if}
+              {#if t.files.length}<span title={t.files.join('\n')}>{count(t.files.length, 'file')} changed</span>{/if}
+              {#if t.steps}<span>{count(t.steps, 'step')}{#if t.failed}, <span class="bad">{t.failed} failed</span>{/if}</span>{/if}
+              {#if t.error}<span class="bad">ended in an error</span>{/if}
+            </span>
+          </button>
         </li>
       {:else}
-        <li class="empty faint">None yet. What {agent.name} tries shows here as it works, with how each attempt went.</li>
+        <li class="empty faint">Nothing yet. Each message you send to {agent.name} is listed here, with how it was answered and what it changed.</li>
       {/each}
     </ul>
   </section>
 
+  {#if app.mode !== 'general'}
   <section class="playbook">
     <header>
       <h3>Playbook</h3>
@@ -128,10 +157,11 @@
       {#if run}<Button size="sm" variant="ghost" onclick={() => (showBooks = false)}>Back to {run.name}</Button>{/if}
     {/if}
   </section>
+  {/if}
 </aside>
 
 <style>
-  .aside {
+  .overview {
     min-height: 0;
     height: 100%;
     padding-bottom: 16px;
@@ -145,15 +175,6 @@
     gap: 8px;
     padding: 14px 12px 8px 16px;
     background: var(--bg-1);
-  }
-  .doing {
-    margin: 0 16px 10px;
-    padding: 10px 12px;
-    border-radius: var(--radius);
-    background: var(--bg-2);
-    color: var(--text);
-    font-size: 12.5px;
-    line-height: 1.5;
   }
   h3 {
     margin: 0;
@@ -183,74 +204,68 @@
     background: var(--hover);
     color: var(--text);
   }
-  .entries {
+  .todos {
+    padding: 0 16px;
+  }
+  .turns {
     list-style: none;
     margin: 0;
-    padding: 0 10px;
+    padding: 0 8px;
     display: flex;
     flex-direction: column;
     gap: 2px;
   }
-  .entry {
-    display: grid;
-    grid-template-columns: 16px 1fr;
-    column-gap: 10px;
-    row-gap: 2px;
-    padding: 7px 8px;
+  .turn {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    width: 100%;
+    padding: 8px;
+    border: 0;
     border-radius: var(--radius);
+    background: transparent;
+    text-align: left;
+    line-height: 1.45;
   }
-  .entry:hover {
+  .turn:hover {
     background: var(--hover);
   }
-  .ic {
-    grid-row: span 2;
-    display: grid;
-    place-items: center;
-    width: 16px;
-    height: 16px;
-    margin-top: 2px;
-    border-radius: 50%;
-    background: var(--raised-2);
-    color: var(--text-2);
-  }
-  .st-trying .ic {
-    color: var(--accent);
-    background: var(--accent-bg);
-    animation: pulse 1.6s ease-in-out infinite;
-  }
-  .st-ok .ic {
-    color: var(--ok);
-    background: var(--ok-bg);
-  }
-  .st-failed .ic {
-    color: var(--bad);
-    background: var(--bad-bg);
-  }
-  .st-blocked .ic {
-    color: var(--needs);
-    background: var(--needs-bg);
-  }
-  .st-open .txt {
-    color: var(--text-2);
-  }
-  @keyframes pulse {
-    50% {
-      box-shadow: 0 0 0 3px var(--accent-bg);
-    }
-  }
-  .txt {
-    line-height: 1.45;
-    font-size: 13px;
+  .q,
+  .a {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
     overflow-wrap: anywhere;
+    font-size: 13px;
+  }
+  .q {
+    font-weight: 500;
+  }
+  .a {
+    color: var(--text-2);
+    font-size: 12.5px;
+  }
+  .doing {
+    color: var(--c);
   }
   .meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 10px;
     font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+  .bad {
+    color: var(--bad);
   }
   .empty {
     padding: 4px 8px 8px;
     font-size: var(--text-sm);
     line-height: 1.5;
   }
+  .todo + .asked,
   .playbook {
     margin-top: 16px;
     border-top: 1px solid var(--line);

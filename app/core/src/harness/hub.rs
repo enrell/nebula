@@ -341,9 +341,6 @@ impl Hub {
 }
 
 impl crate::mcp::Host for Hub {
-    fn live(&self, session: &str, text: &str, state: &str) -> Result<String, String> {
-        self.caller(session).live(session, text, state)
-    }
     fn catalog_put(&self, session: &str, kind: &str, key: &str, fields: Map<String, Value>) -> Result<String, String> {
         self.caller(session).catalog_put(session, kind, key, fields)
     }

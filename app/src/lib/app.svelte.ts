@@ -14,10 +14,10 @@ import type { Place } from './media';
 export type View = 'agents' | 'board' | 'automations' | 'codereview';
 
 /** what the right panel can hold, as tabs */
-export type Tool = 'live' | 'subagents' | 'case' | 'requests' | 'tests' | 'review' | 'gallery' | 'files' | 'terminal' | 'browser' | 'chat' | 'prs';
+export type Tool = 'overview' | 'subagents' | 'case' | 'requests' | 'tests' | 'review' | 'gallery' | 'files' | 'terminal' | 'browser' | 'chat' | 'prs';
 
 export const TOOLS: { id: Tool; label: string; icon: string; key?: string; hint: string }[] = [
-  { id: 'live', label: 'Live working', icon: 'activity', key: 'Ctrl \\', hint: 'what the agent tries, and its playbook' },
+  { id: 'overview', label: 'Overview', icon: 'request', key: 'Ctrl \\', hint: 'what you asked, what came of it, and the playbook' },
   { id: 'case', label: 'Case', icon: 'database', hint: 'the source of truth the agents keep' },
   { id: 'requests', label: 'Requests', icon: 'request', hint: 'the flow and every request recorded' },
   { id: 'tests', label: 'Tests', icon: 'beaker', hint: 'hypotheses and measurements' },
@@ -311,7 +311,7 @@ class AppState {
   playbookPreview = $state<string | null>(null);
   /** the entry the Case screen highlights after a jump from elsewhere */
   focusEntry = $state<string | null>(null);
-  /** when the examiner last saw each agent's summary (kept in this browser, per workspace) */
+  /** when the examiner last saw each agent's answer (kept in this browser, per workspace) */
   seenSummary = $state<Record<string, number>>({});
   private toastSeq = 0;
   private started = false;
@@ -652,7 +652,15 @@ class AppState {
     }
   }
 
-  /** the agent's summary changed since the examiner last had it open */
+  /** a message of the conversation in view, to go to */
+  itemToShow = $state<string | null>(null);
+  showItem(id: string) {
+    this.panel.expanded = false;
+    if (this.tight) this.panelOpen = false;
+    this.itemToShow = id;
+  }
+
+  /** the agent answered since the examiner last had it open */
   hasNews(session: string): boolean {
     const a = this.agentBy(session);
     return !!a && !!a.summaryAt && a.summaryAt > (this.seenSummary[session] ?? 0) && this.selected !== session;

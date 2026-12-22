@@ -1,6 +1,6 @@
 <script lang="ts">
   // A side chat about the agent in view: questions to a separate opencode session, each with the agent's current
-  // context (goal, summary, attempts, last answer), so the agent itself is left alone
+  // context (goal, last steps, last answer), so the agent itself is left alone
   import { app } from '../lib/app.svelte';
   import Empty from '../components/Empty.svelte';
   import Icon from '../components/Icon.svelte';

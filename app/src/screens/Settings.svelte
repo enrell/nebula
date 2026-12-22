@@ -26,7 +26,7 @@
   type Section = 'general' | 'appearance' | 'models' | 'providers' | 'variables' | 'connectors' | 'machines' | 'history' | 'playbooks' | 'skills' | 'keyboard' | 'about';
   const SECTIONS: { group: string; items: { id: Section; label: string; icon: string; words: string }[] }[] = [
     { group: 'Personal', items: [
-      { id: 'general', label: 'General', icon: 'settings', words: 'opencode claude server command attach summaries permission' },
+      { id: 'general', label: 'General', icon: 'settings', words: 'opencode claude server command attach permission' },
       { id: 'appearance', label: 'Appearance', icon: 'eye', words: 'theme dark light system color accent font size contrast density tool calls diff motion background zoom' },
       { id: 'history', label: 'Session history', icon: 'archive', words: 'sessions opencode archived agents restore resume' },
     ] },
@@ -274,13 +274,6 @@
           {/if}
         </div>
 
-        <h2>Agents</h2>
-        <div class="rows">
-          <div class="row">
-            <div class="rl"><div class="rn">Summaries</div><div class="rd">After an opencode agent works, its model writes the lines the sidebar shows: a short extra request, at most once a minute. A Claude agent's line is its own last answer, with no extra request.</div></div>
-            <button class="switch" role="switch" aria-checked={!!s?.summaries} aria-label="Summaries" onclick={() => save({ summaries: !s?.summaries })}><span></span></button>
-          </div>
-        </div>
       {:else if section === 'appearance'}
         <h1>Appearance</h1>
         <p class="lead">How nebula looks: the theme, colors, type, how much of each tool call shows, and how diffs read. <span class="mono">Ctrl +</span> and <span class="mono">Ctrl −</span> zoom the whole window ({Math.round(app.zoom * 100)}% now).</p>

@@ -1,5 +1,5 @@
 // The whole UI, as the examiner uses it: agents created from the dialog, messages that stream back with tool calls,
-// live entries and catalog entries the agents write through MCP, context shared between agents, a skill, a permission,
+// the overview of what was asked, catalog entries the agents write through MCP, context shared between agents, a skill, a permission,
 // a playbook, then the Case, Requests, Tests and Review screens, the command palette and keyboard. Against the fake
 // opencode (tests/fake-opencode.ts) and the real nebula-core.
 
@@ -53,7 +53,7 @@ test('a whole investigation', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'What should we work on?' })).toBeVisible();
   await expect(page.locator('.server')).toContainText('opencode');
 
-  // --- A: the login, with a first message: it streams back, with a tool call and live entries
+  // --- A: the login, with a first message: it streams back, with a tool call
   await createAgent(page, 'Login and session', "Why the scraper's refresh returns 401 after ten minutes", 'The scraper refresh fails with 401 after ten minutes. Find out why.');
   const session = page.getByRole('region', { name: 'A · Login and session' });
   await expect(session.locator('.user .body')).toContainText('Find out why');
@@ -61,12 +61,17 @@ test('a whole investigation', async ({ page }) => {
   await expect(session.locator('.tool').first()).toContainText('rg -n "x-device-sig"');
   await expect(session.locator('.text .md').last()).toContainText('x-device-sig', { timeout: 20_000 });
   await expect(session.locator('.text .md strong').first()).toBeVisible(); // markdown, once the text ended
-  const live = page.getByRole('complementary', { name: 'Live working and playbook' });
-  await expect(live.locator('.entry', { hasText: 'returns 401' })).toBeVisible({ timeout: 15_000 });
-  await expect(live.locator('.entry', { hasText: 'Comparing the refresh' })).toContainText('left open');
-  // the agent's model wrote its summary, shown in the sidebar; the answer ended on a question, so A asks for you
+  // the overview: what was asked, how it was answered and what it took; a click goes to the message
+  const overview = page.getByRole('complementary', { name: 'Overview' });
+  const turn = overview.locator('.turn').first();
+  await expect(turn.locator('.q')).toContainText('Find out why');
+  await expect(turn.locator('.meta')).toContainText('took');
+  await expect(turn.locator('.meta')).toContainText('1 step');
+  await expect(turn.locator('.a')).toContainText('x-device-sig');
+  await turn.click();
+  await expect(session.locator('.found')).toContainText('Find out why');
+  // how its answer opens, in the sidebar; the answer ended on a question, so A asks for you
   await expect(page.locator('.nav .agent.on')).toHaveAttribute('title', /x-device-sig/, { timeout: 20_000 });
-  await expect(page.locator('.aside .doing')).toContainText('x-device-sig');
   await expect(page.locator('.nav .agent.on .needs')).toHaveText('Asked you');
   // the tool call opens to its input and output
   await session.locator('.tool .row').first().click();
@@ -113,15 +118,15 @@ test('a whole investigation', async ({ page }) => {
 
   // --- a playbook started with A: the agent marks its steps
   await page.keyboard.press('Alt+1');
-  await live.getByRole('button', { name: /^Deploy/ }).click();
-  await live.getByRole('button', { name: /^Start with [A-Z]/ }).click();
-  await expect(live.locator('.warn')).toContainText('changes production'); // asks before a production playbook
-  await live.getByRole('button', { name: 'Back' }).click();
-  await live.getByRole('button', { name: /^Review/ }).click();
-  await live.getByRole('button', { name: /^Start with [A-Z]/ }).click();
-  await expect(live.locator('.playbook header .sub')).toContainText('Review');
-  await expect(live.locator('.step.s-done')).toHaveCount(1, { timeout: 15_000 });
-  await expect(live.locator('.step.s-now')).toContainText('Explain each change');
+  await overview.getByRole('button', { name: /^Deploy/ }).click();
+  await overview.getByRole('button', { name: /^Start with [A-Z]/ }).click();
+  await expect(overview.locator('.warn')).toContainText('changes production'); // asks before a production playbook
+  await overview.getByRole('button', { name: 'Back' }).click();
+  await overview.getByRole('button', { name: /^Review/ }).click();
+  await overview.getByRole('button', { name: /^Start with [A-Z]/ }).click();
+  await expect(overview.locator('.playbook header .sub')).toContainText('Review');
+  await expect(overview.locator('.step.s-done')).toHaveCount(1, { timeout: 15_000 });
+  await expect(overview.locator('.step.s-now')).toContainText('Explain each change');
   await expect(page.locator('.nav .agent.on')).toHaveAttribute('title', /1 of 4 steps/);
 
   // --- Case: what the agents recorded, grouped; a JWT decoded; a secret masked until shown
@@ -216,9 +221,9 @@ test('a whole investigation', async ({ page }) => {
   await page.keyboard.press('Control+k');
   await page.getByLabel('Search commands').fill('playbook deploy');
   await page.keyboard.press('Enter');
-  await live.getByRole('button', { name: /^Start with [A-Z]/ }).click();
-  await expect(live.locator('.warn')).toContainText('changes production');
-  await live.getByRole('button', { name: 'Back' }).click();
+  await overview.getByRole('button', { name: /^Start with [A-Z]/ }).click();
+  await expect(overview.locator('.warn')).toContainText('changes production');
+  await overview.getByRole('button', { name: 'Back' }).click();
 
   // --- archiving C can be undone
   await page.keyboard.press('Alt+3');
@@ -278,12 +283,12 @@ test('a whole investigation', async ({ page }) => {
   await expect(dModel).toContainText('Claude Sonnet 5.5');
   await expect(d.locator('h1.name')).toHaveAttribute('title', /Goal: The scraper refresh fails with 401 after ten minutes\./);
   await expect(d.locator('.user .body')).toContainText('Find out why');
-  await expect(page.locator('.nav .agent').nth(3).locator('.name')).toHaveText('Refresh 401', { timeout: 20_000 });
+  await expect(page.locator('.nav .agent').nth(3).locator('.name')).toHaveText('The scraper refresh fails with 401', { timeout: 20_000 });
 
   // --- subagents: launched by D, each a row with its state; one opens to its own conversation
-  const dSession = page.getByRole('region', { name: 'D · Refresh 401' });
-  await page.getByLabel('Message to D · Refresh 401').fill('Launch two subagents to dig into it.');
-  await page.getByLabel('Message to D · Refresh 401').press('Enter');
+  const dSession = page.getByRole('region', { name: 'D · The scraper refresh fails with 401' });
+  await page.getByLabel('Message to D · The scraper refresh fails with 401').fill('Launch two subagents to dig into it.');
+  await page.getByLabel('Message to D · The scraper refresh fails with 401').press('Enter');
   const rows = dSession.locator('.subrow');
   await expect(rows).toHaveCount(2, { timeout: 15_000 });
   await expect(rows.first()).toContainText('Find the signing key');
@@ -312,7 +317,7 @@ test('a whole investigation', async ({ page }) => {
   await expect(dSession).toBeVisible();
 
   // --- the composer: / for opencode's commands, @ for files, an image attached, the model's effort
-  const dBox = page.getByLabel('Message to D · Refresh 401');
+  const dBox = page.getByLabel('Message to D · The scraper refresh fails with 401');
   await dBox.fill('/nre');
   const commandList = dSession.getByRole('listbox', { name: 'Commands' });
   await expect(commandList.getByRole('option')).toHaveText([/\/nreview.*Review a file the nebula way/]);
@@ -361,7 +366,7 @@ test('a whole investigation', async ({ page }) => {
   const bgJob = dSession.locator('.bg .job').first();
   await expect(bgJob).toContainText('Background command', { timeout: 15_000 });
   await expect(bgJob.locator('.cmd')).toContainText('run_ramp.py');
-  await expect(page.locator('.nav .agent', { hasText: 'Refresh 401' }).locator('.spin')).toBeVisible();
+  await expect(page.locator('.nav .agent', { hasText: 'The scraper refresh fails with 401' }).locator('.spin')).toBeVisible();
   await bgJob.getByRole('button', { name: 'Output' }).click();
   await expect(bgJob.locator('.out')).toContainText('stage 200 rpm · minute 1');
   await expect(bgJob.locator('.out')).toContainText('minute 4', { timeout: 10_000 });
@@ -484,17 +489,17 @@ test('a whole investigation', async ({ page }) => {
   await expect.poll(() => page.evaluate(() => document.documentElement.style.zoom)).toBe('');
   // Session history: opencode's sessions, one archived in opencode and back
   await page.getByRole('button', { name: 'Session history' }).click();
-  const histRow = page.locator('.htable .tr', { hasText: 'Refresh 401' });
+  const histRow = page.locator('.htable .tr', { hasText: 'The scraper refresh fails with 401' });
   await expect(histRow).toContainText('Open');
   await histRow.getByRole('button', { name: /^More for/ }).click();
   await histRow.getByRole('menuitem', { name: 'Archive', exact: true }).click();
   await expect(histRow).toHaveCount(0);
   await page.getByRole('tab', { name: 'Archived' }).click();
-  await page.locator('.htable .tr', { hasText: 'Refresh 401' }).getByRole('button', { name: /^More for/ }).click();
+  await page.locator('.htable .tr', { hasText: 'The scraper refresh fails with 401' }).getByRole('button', { name: /^More for/ }).click();
   await page.getByRole('menuitem', { name: 'Unarchive' }).click();
-  await expect(page.locator('.htable .tr', { hasText: 'Refresh 401' })).toHaveCount(0);
+  await expect(page.locator('.htable .tr', { hasText: 'The scraper refresh fails with 401' })).toHaveCount(0);
   await page.getByRole('tab', { name: 'Active' }).click();
-  await expect(page.locator('.htable .tr', { hasText: 'Refresh 401' })).toBeVisible();
+  await expect(page.locator('.htable .tr', { hasText: 'The scraper refresh fails with 401' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('heading', { name: 'General' })).toHaveCount(0);
 

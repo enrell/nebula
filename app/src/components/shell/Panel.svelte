@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The right side: tools as tabs beside the agent (Live working, Case, Requests, Tests, Review, Subagents, Files,
+  // The right side: tools as tabs beside the agent (Overview, Case, Requests, Tests, Review, Subagents, Files,
   // Terminal, Browser, Side chat, Pull requests). "+" opens the Tools page with what the session touched lately. A tool
   // can take the whole window (expand) and come back.
   import { flip, fly } from '../../lib/motion';
@@ -9,7 +9,7 @@
   import { touched } from '../../lib/recent';
   import Resizer from './Resizer.svelte';
   import Icon from '../Icon.svelte';
-  import Aside from '../../screens/agents/Aside.svelte';
+  import Overview from '../../screens/agents/Overview.svelte';
   import Case from '../../screens/Case.svelte';
   import Requests from '../../screens/Requests.svelte';
   import Tests from '../../screens/Tests.svelte';
@@ -89,8 +89,8 @@
           {/if}
         </div>
       </div>
-    {:else if app.panel.active === 'live'}
-      {#if app.agent}{#key app.agent.session}<Aside agent={app.agent} />{/key}{/if}
+    {:else if app.panel.active === 'overview'}
+      {#if app.agent}{#key app.agent.session}<Overview agent={app.agent} />{/key}{/if}
     {:else if app.panel.active === 'terminal'}<Terminal dir={app.ws!.dir} />
     {:else if app.panel.active === 'case'}<Case />
     {:else if app.panel.active === 'requests'}<Requests />

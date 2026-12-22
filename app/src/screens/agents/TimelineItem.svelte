@@ -54,7 +54,7 @@
   };
   function iconFor(name = '') {
     name = toolBase(name);
-    if (name.startsWith('nebula_')) return name.includes('catalog') ? 'database' : name.includes('live') ? 'activity' : name.includes('playbook') ? 'book' : 'dot';
+    if (name.startsWith('nebula_')) return name.includes('catalog') ? 'database' : name.includes('playbook') ? 'book' : 'dot';
     const base = name.split(/[_.]/).pop()?.toLowerCase() ?? '';
     return toolIcon[base] ?? 'bolt';
   }

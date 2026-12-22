@@ -86,8 +86,6 @@ beforeAll(async () => {
   port = await line(opencode, /listening on (http\S+)/);
   await start();
   await call('workspace.mode', { dir, mode: 'code' });
-  const s = (await call('app.snapshot')).settings;
-  await call('settings.set', { settings: { ...s, summaries: false } });
 });
 afterAll(() => {
   ws?.close();

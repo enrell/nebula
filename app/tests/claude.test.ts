@@ -121,16 +121,15 @@ test('an agent on Claude: message, tool, context, limits, name; and nebula’s t
   expect(s.claude.limits.unifiedWindows.seven_day.utilization).toBe(0.42);
   expect(s.workspace.models.find((m: Json) => m.id === 'sonnet').output).toBe(128000);
   const init = log().find((l) => l.initialize?.append)!.initialize;
-  expect(init.append).toContain('nebula_live');
+  expect(init.append).toContain('nebula_agents');
   expect(init.mcp).toEqual(['nebula']);
   expect(log().filter((l) => l.start).every((l) => l.start.apiKey === false)).toBe(true);
   // a tool call that comes through the address given to this agent is this agent's; the window's token opens none
   const u = new URL(url);
   const tools = init.tools.split('?')[0];
   expect((await fetch(`http://${u.host}/mcp/${u.searchParams.get('token')}`, { method: 'POST', body: '{}' })).status).toBeGreaterThanOrEqual(400);
-  const r = await fetch(`${tools}?session=${a}`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'nebula_live', arguments: { text: 'Reading the parser', state: 'trying' } } }) });
-  expect((await r.json()).result.isError).toBeFalsy();
-  expect((await agent(a)).live.at(-1).text).toBe('Reading the parser');
+  const r = await fetch(`${tools}?session=${a}`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'nebula_agents', arguments: {} } }) });
+  expect((await r.json()).result.content[0].text).toBe('You are the only agent in this workspace.');
 });
 
 test('permissions, questions and plans wait for the examiner', async () => {

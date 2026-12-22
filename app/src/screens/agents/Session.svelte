@@ -1,6 +1,7 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { focusHere } from '../../lib/focus';
-  import { fade, fly } from '../../lib/motion';
+  import { fade, fly, still } from '../../lib/motion';
   import { cubicOut } from 'svelte/easing';
   import { app } from '../../lib/app.svelte';
   import { called, duration, money, tokens } from '../../lib/format';
@@ -57,6 +58,8 @@
   let editingName = $state(false);
   let name = $state('');
   let menu = $state(false);
+  let box = $state<HTMLElement>();
+  let unmark: ReturnType<typeof setTimeout> | undefined;
 
   // what came while the person was reading further up
   let lastLen = 0;
@@ -65,6 +68,19 @@
     if (follow.on) unread = false;
     else if (n > lastLen) unread = true;
     lastLen = n;
+  });
+  // one asked for in the Overview: brought into view, and marked for a moment
+  let found = $state<string | null>(null);
+  $effect(() => {
+    const id = app.itemToShow;
+    if (!id) return;
+    if (!shown.some((x) => x.id === id) && items.some((x) => x.id === id)) showAll = true;
+    app.itemToShow = null;
+    follow.leave();
+    found = id;
+    void tick().then(() => box?.querySelector(`[data-item="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'start', behavior: still() ? 'auto' : 'smooth' }));
+    clearTimeout(unmark);
+    unmark = setTimeout(() => (found = null), 1600);
   });
   // the first ones are there when it opens; what comes later comes in
   let opened = $state(false);
@@ -131,7 +147,6 @@
       {#if menu}
         <div class="menu" role="menu" transition:fly={{ y: -4, duration: 130 }}>
           <button role="menuitem" onclick={() => ((menu = false), (goal = agent.goal), (editingGoal = true))}><Icon name="target" size={14} /> {agent.goal ? 'Edit goal' : 'Set a goal'}</button>
-          <button role="menuitem" onclick={() => ((menu = false), app.run('agent.summarize', { session: agent.session }))}><Icon name="refresh" size={14} /> Summarize now</button>
           <button role="menuitem" onclick={() => ((menu = false), (name = agent.name), (editingName = true))}><Icon name="pencil" size={14} /> Rename</button>
           <button role="menuitem" onclick={() => ((menu = false), app.loadTimeline(agent.session, true))}><Icon name="refresh" size={14} /> Reload conversation</button>
           {#if agent.engine !== 'claude'}<button role="menuitem" onclick={() => ((menu = false), (app.moving = agent.session))}><Icon name="folder" size={14} /> Move to another folder…</button>{/if}
@@ -162,7 +177,7 @@
     </div>
   {/if}
 
-  <div class="timeline scroll selectable" use:follow.attach>
+  <div class="timeline scroll selectable" use:follow.attach bind:this={box}>
     <div class="inner">
       {#if loading}
         <div class="skeleton" aria-label="Loading the conversation">
@@ -172,7 +187,7 @@
         <div class="first" in:fade={{ duration: 200 }}>
           <AgentBadge letter={agent.letter} color={agent.color} size={34} />
           <h2>{agent.name}</h2>
-          <p class="muted">{#if app.mode === 'general'}{agent.goal} Ask anything below. What it makes is kept in this conversation's folder.{:else}{agent.goal || 'No goal yet.'} Send the first message below. The agent keeps you posted on the live panel{app.mode === 'investigation' ? ' and records what stays true in the case catalog' : ''}.{/if}</p>
+          <p class="muted">{#if app.mode === 'general'}{agent.goal} Ask anything below. What it makes is kept in this conversation's folder.{:else}{agent.goal || 'No goal yet.'} Send the first message below.{app.mode === 'investigation' ? ' The agent records what stays true in the case catalog.' : ''}{/if}</p>
         </div>
       {:else}
         {#if items.length > shown.length}
@@ -180,7 +195,7 @@
         {/if}
         {#each blocks as b (b.key)}
           {#if b.items.length === 1}
-            <div in:enter><TimelineItem item={b.items[0]} color={agent.color} session={agent.session} /></div>
+            <div in:enter data-item={b.key} class:found={found === b.key}><TimelineItem item={b.items[0]} color={agent.color} session={agent.session} /></div>
           {:else}
             <!-- Appearance > Tool calls: compact folds a run of tool calls into one row -->
             <div class="fold" in:enter>
@@ -233,6 +248,11 @@
 <svelte:window onclick={(e) => menu && !e.composedPath().some((n) => n instanceof HTMLElement && n.classList.contains('more')) && (menu = false)} onkeydown={keys} />
 
 <style>
+  /* the message the Overview was asked for */
+  .found :global(.user) {
+    border-color: var(--text-3);
+    transition: border-color var(--dur-2) var(--ease);
+  }
   .to-task {
     display: inline-flex;
     align-items: center;

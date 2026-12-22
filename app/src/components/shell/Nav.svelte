@@ -151,7 +151,7 @@
                 >
                   <span class="dot-c" class:pulse={st === 'working'} aria-hidden="true"></span>
                   <span class="name ellipsis">{a.name}</span>
-                  {#if app.hasNews(a.session)}<span class="news" title="Its summary changed since you last looked"></span>{/if}
+                  {#if app.hasNews(a.session)}<span class="news" title="It answered since you last looked"></span>{/if}
                   {#if a.subagents?.some((s) => s.status === 'running') || a.jobs?.some((j) => j.status === 'running')}<span class="spin" title="Running in the background: {a.subagents.filter((s) => s.status === 'running').length} subagents, {(a.jobs ?? []).filter((j) => j.status === 'running').length} commands"></span>{/if}
                   {#if st === 'waiting'}<span class="needs">{waitingWord(a)}</span>
                   {:else}<span class="when">{st === 'working' ? 'now' : ago(a.activity.since, now)}</span>{/if}

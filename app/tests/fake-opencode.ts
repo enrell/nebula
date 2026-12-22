@@ -1,7 +1,7 @@
 // A stand-in for `opencode serve` (the v2 API nebula uses), for end-to-end tests, screenshots and benchmarks: sessions,
 // the event stream, prompts answered by a script (reasoning, tool calls, streamed text, a permission request), the
-// diff of what an agent changed, skills, models, and generate. Like a real agent it calls nebula's MCP tools (the URL
-// nebula gives it) to post live entries and catalog entries.
+// diff of what an agent changed, skills and models. Like a real agent it calls nebula's MCP tools (the URL
+// nebula gives it) to record catalog entries.
 //   bun tests/fake-opencode.ts --port 4999 [--speed 1] [--password pw]
 import { model, picture, sound } from './make-media';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -141,12 +141,8 @@ function script(s: Session, text: string) {
   return 'login';
 }
 
-const SCRIPTS: Record<string, { live: [string, string][]; tool: [string, Json, string]; answer: string; catalog: [string, string, Json][]; diff?: Json }> = {
+const SCRIPTS: Record<string, { tool: [string, Json, string]; answer: string; catalog: [string, string, Json][]; diff?: Json }> = {
   login: {
-    live: [
-      ['Comparing the refresh request of the app with the scraper\'s', 'trying'],
-      ['Refresh without x-device-sig returns 401 with an empty body', 'failed'],
-    ],
     tool: ['bash', { command: 'rg -n "x-device-sig" captures/refresh-app.har captures/refresh-scraper.har' }, 'captures/refresh-app.har:412:        "name": "x-device-sig",\ncaptures/refresh-app.har:413:        "value": "9c41b0e2…e07a"'],
     answer:
       'The scraper\'s refresh fails because it never sends **`x-device-sig`**. The app adds it to every `POST /auth/refresh`; without it the API answers `401` with an empty body.\n\n- The value changes per installation, not per request\n- It is computed in `libsession.so` (`Java_com_lume_Session_sign`)\n\n```http\nPOST /auth/refresh HTTP/2\nx-device-sig: 9c41b0e2…e07a\n```\n\nShould **B** find how the value is derived, or should I try to reproduce it here?',
@@ -168,11 +164,6 @@ const SCRIPTS: Record<string, { live: [string, string][]; tool: [string, Json, s
     diff: { file: 'scraper/session.py', patch: '@@ -40,6 +40,7 @@ class Session:\n     def refresh(self):\n-        headers = self.base_headers()\n+        headers = self.base_headers()\n+        headers["x-device-sig"] = self.device_sig()\n         r = self.post("/auth/refresh", headers=headers)\n         r.raise_for_status()\n         return r.json()["token"]\n', additions: 2, deletions: 1, status: 'modified' },
   },
   native: {
-    live: [
-      ['Looking for where x-device-sig is built in libsession.so', 'trying'],
-      ['Found Java_com_lume_Session_sign: an HMAC-SHA256', 'ok'],
-      ['Following the key derivation from ANDROID_ID', 'trying'],
-    ],
     tool: ['bash', { command: 'rizin -qc "izz~device-sig; afl~sign" lib/arm64-v8a/libsession.so' }, '0x0003a8f0  "x-device-sig"\n0x00012c40    48 860  sym.Java_com_lume_Session_sign'],
     answer:
       'The signature is an **HMAC-SHA256** over `device_id + timestamp`. The key is derived from `ANDROID_ID` and a 32-byte constant in `.rodata`:\n\n```c\nkey = sha256(android_id || CONST);\nsig = hmac_sha256(key, device_id || ts);\n```\n\nI am checking the derivation on the emulator before I call it confirmed.',
@@ -186,10 +177,6 @@ const SCRIPTS: Record<string, { live: [string, string][]; tool: [string, Json, s
     diff: { file: 'notes/sign.md', patch: '@@ -1,3 +1,5 @@\n # x-device-sig\n-origin unknown\n+HMAC-SHA256(key, device_id + ts)\n+key = sha256(ANDROID_ID + CONST)\n+Checked on the emulator: pending\n', additions: 3, deletions: 1, status: 'modified' },
   },
   load: {
-    live: [
-      ['Running the 15-minute load test through the proxy', 'trying'],
-      ['Success at 100% until minute 10, then 62%', 'failed'],
-    ],
     tool: ['bash', { command: 'k6 run --duration 15m --vus 20 load/refresh.js' }, 'checks.........................: 81.04% ✓ 4052 ✗ 948\nhttp_req_duration..............: p(50)=143ms p(95)=412ms'],
     answer:
       'The local load test confirms it: success stays at **100%** until the token expires at minute 10, then drops to **62%**. Every failure is a `401` on `/auth/refresh`.\n\n| window | success | p50 |\n|---|---|---|\n| 0–10 min | 100% | 143 ms |\n| 10–15 min | 62% | 41 ms |\n\nI will run it again once **A** fixes the refresh.',
@@ -440,7 +427,6 @@ async function runRole(s: Session, text: string) {
       await say(told ?? 'nebula did not answer');
     }
   } else {
-    await mcp(sid, 'nebula_live', { text: 'Reading how lists are parsed', state: 'trying' });
     await tool('read', { filePath: 'src/parse.js' }, PARSER(''), 700);
     if (goal.includes('asks') && s.turns === 1) {
       await say('Should two commas in a row stay an error?');
@@ -457,7 +443,6 @@ async function runRole(s: Session, text: string) {
       await tool('edit', { filePath: 'src/parse.js' }, 'edited', 900);
     }
     if (!s.interrupted) {
-      await mcp(sid, 'nebula_live', { text: 'A comma before the bracket ends the list', state: 'ok' });
       if (!(goal.includes('forgetful') && s.turns === 1)) await mcp(sid, 'nebula_report', { summary: 'A comma before the closing bracket now ends the list. The check is in `list()`, where the item is read; nothing else changed.', verify: 'Run the tests, or load a file whose lists end with a comma.', commit: 'Accept trailing commas in lists\n\nLists written over several lines end with one.' });
       await say('Done: a list may end with a comma now, and there is a test for it.');
     }
@@ -508,7 +493,6 @@ async function run(s: Session, text: string) {
   emit('session.step.started', { sessionID: sid, assistantMessageID: msg, agent: 'build', model: s.model ?? models[0] });
   await sleep(250);
   emit('session.step.first-token', { sessionID: sid, assistantMessageID: msg });
-  await mcp(sid, 'nebula_live', { text: sc.live[0][0], state: sc.live[0][1] });
 
   // reasoning
   const thought = 'The examiner wants to know why this fails. I should compare the two captures first, then look at where the value comes from.';
@@ -575,10 +559,6 @@ async function run(s: Session, text: string) {
     await mcp(sid, 'nebula_catalog_put', { kind, key, fields });
     await sleep(40);
   }
-  for (const [t, st] of sc.live.slice(1)) {
-    await sleep(200);
-    await mcp(sid, 'nebula_live', { text: t, state: st });
-  }
   if (sc.diff && !s.diff.some((d) => d.file === sc.diff!.file)) s.diff.push(sc.diff);
 
   // the answer, streamed
@@ -629,17 +609,6 @@ function json(v: unknown, status = 200) {
   return new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } });
 }
 const notFound = (what: string) => json({ _tag: 'SessionNotFoundError', sessionID: what, message: `no session ${what}` }, 404);
-
-function summary(s: Session) {
-  const sc = SCRIPTS[script(s, '')];
-  const doing: Record<string, string> = {
-    login: "Comparing the app's refresh with the scraper's. The app sends x-device-sig and the scraper does not; without it the API answers 401. Waiting for you to decide who finds where the value comes from.",
-    native: 'Reading libsession.so. The request signature is an HMAC-SHA256 over device_id and a timestamp; now following how the key is derived from ANDROID_ID.',
-    load: 'Ran the 15-minute load test through the proxy: success holds at 100% until minute 10, then falls to 62%. Waiting for the refresh fix to run it again.',
-  };
-  const title: Record<string, string> = { login: 'Refresh 401', native: 'libsession signature', load: 'Refresh load test' };
-  return JSON.stringify({ title: title[script(s, '')], doing: s.turns ? doing[script(s, '')] : `Getting started on: ${s.instructions['nebula-goal'] ?? 'its goal'}`, live: sc.live.slice(0, 2).map(([text, state]) => ({ text, state })) });
-}
 
 Bun.serve({
   port: PORT,
@@ -794,7 +763,7 @@ Bun.serve({
       }
       return json({ data: { id: s.id, title: s.title, parentID: s.parentID, model: s.model, metadata: s.metadata, permissions: s.rules, instructions: s.instructions, location: { directory: s.directory } } });
     }
-    if ((m = p.match(/^\/api\/session\/([^/]+)\/(message|inbox|prompt|synthetic|interrupt|model|generate|diff)$/))) {
+    if ((m = p.match(/^\/api\/session\/([^/]+)\/(message|inbox|prompt|synthetic|interrupt|model|diff)$/))) {
       const s = sessions.get(m[1]);
       if (!s) return notFound(m[1]);
       switch (m[2]) {
@@ -812,9 +781,6 @@ Bun.serve({
           s.interrupted = true;
           s.permission?.resolve('reject');
           return json({ data: true });
-        case 'generate':
-          await sleep(120);
-          return json({ data: { text: summary(s), tokens: { input: 900, output: 80, reasoning: 0, cache: { read: 0, write: 0 } }, cost: 0 } });
         case 'prompt':
         case 'synthetic': {
           const type = m[2] === 'prompt' ? 'user' : 'synthetic';

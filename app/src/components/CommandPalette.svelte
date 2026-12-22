@@ -47,9 +47,8 @@
       app.tools.forEach((t) => out.push({ id: `tool:${t.id}`, group: 'Tools', label: t.label, hint: t.hint, icon: t.icon, kbd: app.keyOf(t.id), run: () => ((app.view = 'agents'), app.openTool(t.id)) }));
       const a = app.agent;
       if (a) {
-        for (const p of ws.playbooks) out.push({ id: `pb:${p.id}`, group: `Playbooks for ${a.letter}`, label: `Playbook “${p.name}” for ${a.letter}`, hint: p.description, icon: 'book', run: () => (app.select(a.session), app.openTool('live'), (app.playbookPreview = p.id)) });
+        for (const p of ws.playbooks) out.push({ id: `pb:${p.id}`, group: `Playbooks for ${a.letter}`, label: `Playbook “${p.name}” for ${a.letter}`, hint: p.description, icon: 'book', run: () => (app.select(a.session), app.openTool('overview'), (app.playbookPreview = p.id)) });
         for (const sk of ws.skills) out.push({ id: `skill:${sk.id}`, group: `Skills for ${a.letter}`, label: `Load skill “${sk.name}” into ${a.letter}`, hint: sk.description, icon: 'sparkle', run: () => app.loadSkill(a.session, sk.id) });
-        out.push({ id: 'summarize', group: `${called(a)}`, label: 'Summarize now', icon: 'refresh', run: () => app.run('agent.summarize', { session: a.session }) });
         out.push({ id: 'interrupt', group: `${called(a)}`, label: 'Stop the agent', icon: 'stop', kbd: 'Ctrl .', run: () => app.run('agent.interrupt', { session: a.session }) });
         if (holding(a, app.timelines[a.session] ?? []).length) out.push({ id: 'background', group: `${called(a)}`, label: 'Move what it waits for to the background', icon: 'activity', kbd: 'Ctrl B', run: () => app.run('agent.background', { session: a.session }) });
       }

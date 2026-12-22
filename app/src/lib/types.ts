@@ -1,13 +1,5 @@
 // What the core sends, as the UI reads it (core/src: state.rs, timeline.rs, catalog.rs, playbooks.rs)
 
-export type LiveState = 'trying' | 'ok' | 'failed' | 'blocked' | 'note' | 'open';
-
-export interface Live {
-  text: string;
-  state: LiveState;
-  time: number;
-  source: 'agent' | 'summary' | string;
-}
 
 export interface Step {
   text: string;
@@ -86,6 +78,8 @@ export interface Activity {
   /** waiting because its last answer asked the examiner something */
   question?: boolean;
   error?: string;
+  /** the last thing it set out to do in this turn, in a line */
+  doing?: string;
   cost: number;
   tokens: number;
   steps: number;
@@ -111,7 +105,6 @@ export interface Agent {
   skills: string[];
   summary: string;
   summaryAt: number;
-  live: Live[];
   playbook: PlaybookRun | null;
   archived: boolean;
   activity: Activity;
@@ -400,7 +393,6 @@ export interface ClaudeSettings {
 export interface Settings {
   opencode: Launch;
   claude: ClaudeSettings;
-  summaries: boolean;
   recent: string[];
   theme: 'dark' | 'light' | 'system';
   defaultModel: string;

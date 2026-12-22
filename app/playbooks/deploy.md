@@ -4,8 +4,8 @@ description: Ship a fix that was investigated here, and watch production after i
 modes: investigation, code
 danger: true
 ---
-Work in this order and do not skip a step. Before each step, say on the live panel (nebula_live) what you are about
-to do; after it, mark it with nebula_playbook_step. Stop and ask the examiner when a step needs a decision, a
+Work in this order and do not skip a step. Before each step, say what you are about to do;
+after it, mark it with nebula_playbook_step. Stop and ask the examiner when a step needs a decision, a
 credential or anything outside the repository.
 
 1. List every change since the last review and check that the examiner marked them reviewed

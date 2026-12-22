@@ -311,10 +311,6 @@ impl Project {
             "agent.compact" => self.claude_send(&session, "/compact", &[], "/compact").await,
             "agent.diff" => self.claude_diff(&session).await,
             "agent.adopt" => self.claude_adopt(&session).await,
-            "agent.summarize" => {
-                self.claude_summary(&session);
-                Ok(json!(true))
-            }
             "sessions.archive" => {
                 let archived = p.get("archived").and_then(Value::as_bool).unwrap_or(true);
                 async { self.claude().await?.call("session.archive", json!({"uuid": claude::parts(&session).0, "archived": archived})).await }.await
@@ -478,8 +474,9 @@ impl Project {
         })
     }
 
-    /// A Claude agent's summary costs nothing: its last answer's opening, and its name from what it was asked
-    pub(super) fn claude_summary(&self, session: &str) {
+    /// The line the window shows for an agent: how its last answer opens. Its session is named after what it was asked.
+    /// No model is asked for either.
+    pub(super) fn answered(&self, session: &str) {
         let mut renamed = None;
         let _ = self.with_ws(|ws| {
             let last = ws.timelines.get(session).and_then(|t| t.items.iter().rev().find(|i| i.kind == "text" && !i.text.trim().is_empty())).map(|i| i.text.clone()).unwrap_or_default();
@@ -499,7 +496,7 @@ impl Project {
         self.emit_agent(session);
         if let Some(title) = renamed {
             let (hub, session) = (self.clone(), session.to_string());
-            tokio::spawn(async move { hub.claude_rename(&session, &title).await });
+            tokio::spawn(async move { hub.rename(&session, &title).await });
         }
     }
 
