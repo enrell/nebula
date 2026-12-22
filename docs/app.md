@@ -66,13 +66,25 @@ for you.
 |---|---|---|---|
 | **Code** | Projects | Follow the project's own instructions and run its checks before saying something works | Live working, Review, Files, Terminal, Browser, Subagents, Side chat, Pull requests |
 | **Investigation** | Investigations | Keep the Case: credentials, protections, routes, requests, hypotheses, measurements | Those, and Case, Requests, Tests |
-| **General** | Conversations | Study, research with sources, write and make things; no folder to choose: they share one of nebula's own (`~/.local/share/nebula/general`, `%LOCALAPPDATA%\nebula\general` on Windows) | Files, Browser, Side chat, Subagents, Terminal |
+| **General** | Conversations | Study, research with sources, write and make things; no folder to choose: they share one of nebula's own (`~/.local/share/nebula/general`, `%LOCALAPPDATA%\nebula\general` on Windows) | Gallery, Files, Browser, Side chat, Subagents, Terminal |
 | **Games** | Games | Keep the game running at every step, and ask before generating anything paid | Code's |
 
 A folder takes the kind it is first opened in. One opened before there were kinds, or that keeps a Case, is an
 investigation. **Use it for something else** (`…` beside its name, or `Ctrl+K`) moves it with its agents, who are told.
 The default model of each kind is in Settings > Models, and a connector says which kinds it is on for. A playbook with
 `modes: code, games` in its front matter shows only there.
+
+In General, **Study**, **Research**, **Write** and **Make an image** under the task box tell the agent how to work before it
+starts: small steps with questions, sources beside each claim, a file you can edit, or a generator among its connectors.
+
+## Images, sound and 3D
+
+When an answer names a file of the workspace that is an image, a video, a sound or a 3D model (`.glb`, self-contained
+`.gltf`, `.stl`, `.obj`), it shows under the answer, over SSH too: the window reads it through its own connection. A
+click opens it large: arrows go to the next one, a model turns with the mouse, *Add to message* sends it back to the
+agent. **Gallery** (General and Games) lists everything of the kind in the folder, the newest first. Files, Review and
+the board show such files instead of "binary file". One larger than 400 MB, a video the system has no codec for and a
+model with Draco or Meshopt compression are not shown.
 
 ## The board
 
@@ -96,6 +108,16 @@ nebula runs the project's checks, and you decide at both ends. It needs a git re
    goes back; or **Merge** (one commit on the base branch, on this machine), **Open a PR** (pushes the branch, with `gh`
    or `glab`) or **Keep the branch**. When the base moved meanwhile, nebula says so and can bring it in and check again;
    conflicts go to the implementer.
+
+A check can show what it saw: write `{shots}` in its command for a folder, and the images it leaves there (six at most,
+spread evenly, and one sound) show on the task and go to the reviewer, when its model reads images. Such a check fails
+when it leaves no image. *Open it with* is a command that runs the task's copy for you to try, from the task or from the
+board; it is offered on the machine nebula runs on, not over SSH.
+
+In **Games**, a task is *Code*, *Design* (levels, rules, numbers, texts) or *Art and sound*, each with its own
+instructions and, in *Checks and roles*, its own model. A project with a `project.godot` gets a **Playtest** suggested:
+Godot runs the game for ten seconds, drawing its frames to `{shots}`, and an error in a script fails it. It needs `godot`
+in the PATH and a screen to draw on. *Your turn* has **Play**. For another engine, write commands that do the same.
 
 Nothing is merged, pushed or published without that click. Each role has its own model and effort, from either engine,
 for every project in *Checks and roles* or for one task on its card. The agents of a task show in the navigation only

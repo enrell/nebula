@@ -147,6 +147,18 @@ export interface GateRun extends Gate {
   state: 'waiting' | 'running' | 'passed' | 'failed' | 'stopped';
   ms: number;
   output: string;
+  /** what it captured, by its path in the project: images, then a sound */
+  shots: string[];
+}
+
+/** an image, a video, a sound or a 3D model of the workspace (core/src/media.rs) */
+export interface MediaFile {
+  path: string;
+  rel: string;
+  kind: 'image' | 'video' | 'audio' | 'model';
+  mime: string;
+  size: number;
+  time: number;
 }
 
 export interface Finding {
@@ -202,11 +214,15 @@ export interface BoardConfig {
   gates: Gate[];
   copy: string[];
   base: string;
+  /** what opens it for the person to try */
+  play: string;
 }
 
 export interface Board {
   config: BoardConfig;
   tasks: Task[];
+  /** open now for the person to try: tasks' numbers, 0 the project itself */
+  playing: number[];
 }
 
 export interface BoardCounts {

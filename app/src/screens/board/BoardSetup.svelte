@@ -9,9 +9,10 @@
   import RolePicker from './RolePicker.svelte';
   let { open = $bindable(false), onsaved }: { open?: boolean; onsaved?: () => void } = $props();
 
-  let c = $state<BoardConfig>({ confirmed: false, setup: '', gates: [], copy: [], base: '' });
+  let c = $state<BoardConfig>({ confirmed: false, setup: '', gates: [], copy: [], base: '', play: '' });
   let copy = $state('');
   let branch = $state('');
+  let missing = $state<string[]>([]);
   let error = $state('');
   let loading = $state(true);
 
@@ -20,8 +21,10 @@
     const kept = $state.snapshot(app.ws!.board.config);
     error = '';
     loading = true;
-    void app.run<{ repo: { branch: string } | null; found: Pick<BoardConfig, 'setup' | 'gates' | 'copy'> }>('board.info').then((r) => {
-      c = kept.confirmed || !r ? kept : { ...kept, ...r.found };
+    void app.run<{ repo: { branch: string } | null; found: Pick<BoardConfig, 'setup' | 'gates' | 'copy' | 'play'> & { missing: string[] } }>('board.info').then((r) => {
+      const { missing: gone = [], ...found } = r?.found ?? {};
+      missing = gone;
+      c = kept.confirmed || !r ? kept : { ...kept, ...found };
       copy = c.copy.join(', ');
       branch = r?.repo?.branch ?? '';
       loading = false;
@@ -40,11 +43,19 @@
   }
   const b = $derived(app.settings!.board);
   const set = (patch: Partial<BoardSettings>) => app.saveSettings({ ...$state.snapshot(app.settings!), board: { ...$state.snapshot(b), ...patch } } as Settings);
-  const ROLES = [
-    ['plan', 'Plan', 'Reads the code and writes the card with you'],
-    ['implement', 'Implement', 'Writes the change, in a branch of its own'],
-    ['review', 'Review', 'Reads the change with fresh eyes; another model sees other things'],
-  ] as const;
+  const games = $derived(app.mode === 'games');
+  // a game's levels and its art can have someone else; without one, who writes the code does them
+  const ROLES = $derived([
+    ['plan', 'Plan', 'Reads the code and writes the card with you', 'The default model'],
+    ['implement', games ? 'Code' : 'Implement', 'Writes the change, in a branch of its own', 'The default model'],
+    ...(games
+      ? [
+          ['games.design', 'Design', 'Levels, rules, numbers and texts', 'The one for code'],
+          ['games.art', 'Art and sound', 'Images, models and sounds, with your connected generators', 'The one for code'],
+        ]
+      : []),
+    ['review', 'Review', games ? 'Reads the change and looks at the screens; choose a model that reads images' : 'Reads the change with fresh eyes; another model sees other things', 'The default model'],
+  ]);
   const role = (id: string, r: Role) => set({ roles: { ...$state.snapshot(b.roles), [id]: r } });
 </script>
 
@@ -52,6 +63,7 @@
   <section>
     <h3>Checks <span class="faint">of {app.ws?.name}</span></h3>
     <p class="faint">nebula runs these on every change, in the task's own copy of the project, before anyone reviews it. They run on your machine, as you.</p>
+    {#if missing.length}<p class="missing"><Icon name="alert" size={13} /> {missing.join(' and ')} is not installed on this machine, or not in its PATH: these commands fail until it is.</p>{/if}
     <div class="gates" class:loading>
       {#each c.gates as g, i (i)}
         <div class="gate">
@@ -64,7 +76,9 @@
       {/each}
       <Button size="sm" variant="ghost" icon="plus" onclick={() => c.gates.push({ name: '', command: '' })}>Add a check</Button>
     </div>
+    <p class="faint small">Write <code>{'{shots}'}</code> in a command for a folder: the images the check leaves there are shown to you and to the reviewer, and it fails without one.</p>
     <label class="field"><span>Prepare a fresh copy with</span><input class="mono" bind:value={c.setup} placeholder="npm ci" spellcheck="false" /></label>
+    <label class="field"><span>Open it with, for you to try</span><input class="mono" bind:value={c.play} placeholder={games ? 'godot --path .' : 'npm run dev'} spellcheck="false" /></label>
     <label class="field"><span>Files to copy into it that git leaves out</span><input class="mono" bind:value={copy} placeholder=".env" spellcheck="false" /></label>
     <label class="field"><span>Branch tasks start from</span><input class="mono" bind:value={c.base} placeholder={branch ? `the one checked out (${branch})` : 'the one checked out'} spellcheck="false" /></label>
     {#if error}<p class="error" role="alert">{error}</p>{/if}
@@ -72,10 +86,10 @@
 
   <section>
     <h3>Roles <span class="faint">in every project</span></h3>
-    {#each ROLES as [id, name, what] (id)}
+    {#each ROLES as [id, name, what, fallback] (id)}
       <div class="who">
         <div><div class="rname">{name}</div><div class="faint">{what}</div></div>
-        <RolePicker label={name.toLowerCase()} value={b.roles[id]} onchange={(r) => role(id, r)} />
+        <RolePicker label={name.toLowerCase()} {fallback} value={b.roles[id]} onchange={(r) => role(id, r)} />
       </div>
     {/each}
     <div class="who">
@@ -94,6 +108,19 @@
 </Dialog>
 
 <style>
+  .small {
+    margin: 0;
+    font-size: var(--text-xs);
+  }
+  code {
+    font-family: var(--font-mono);
+  }
+  .missing {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--warn);
+  }
   section + section {
     margin-top: 24px;
     padding-top: 18px;

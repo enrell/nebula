@@ -18,7 +18,7 @@ describe('the board', () => {
     const at = (t: Task) => steps(t).map((s) => s.state).join(' ');
     expect(at(task({ stage: 'checks' }))).toBe('done now ahead ahead');
     expect(at(task({ stage: 'review', paused: true }))).toBe('done done stopped ahead');
-    expect(at(task({ stage: 'blocked', runs: [{ name: 'Tests', command: '', state: 'failed', ms: 1, output: '' }] }))).toBe('done failed ahead ahead');
+    expect(at(task({ stage: 'blocked', runs: [{ name: 'Tests', command: '', state: 'failed', ms: 1, shots: [], output: '' }] }))).toBe('done failed ahead ahead');
     expect(at(task({ stage: 'blocked', verdict: { approved: false, summary: '', findings: [], criteria: [] } }))).toBe('done done failed ahead');
     expect(stageWord(task({ stage: 'done', outcome: 'merged' }))).toBe('Merged');
   });

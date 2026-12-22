@@ -201,6 +201,8 @@ struct Inner {
     board: Mutex<Board>,
     /// what nebula runs for each task now, and how to stop it
     steps: Mutex<HashMap<u32, (u64, watch::Sender<bool>)>>,
+    /// what the person is running to see it (a task's number, 0 the project itself), and how to end it
+    playing: Mutex<HashMap<u32, watch::Sender<bool>>>,
 }
 
 /// Where and as what an agent of the board works
@@ -235,6 +237,7 @@ impl Project {
             relisting: Default::default(),
             board: Mutex::new(Board::default()),
             steps: Mutex::new(HashMap::new()),
+            playing: Mutex::new(HashMap::new()),
         }))
     }
 
@@ -402,6 +405,13 @@ impl Project {
             "files.entries" => crate::fs::entries(&self.ws_dir()?, &s("dir")),
             "files.read" => crate::fs::read(&self.ws_dir()?, &s("path")),
             "files.find" => crate::fs::find(&self.ws_dir()?, &s("query"), 50),
+            // images, videos, sounds and 3D models of the workspace, or of the worktree of one of the board's agents or tasks
+            "media.list" => crate::media::list(&self.ws_dir()?, 600),
+            "media.find" => {
+                let paths: Vec<String> = p.get("paths").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+                crate::media::find(&self.media_root(&p)?, &paths)
+            }
+            "media.read" => crate::media::read(&self.media_root(&p)?, &s("path"), p.get("at").and_then(Value::as_u64).unwrap_or(0)),
             // terminals in the workspace
             "term.open" => {
                 let dir = self.ws_dir()?;
@@ -1442,6 +1452,14 @@ impl Project {
         self.with_ws(|ws| Ok(ws.dir_of(session)))
     }
 
+    /// Where a file the window shows is: an agent's folder, a task's worktree, else the workspace
+    fn media_root(&self, p: &Value) -> Result<PathBuf> {
+        match p.get("task").and_then(Value::as_u64) {
+            Some(n) => self.task_root(n as u32),
+            None => self.dir_of(p.get("session").and_then(Value::as_str).unwrap_or_default()),
+        }
+    }
+
     /// A folder of this workspace's opencode that is not the workspace itself gets the same servers
     async fn equip(&self, dir: &Path) -> Result<()> {
         let c = self.client()?;
@@ -1750,8 +1768,9 @@ impl Project {
         if !goal.is_empty() {
             how.push(("nebula-goal", goal_instructions(&goal)));
         }
-        if let Some(at) = &place {
-            how.push(("nebula-role", Self::role_instructions(&at.role).to_string()));
+        let role = place.as_ref().map(|at| at.role.clone()).unwrap_or_else(|| modes::template(p.get("template").and_then(Value::as_str).unwrap_or_default()).to_string());
+        if !role.is_empty() {
+            how.push(("nebula-role", Self::role_instructions(&role).to_string()));
         }
         if !on_claude {
             let _ = self.rename(&session, &format!("{letter} · {name}")).await;
@@ -1761,9 +1780,9 @@ impl Project {
         }
         let (model, mode) = if on_claude { (model, mode) } else { (None, String::new()) };
         let mut agent = Agent { session: session.clone(), letter, name, goal, color, auto_name, model, mode, created: now_ms(), ..Default::default() };
+        agent.role = role;
         if let Some(at) = place {
             agent.task = at.task;
-            agent.role = at.role;
             agent.dir = at.dir.map(|d| d.to_string_lossy().to_string()).unwrap_or_default();
         }
         self.with_ws(|ws| {

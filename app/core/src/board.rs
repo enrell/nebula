@@ -74,6 +74,8 @@ pub struct Config {
     pub gates: Vec<Gate>,
     /// files git leaves out that a copy needs (.env)
     pub copy: Vec<String>,
+    /// a command line that opens what is being made, for the person to try it
+    pub play: String,
     /// the branch tasks start from and are merged into ("": the one checked out)
     pub base: String,
 }
@@ -125,7 +127,7 @@ pub struct Task {
     pub criteria: Vec<String>,
     pub files: Vec<String>,
     pub risks: String,
-    /// which role implements it ("": implement; "art" in a game)
+    /// which role implements it ("": implement; "design" or "art" in a game)
     pub kind: String,
     pub stage: Stage,
     pub created: f64,

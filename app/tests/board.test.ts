@@ -96,6 +96,16 @@ afterAll(() => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
+test('a conversation is told what it is for', async () => {
+  const study = await call('agent.create', { template: 'study' });
+  expect((await session(study.session)).instructions['nebula-role']).toContain('wants to learn');
+  // none of the board's limits: it is the person's own agent
+  expect(JSON.stringify((await session(study.session)).permissions ?? [])).not.toContain('git push');
+  const plain = await call('agent.create', { template: 'nothing like it' });
+  expect((await session(plain.session)).instructions['nebula-role']).toBeUndefined();
+  for (const a of [study, plain]) await call('agent.archive', { session: a.session });
+});
+
 test('nothing starts in a folder that is no repository, or before the checks were looked at', async () => {
   expect((await call('board.info')).repo).toBeNull();
   const { number } = await call('board.create', { text: 'Do a thing. Then more.' });

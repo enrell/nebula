@@ -9,6 +9,14 @@ export interface Column {
   has: (t: Task) => boolean;
 }
 
+/** in a game, who makes a task: the kind it has ('' is code), and the role that does it */
+export const KINDS = [
+  { id: '', role: 'implement', label: 'Code' },
+  { id: 'design', role: 'design', label: 'Design' },
+  { id: 'art', role: 'art', label: 'Art and sound' },
+] as const;
+export const kindOf = (t: Pick<Task, 'kind'>) => KINDS.find((k) => k.id === t.kind) ?? KINDS[0];
+
 export const active = (s: Stage) => s === 'implementing' || s === 'checks' || s === 'review';
 
 export const COLUMNS: Column[] = [

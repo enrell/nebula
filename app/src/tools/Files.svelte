@@ -3,7 +3,9 @@
   // that finds a file by the letters of its path. "Add to message" quotes the file, or what you selected in it, in the
   // agent's draft.
   import { app } from '../lib/app.svelte';
+  import { kindOf } from '../lib/media';
   import Icon from '../components/Icon.svelte';
+  import Media from '../components/media/Media.svelte';
 
   interface Entry {
     name: string;
@@ -136,7 +138,10 @@
           {#if app.agent}<button class="add" onclick={quote} title="Quote this file, or what you selected in it, in {app.agent.name}'s draft"><Icon name="plus" size={12} /> Add to message</button>{/if}
         </header>
         <div class="code scroll selectable" bind:this={viewer}>
-          {#if file.binary}
+          {#if kindOf(file.rel)}<div class="look"><Media paths={[file.path]} rev={file.size} /></div>{/if}
+          {#if file.binary && kindOf(file.rel)}
+            <!-- seen above -->
+          {:else if file.binary}
             <p class="faint pad">A binary file: nothing to show as text.</p>
           {:else}
             <table class="mono">
@@ -317,6 +322,9 @@
     padding: 0 16px 0 4px;
     white-space: pre;
     color: var(--text);
+  }
+  .look {
+    padding: 6px 12px;
   }
   .pad {
     padding: 20px;

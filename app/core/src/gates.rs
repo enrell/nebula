@@ -28,12 +28,20 @@ pub struct Run {
     pub ms: f64,
     /// the end of what it printed
     pub output: String,
+    /// the images and sound it left in its {shots} folder, by their path in the project
+    pub shots: Vec<String>,
 }
 
 /// The most output kept: the end says what broke
 pub const KEEP: usize = 200_000;
 /// What goes on the card and to the agent
 const TAIL: usize = 6_000;
+/// In a check's command, the folder for what it captures: nebula shows it to the person and to the reviewer
+pub const SHOTS: &str = "{shots}";
+/// Images kept of a check, evenly spread when it left more (a video written frame by frame)
+const SHOWN: usize = 6;
+/// Lines that say a game is broken though it ends well (Godot's)
+const BROKEN: &[&str] = &["SCRIPT ERROR:", "Parse Error:", "Failed to load script"];
 /// A check that takes longer than this is stuck
 pub const LIMIT: Duration = Duration::from_secs(30 * 60);
 
@@ -89,8 +97,59 @@ pub fn plain(text: &str) -> String {
     out
 }
 
+/// A check that captures what it shows, in `shots`, emptied before: it passes when something was captured and nothing
+/// it printed says that it is broken
+pub async fn capture(gate: &Gate, dir: &Path, shots: &Path, limit: Duration, stop: tokio::sync::watch::Receiver<bool>) -> (Run, String) {
+    let _ = std::fs::remove_dir_all(shots);
+    if let Err(e) = std::fs::create_dir_all(shots) {
+        let output = format!("{} cannot be made: {e}", shots.display());
+        return (Run { name: gate.name.clone(), command: gate.command.clone(), state: "failed".into(), output: output.clone(), ..Default::default() }, output);
+    }
+    let var = if cfg!(windows) { "%NEBULA_SHOTS%" } else { "$NEBULA_SHOTS" };
+    let real = Gate { name: gate.name.clone(), command: gate.command.replace(SHOTS, var) };
+    let (mut run, mut full) = run_with(&real, dir, limit, stop, &[("NEBULA_SHOTS", shots.as_os_str())], true).await;
+    run.command = gate.command.clone();
+    let mut images = vec![];
+    let mut sounds = vec![];
+    for p in crate::fs::walk(shots) {
+        match crate::media::kind(&p).map(|k| k.0) {
+            Some("image") => images.push(p),
+            Some("audio") => sounds.push(p),
+            _ => {}
+        }
+    }
+    images.sort();
+    let n = images.len();
+    let keep: Vec<usize> = if n <= SHOWN { (0..n).collect() } else { (0..SHOWN).map(|i| i * (n - 1) / (SHOWN - 1)).collect() };
+    for (i, p) in images.iter().enumerate() {
+        if keep.contains(&i) {
+            run.shots.push(p.to_string_lossy().to_string());
+        } else {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+    let said = full.lines().find(|l| BROKEN.iter().any(|b| l.contains(b))).map(str::trim);
+    let why = match said {
+        Some(l) => format!("\n(it ran, with errors: {l})"),
+        None if n == 0 => "\n(it left no image)".to_string(),
+        None => String::new(),
+    };
+    if run.state == "passed" && !why.is_empty() {
+        run.state = "failed".into();
+        full.push_str(&why);
+        run.output = tail(full.trim(), TAIL);
+    }
+    run.shots.extend(sounds.iter().take(1).map(|p| p.to_string_lossy().to_string()));
+    (run, full)
+}
+
 /// Runs a command line in `dir` and waits for its end; `stop` ends it, with everything it started
-pub async fn run(gate: &Gate, dir: &Path, limit: Duration, mut stop: tokio::sync::watch::Receiver<bool>) -> (Run, String) {
+pub async fn run(gate: &Gate, dir: &Path, limit: Duration, stop: tokio::sync::watch::Receiver<bool>) -> (Run, String) {
+    run_with(gate, dir, limit, stop, &[], true).await
+}
+
+/// `alone`: nobody is there to see or answer it
+pub async fn run_with(gate: &Gate, dir: &Path, limit: Duration, mut stop: tokio::sync::watch::Receiver<bool>, env: &[(&str, &std::ffi::OsStr)], alone: bool) -> (Run, String) {
     let start = Instant::now();
     let mut done = Run { name: gate.name.clone(), command: gate.command.clone(), ..Default::default() };
     let mut cmd = if cfg!(windows) { tokio::process::Command::new("cmd") } else { tokio::process::Command::new("sh") };
@@ -100,13 +159,16 @@ pub async fn run(gate: &Gate, dir: &Path, limit: Duration, mut stop: tokio::sync
     cmd.arg("-c").arg(&gate.command);
     cmd.current_dir(dir)
         .envs(crate::env::for_children())
-        // programs that would draw or ask know nobody is there
-        .env("CI", "1")
+        .envs(env.iter().copied())
         .env("NO_COLOR", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    if alone {
+        // programs that would draw or ask know nobody is there
+        cmd.env("CI", "1");
+    }
     crate::childguard::prepare(&mut cmd);
     #[cfg(unix)]
     cmd.process_group(0);
@@ -189,9 +251,13 @@ pub struct Found {
     pub setup: String,
     pub gates: Vec<Gate>,
     pub copy: Vec<String>,
+    /// the command that opens it for the person to try (a game)
+    pub play: String,
+    /// programs its commands need that are not on this machine
+    pub missing: Vec<String>,
 }
 
-const NAMES: [&str; 4] = ["Build", "Lint", "Types", "Tests"];
+const NAMES: [&str; 5] = ["Build", "Lint", "Types", "Tests", "Playtest"];
 
 pub fn detect(dir: &Path) -> Found {
     let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_default();
@@ -254,6 +320,23 @@ pub fn detect(dir: &Path) -> Found {
         add("Lint", "go vet ./...".into());
         add("Tests", "go test ./...".into());
     }
+    let mut play = String::new();
+    let mut missing = vec![];
+    if has("project.godot") {
+        let godot = ["godot", "godot4"].into_iter().find(|n| crate::claude::find_program(n).is_some());
+        if godot.is_none() {
+            missing.push("Godot".to_string());
+        }
+        let godot = godot.unwrap_or("godot");
+        // a fresh copy has none of what the editor imports
+        setup.push(format!("{godot} --headless --path . --import"));
+        if has("addons/gut/gut_cmdln.gd") {
+            add("Tests", format!("{godot} --headless --path . -s addons/gut/gut_cmdln.gd -gexit"));
+        }
+        // ten seconds of it, drawn frame by frame
+        add("Playtest", format!("{godot} --path . --fixed-fps 10 --quit-after 100 --write-movie \"{SHOTS}/frame.png\""));
+        play = format!("{godot} --path .");
+    }
     if has("pyproject.toml") || has("requirements.txt") || has("setup.py") {
         let text = read("pyproject.toml") + &read("requirements.txt") + &read("requirements-dev.txt") + &read("setup.cfg");
         let run = if has("uv.lock") {
@@ -284,7 +367,7 @@ pub fn detect(dir: &Path) -> Found {
         .filter(|n| (n == ".env" || n.starts_with(".env.")) && !n.ends_with(".example") && !n.ends_with(".sample") && !n.ends_with(".template"))
         .collect();
     copy.sort();
-    Found { setup: setup.join(" && "), gates: found, copy }
+    Found { setup: setup.join(" && "), gates: found, copy, play, missing }
 }
 
 #[cfg(test)]
@@ -352,5 +435,39 @@ mod tests {
             assert_eq!(r.state, "stopped");
             assert!(at.elapsed() < Duration::from_secs(10));
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn captures() {
+        let d = tempfile::tempdir().unwrap();
+        let shots = d.path().join("the shots");
+        std::fs::create_dir_all(&shots).unwrap();
+        std::fs::write(shots.join("old.png"), b"x").unwrap();
+        let go = |c: &'static str| {
+            let (dir, shots) = (d.path().to_path_buf(), shots.clone());
+            async move { capture(&gate(c), &dir, &shots, LIMIT, never()).await.0 }
+        };
+        let r = go("for i in $(seq 10 40); do echo x > \"{shots}/f$i.png\"; done; echo x > \"{shots}/f.wav\"").await;
+        assert_eq!(r.state, "passed", "{}", r.output);
+        assert!(r.command.contains(SHOTS), "it is shown as it was written");
+        let names: Vec<String> = r.shots.iter().map(|p| Path::new(p).file_name().unwrap().to_string_lossy().to_string()).collect();
+        assert_eq!(names, ["f10.png", "f16.png", "f22.png", "f28.png", "f34.png", "f40.png", "f.wav"]);
+        assert_eq!(std::fs::read_dir(&shots).unwrap().count(), 7, "the rest is gone, and what an earlier run left");
+        // a game that ends well and still said it is broken, and one that drew nothing
+        let r = go("echo x > \"{shots}/a.png\"; echo 'SCRIPT ERROR: Invalid call'").await;
+        assert!(r.state == "failed" && r.output.contains("with errors: SCRIPT ERROR"), "{}", r.output);
+        let r = go("true").await;
+        assert!(r.state == "failed" && r.output.contains("no image"), "{}", r.output);
+    }
+
+    #[test]
+    fn a_godot_project() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("project.godot"), "").unwrap();
+        let f = detect(d.path());
+        assert_eq!(f.gates.len(), 1);
+        assert!(f.gates[0].name == "Playtest" && f.gates[0].command.contains("--write-movie \"{shots}/frame.png\""));
+        assert!(f.setup.ends_with("--headless --path . --import") && f.play.ends_with("--path ."));
     }
 }

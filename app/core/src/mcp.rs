@@ -98,7 +98,8 @@ pub fn tools() -> Value {
                 "plan": {"type": "string", "description": "Markdown: how, file by file, with the decisions and their reasons"},
                 "criteria": {"type": "array", "items": {"type": "string"}, "description": "acceptance criteria, each checkable on its own"},
                 "files": {"type": "array", "items": {"type": "string"}, "description": "paths it is expected to touch"},
-                "risks": {"type": "string", "description": "what could break, and what to look at with care"}
+                "risks": {"type": "string", "description": "what could break, and what to look at with care"},
+                "kind": {"type": "string", "enum": ["code", "design", "art"], "description": "in a game, who makes it: code; design (levels, rules, numbers, texts); art (images, models, sounds and how they are used)"}
             }}
         },
         {

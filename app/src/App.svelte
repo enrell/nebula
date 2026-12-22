@@ -6,6 +6,7 @@
   import Nav from './components/shell/Nav.svelte';
   import Panel from './components/shell/Panel.svelte';
   import EnvRequest from './components/EnvRequest.svelte';
+  import Viewer from './components/media/Viewer.svelte';
   import Toasts from './components/Toasts.svelte';
   import CommandPalette from './components/CommandPalette.svelte';
   import NewAgentDialog from './components/NewAgentDialog.svelte';
@@ -165,6 +166,7 @@
 <ResumeDialog />
 <MoveAgentDialog />
 <EnvRequest />
+<Viewer />
 <Toasts />
 
 <style>

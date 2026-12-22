@@ -5,13 +5,14 @@ import { api, inTauri, useRemote } from './api';
 import { notify, notifyWaiting, setTitle } from './attention';
 import { applyLook, lookOf, type Look } from './look';
 import { MODE_INFO, modeInfo, type ModeInfo } from './modes';
-import type { Agent, Attachment, Change, Command, CoreEvent, DiffFile, Entry, Item, Settings, Snapshot, Sub, Workspace, Project, WorkMode } from './types';
+import type { Agent, Attachment, Change, Command, CoreEvent, DiffFile, Entry, Item, Settings, Snapshot, Sub, Workspace, Project, WorkMode, MediaFile } from './types';
+import type { Place } from './media';
 
 /** what the middle of the window shows */
 export type View = 'agents' | 'board' | 'automations' | 'codereview';
 
 /** what the right panel can hold, as tabs */
-export type Tool = 'live' | 'subagents' | 'case' | 'requests' | 'tests' | 'review' | 'files' | 'terminal' | 'browser' | 'chat' | 'prs';
+export type Tool = 'live' | 'subagents' | 'case' | 'requests' | 'tests' | 'review' | 'gallery' | 'files' | 'terminal' | 'browser' | 'chat' | 'prs';
 
 export const TOOLS: { id: Tool; label: string; icon: string; key?: string; hint: string }[] = [
   { id: 'live', label: 'Live working', icon: 'activity', key: 'Ctrl \\', hint: 'what the agent tries, and its playbook' },
@@ -20,6 +21,7 @@ export const TOOLS: { id: Tool; label: string; icon: string; key?: string; hint:
   { id: 'tests', label: 'Tests', icon: 'beaker', hint: 'hypotheses and measurements' },
   { id: 'review', label: 'Review', icon: 'diff', hint: 'what the agents changed' },
   { id: 'subagents', label: 'Subagents', icon: 'sparkle', hint: 'what the agent launched' },
+  { id: 'gallery', label: 'Gallery', icon: 'image', hint: 'images, videos, sounds and 3D models made here' },
   { id: 'files', label: 'Files', icon: 'file', key: 'Ctrl P', hint: "the workspace's files" },
   { id: 'terminal', label: 'Terminal', icon: 'terminal', key: 'Ctrl `', hint: 'a shell in the workspace' },
   { id: 'browser', label: 'Browser', icon: 'link', key: 'Ctrl Shift B', hint: 'a page beside the agent' },
@@ -188,6 +190,8 @@ class AppState {
   investigationOpen = $state(false);
   /** what the Files and Browser tools open next (from Recent) */
   fileToOpen = $state<string | null>(null);
+  /** the image, video, sound or 3D model shown over the window, among the others it was beside */
+  viewing = $state.raw<{ files: MediaFile[]; index: number; place: Place } | null>(null);
   browserUrl = $state<string | null>(null);
 
   newInvestigation() {
@@ -682,6 +686,14 @@ class AppState {
     return api().call<T>(method, params);
   }
 
+  /** which machine and folder a path belongs to, for what is kept of its files */
+  get scope(): string {
+    return `${this.remote ?? ''}:${this.ws?.dir ?? ''}`;
+  }
+
+  /** `call`, to hand to what reads files */
+  media = <T>(method: string, params: Record<string, unknown>) => api().call<T>(method, params);
+
   /** a call that answers nothing: whether it went through, its failure as a toast */
   async done(method: string, params: Record<string, unknown> = {}): Promise<boolean> {
     try {
@@ -880,9 +892,9 @@ class AppState {
 
   /** a new agent at once, with no dialog: every skill is there for it to load, the first message is its task, and its
    *  model names it. A template gives it a name and goal up front. */
-  async quickAgent(preset?: { name: string; goal: string; skills?: string[] }, prompt?: string): Promise<boolean> {
+  async quickAgent(preset?: { name: string; goal: string; skills?: string[] }, prompt?: string, template?: string): Promise<boolean> {
     if (!this.ws && this.mode === 'general') await this.openGeneral();
-    const r = await this.run<{ session: string }>('agent.create', { ...(preset ? { name: preset.name, goal: preset.goal, skills: preset.skills ?? [] } : {}), ...(prompt ? { prompt } : {}) });
+    const r = await this.run<{ session: string }>('agent.create', { ...(preset ? { name: preset.name, goal: preset.goal, skills: preset.skills ?? [] } : {}), ...(prompt ? { prompt } : {}), ...(template ? { template } : {}) });
     if (!r) return false;
     if (!prompt) this.focusComposer = r.session;
     this.select(r.session);

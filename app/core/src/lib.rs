@@ -14,6 +14,7 @@ pub mod gates;
 pub mod git;
 pub mod harness;
 pub mod mcp;
+pub mod media;
 pub mod opencode;
 mod orphan;
 pub mod playbooks;

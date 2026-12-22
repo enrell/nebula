@@ -15,6 +15,7 @@
   import Review from '../../screens/Review.svelte';
   import Subagents from '../../tools/Subagents.svelte';
   import Files from '../../tools/Files.svelte';
+  import Gallery from '../../tools/Gallery.svelte';
   import Terminal from '../../tools/Terminal.svelte';
   import Chat from '../../tools/Chat.svelte';
   import Browser from '../../tools/Browser.svelte';
@@ -104,6 +105,7 @@
     {:else if app.panel.active === 'tests'}<Tests />
     {:else if app.panel.active === 'review'}<Review />
     {:else if app.panel.active === 'subagents'}<Subagents />
+    {:else if app.panel.active === 'gallery'}<Gallery />
     {:else if app.panel.active === 'files'}<Files />
     {:else if app.panel.active === 'chat'}<Chat />
     {:else if app.panel.active === 'browser'}<Browser />

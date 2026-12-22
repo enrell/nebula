@@ -40,13 +40,21 @@ export const MODE_INFO: ModeInfo[] = [
   {
     id: 'general', label: 'General', icon: 'chat', many: 'Conversations', one: 'conversation', agent: 'conversation',
     heading: 'What do you need?', placeholder: 'Ask, study, research, write or make something',
-    tools: ['files', 'browser', 'chat', 'subagents', 'terminal'], keys: ['agents', 'files', 'browser', 'chat', 'terminal'], panel: { open: false, tab: 'files' }, codeReview: false, board: false,
+    tools: ['gallery', 'files', 'browser', 'chat', 'subagents', 'terminal'], keys: ['agents', 'gallery', 'files', 'browser', 'chat'], panel: { open: false, tab: 'gallery' }, codeReview: false, board: false,
   },
   {
     id: 'games', label: 'Games', icon: 'game', many: 'Games', one: 'game', agent: 'agent',
     heading: 'What are we making?', placeholder: 'Describe a mechanic, a level, an asset or a bug',
-    tools: WORK, keys: ['agents', 'board', 'files', 'terminal', 'review'], panel: { open: true, tab: 'live' }, codeReview: true, board: true,
+    tools: ['live', 'review', 'gallery', ...WORK.slice(2)], keys: ['agents', 'board', 'files', 'terminal', 'review'], panel: { open: true, tab: 'live' }, codeReview: true, board: true,
   },
 ];
+
+/** what a conversation in General is for, said as it starts; the core tells its agent how (core/src/harness/modes.rs) */
+export const TEMPLATES = [
+  { id: 'study', label: 'Study', icon: 'book', placeholder: 'What do you want to learn?' },
+  { id: 'research', label: 'Research', icon: 'search', placeholder: 'What should be found out, with sources?' },
+  { id: 'write', label: 'Write', icon: 'pencil', placeholder: 'What should it say, and to whom?' },
+  { id: 'image', label: 'Make an image', icon: 'image', placeholder: 'What should it show?' },
+] as const;
 
 export const modeInfo = (id: WorkMode) => MODE_INFO.find((m) => m.id === id) ?? MODE_INFO[1];

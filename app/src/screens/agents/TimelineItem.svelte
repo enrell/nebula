@@ -8,6 +8,8 @@
   import AgentBadge from '../../components/AgentBadge.svelte';
   import { isSubagent, toolBase, toolLabel } from '../../lib/engine';
   import { app } from '../../lib/app.svelte';
+  import { mediaPaths } from '../../lib/media';
+  import Media from '../../components/media/Media.svelte';
 
   let { item, color, session = '' }: { item: Item; color: number; session?: string } = $props();
   let textEl: HTMLDivElement | undefined = $state();
@@ -64,6 +66,7 @@
       <div class="stream">{item.text}<span class="caret" aria-hidden="true"></span></div>
     {:else}
       <Markdown text={item.text ?? ''} bind:el={textEl} />
+      {#if session}<Media paths={mediaPaths(item.text ?? '')} {session} />{/if}
       {#if session && others.length && (item.text ?? '').trim()}
         <div class="fwd" role="group" aria-label="Send this answer to another agent">
           <span class="faint">Send to</span>

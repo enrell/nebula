@@ -1,6 +1,6 @@
 <script lang="ts">
   import { app } from '../../lib/app.svelte';
-  import { active, agentAt, stageWord } from '../../lib/board';
+  import { active, agentAt, kindOf, stageWord } from '../../lib/board';
   import { ago } from '../../lib/format';
   import type { Task } from '../../lib/types';
   import Icon from '../../components/Icon.svelte';
@@ -35,6 +35,7 @@
     <span class="doing" class:shine={planning}>{doing}</span>
   {/if}
   <span class="foot">
+    {#if task.kind}<span>{kindOf(task).label}</span>{/if}
     {#if task.stage === 'blocked' || (active(task.stage) && task.paused)}<span class="word">{stageWord(task)}</span>{/if}
     {#if task.stage === 'done'}<span class="ends"><Icon name={task.outcome === 'merged' ? 'check' : task.outcome === 'request' ? 'github' : 'branch'} size={11} /> {stageWord(task)}</span>{/if}
     {#if task.stage === 'draft' || task.stage === 'ready'}<span>{task.criteria.length ? `${task.criteria.length} ${task.criteria.length === 1 ? 'criterion' : 'criteria'}` : 'No criteria yet'}</span>{/if}

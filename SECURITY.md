@@ -49,7 +49,8 @@ and is not a vulnerability follows from that:
   a variable you did not confirm, is.
 - **Connectors** run or call MCP servers you add, with your account there.
   Each use asks first unless you turn that off.
-- **The board** runs commands: the checks and the setup you confirmed for a
+- **The board** runs commands: the checks, the setup and, when you press Play,
+  the command that opens it, all confirmed by you for a
   project, as you, in a task's worktree, on code an agent wrote. A way to
   make it run a command you did not confirm, or to merge, push or open a
   request without your click, is a vulnerability. Planners and reviewers are

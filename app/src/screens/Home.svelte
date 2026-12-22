@@ -5,6 +5,7 @@
   import { cubicOut } from 'svelte/easing';
   import { app } from '../lib/app.svelte';
   import { inTauri } from '../lib/api';
+  import { TEMPLATES } from '../lib/modes';
   import ModelPicker from './agents/ModelPicker.svelte';
   import { engineName } from '../lib/engine';
   import { ago } from '../lib/format';
@@ -16,6 +17,15 @@
   import FolderBrowser from '../components/FolderBrowser.svelte';
 
   let task = $state('');
+  // what a conversation in General is for
+  let template = $state('');
+  const chosen = $derived(app.mode === 'general' ? TEMPLATES.find((t) => t.id === template) : undefined);
+  function choose(id: string) {
+    template = template === id ? '' : id;
+    area?.focus();
+  }
+  // an image needs something that makes images
+  const generator = $derived((app.settings?.connectors ?? []).some((c) => c.modes.includes('general')));
   let area: HTMLTextAreaElement | undefined = $state();
   let menu = $state<'machine' | 'folder' | null>(null);
   let host = $state('');
@@ -50,9 +60,9 @@
       return;
     }
     busy = true;
-    const ok = await app.quickAgent(undefined, t);
+    const ok = await app.quickAgent(undefined, t, chosen?.id);
     busy = false;
-    if (ok) task = '';
+    if (ok) (task = ''), (template = '');
   }
   async function pickLocal() {
     menu = null;
@@ -99,7 +109,7 @@
     <form class="box" onsubmit={(e) => (e.preventDefault(), start())}>
       <label class="visually-hidden" for="home-task">The task</label>
       <!-- svelte-ignore a11y_autofocus -->
-      <textarea id="home-task" bind:this={area} bind:value={task} rows="2" placeholder={app.info.placeholder} autofocus onkeydown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), start())}></textarea>
+      <textarea id="home-task" bind:this={area} bind:value={task} rows="2" placeholder={chosen?.placeholder ?? app.info.placeholder} autofocus onkeydown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), start())}></textarea>
       <div class="row">
         <button type="button" class="opt" title="With a name, goal, model and skills (Ctrl+Shift+N)" onclick={() => (app.newAgent = true)} disabled={!app.ws}><Icon name="plus" size={14} /></button>
         <span class="grow"></span>
@@ -107,6 +117,17 @@
         <button class="send" type="submit" aria-label="Start" disabled={!task.trim() || busy}><Icon name="arrow" size={14} /></button>
       </div>
     </form>
+
+    {#if app.mode === 'general'}
+      <div class="templates" role="group" aria-label="What it is for">
+        {#each TEMPLATES as t (t.id)}
+          <button class:on={template === t.id} aria-pressed={template === t.id} onclick={() => choose(t.id)}><Icon name={t.icon} size={13} /> {t.label}</button>
+        {/each}
+      </div>
+      {#if chosen?.id === 'image' && !generator}
+        <p class="hint" in:fly={{ y: -4, duration: 160, easing: cubicOut }}>No image generator is connected, so it can only draw diagrams and simple illustrations. <button class="link" onclick={() => app.openSettings('connectors')}>Connect one</button></p>
+      {/if}
+    {/if}
 
     <div class="pickers">
       {#if inTauri()}
@@ -190,6 +211,41 @@
     background-size: cover;
     background-position: center;
     opacity: 0.35;
+  }
+  .templates {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+    margin-top: 12px;
+  }
+  .templates button {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 30px;
+    padding: 0 12px;
+    border: 1px solid var(--line-2);
+    border-radius: var(--radius);
+    background: transparent;
+    color: var(--text-2);
+    font-size: var(--text-sm);
+    transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease);
+  }
+  .templates button:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+  .templates button.on {
+    border-color: var(--text-3);
+    background: var(--bg-4);
+    color: var(--text);
+  }
+  .hint {
+    margin: 10px 0 0;
+    color: var(--text-3);
+    font-size: var(--text-sm);
+    text-align: center;
   }
   .home {
     position: relative;

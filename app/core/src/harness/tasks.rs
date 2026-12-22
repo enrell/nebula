@@ -29,8 +29,9 @@ pub(super) fn claude_limits(role: &str) -> (Vec<&'static str>, Vec<&'static str>
             }
             (allow, vec!["Edit", "Write", "NotebookEdit", "Bash(* --output*)", "Bash(* --ext-diff*)"])
         }
-        "" => (vec![], vec![]),
-        _ => (allow, CLAUDE_NEVER.to_vec()),
+        "implement" | "design" | "art" => (allow, CLAUDE_NEVER.to_vec()),
+        // an agent of the person's own
+        _ => (vec![], vec![]),
     }
 }
 
@@ -47,8 +48,8 @@ fn opencode_rules(role: &str) -> Value {
             // reading commands that write: the last rule that matches holds
             rules.extend(["*>*", "*--output*", "*--ext-diff*"].iter().map(|c| rule("shell", c, "deny")));
         }
-        "" => {}
-        _ => rules.extend(SHELL_NEVER.iter().map(|c| rule("shell", c, "deny"))),
+        "implement" | "design" | "art" => rules.extend(SHELL_NEVER.iter().map(|c| rule("shell", c, "deny"))),
+        _ => {}
     }
     json!(rules)
 }
@@ -56,6 +57,10 @@ fn opencode_rules(role: &str) -> Value {
 const PLANNER: &str = "You plan this task with the user, in nebula's task board; another agent will implement it. Read the code first: find where the change goes, what already exists to reuse, what could break, and how the project checks itself. Ask the user only what the code does not answer and changes the plan. Then write the card with nebula_task: a short title, the goal, a plan another agent can follow without this conversation (the files and functions it touches, the decisions and their reasons), acceptance criteria that someone can check one by one, the files, the risks. Keep it one change that can be reviewed at once: when it is larger, say so and write a card for each part. Update the card with nebula_task whenever the conversation changes it. You change no file and start nothing: the user approves the card.";
 
 const IMPLEMENTER: &str = "You implement one task of nebula's board, in a git worktree of your own: a full copy of the project on the task's branch. Work only inside this folder. Read the project's own instructions before you change anything, follow the plan, and keep the change to what the task asks; where the plan is wrong, do what meets the goal and say so in your report. Write or update the tests the criteria need, and run what you can of the project's checks before you finish. Do not commit, push, switch branches or open a pull request: nebula commits your work. When everything is done, call nebula_report, then end your turn: nebula runs the checks and another agent reviews. If you cannot go on without the user, ask them and end your turn.";
+
+const DESIGNER: &str = "You design one part of a game, a task of nebula's board, in a git worktree of your own: a full copy of the project on the task's branch. Work only inside this folder. Read the project's own instructions and design notes first, then play what is there through its files: scenes, resources, tables, scripts. What you make are levels, rules, numbers, encounters and texts, as the project keeps them (scenes, resources, data files), not notes about them; write code only where the design needs it. Respect what already gives the game its feel, make every choice the player has matter, and keep difficulty honest: hard because of what it asks, never because of what it hides. Leave the game running. Write the reasons for the numbers in the project's design notes, when it has them. Do not commit, push, switch branches or open a pull request: nebula commits your work. When everything is done, call nebula_report, then end your turn: nebula opens the game, captures its screen, and another agent reviews. If you cannot go on without the user, ask them and end your turn.";
+
+const ARTIST: &str = "You make the art and the sound of one task of nebula's board, in a git worktree of your own: a full copy of the project on the task's branch. Work only inside this folder. Look at the art that is there before you make any: palette, scale, line, light, format, resolution, naming; what you add has to look as if the same hand made it. Make assets with your connected generators, or draw them (SVG, scripts that write images, procedural materials and sounds) when that serves the task. Anything that costs money: say what and how much, and end your turn to wait for the user's yes, unless the task already says it. Put the files where the project keeps them, import them, use them in the scene the task names, and check that the game still runs. Keep a line for each generated file (tool, prompt, licence) in the project's credits, or in CREDITS.md. Do not commit, push, switch branches or open a pull request: nebula commits your work. When everything is done, call nebula_report, then end your turn: nebula opens the game, captures its screen, and another agent reviews.";
 
 const REVIEWER: &str = "You review one task of nebula's board that another agent implemented. You did not write it and you cannot change it: read the change and the code around it, and decide whether it can go to the user. Check each acceptance criterion against the code, not against the report. Look for what is wrong, missing or risky: behaviour that breaks, cases not handled, tests that do not test, things the task did not ask for. A finding is `must` when the change cannot go in without it, `should` when it is worth fixing now, `nit` when it is taste. Approve when every criterion is met and there is no `must`. Give your verdict with nebula_review, once, then end your turn. Your shell only reads (git log, diff and show, ls, cat, rg, grep) and refuses redirections. Nobody answers questions here.";
 
@@ -85,7 +90,7 @@ impl Project {
 
     pub(super) fn board_view(&self) -> Value {
         let b = self.0.board.lock();
-        json!({"config": b.config, "tasks": b.tasks})
+        json!({"config": b.config, "tasks": b.tasks, "playing": self.0.playing.lock().keys().collect::<Vec<_>>()})
     }
 
     pub(super) fn board_counts(&self) -> Value {
@@ -119,6 +124,9 @@ impl Project {
 
     pub(super) fn stop_steps(&self) {
         for (_, (_, tx)) in self.0.steps.lock().drain() {
+            let _ = tx.send(true);
+        }
+        for (_, tx) in self.0.playing.lock().drain() {
             let _ = tx.send(true);
         }
     }
@@ -270,7 +278,7 @@ impl Project {
         let session = if known {
             t.implementer.clone()
         } else {
-            let role = if t.kind == "art" { "art" } else { "implement" };
+            let role = if t.kind.is_empty() { "implement" } else { t.kind.as_str() };
             self.hire(&t, role, &format!("{} · {}", t.number, t.title)).await?
         };
         if !self.is_step(n, id) {
@@ -321,7 +329,9 @@ impl Project {
     fn role(&self, t: &Task, role: &str) -> Role {
         let mode = self.mode();
         let roles = &self.0.sh.settings.lock().board.roles;
-        t.roles.get(role).or_else(|| roles.get(&format!("{mode}.{role}"))).or_else(|| roles.get(role)).cloned().unwrap_or_default()
+        let of = |r: &str| t.roles.get(r).or_else(|| roles.get(&format!("{mode}.{r}"))).or_else(|| roles.get(r)).filter(|r| !r.model.is_empty());
+        // who makes the levels or the art, when nobody was chosen for it, is who writes the code
+        of(role).or_else(|| if matches!(role, "design" | "art") { of("implement") } else { None }).cloned().unwrap_or_default()
     }
 
     /// An agent's instructions for its role
@@ -329,7 +339,9 @@ impl Project {
         match role {
             "plan" => PLANNER,
             "review" => REVIEWER,
-            _ => IMPLEMENTER,
+            "design" => DESIGNER,
+            "art" => ARTIST,
+            _ => modes::template_text(role).unwrap_or(IMPLEMENTER),
         }
     }
 
@@ -421,7 +433,15 @@ impl Project {
                 t.doing = format!("Running {}: {}", g.name.to_lowercase(), g.command);
                 Ok(())
             })?;
-            let (run, full) = gates::run(g, &dir, gates::LIMIT, stop.clone()).await;
+            let (mut run, full) = if g.command.contains(gates::SHOTS) {
+                let at = self.0.dir.join(format!(".nebula/app/checks/{n}/shots/{}", slug(&g.name)));
+                gates::capture(g, &dir, &at, gates::LIMIT, stop.clone()).await
+            } else {
+                gates::run(g, &dir, gates::LIMIT, stop.clone()).await
+            };
+            for f in &mut run.shots {
+                *f = Path::new(f.as_str()).strip_prefix(&self.0.dir).map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| f.clone());
+            }
             if !self.is_step(n, id) {
                 return Ok(());
             }
@@ -493,12 +513,78 @@ impl Project {
         })?;
         let checks = if t.runs.is_empty() { "The project has no automatic checks here: read with more care.".to_string() } else { format!("These checks passed on it: {}.", t.runs.iter().map(|r| format!("`{}`", r.command)).collect::<Vec<_>>().join(", ")) };
         let report = if t.report.is_empty() { String::new() } else { format!("\n\n## What its implementer says\n{}", t.report) };
+        // what a check captured, for a reviewer that can see
+        let shots: Vec<String> = t.runs.iter().flat_map(|r| r.shots.iter()).filter(|f| crate::media::kind(Path::new(f)).is_some_and(|k| k.0 == "image")).cloned().collect();
+        let mut files = vec![];
+        if !shots.is_empty() && self.sees(&session) {
+            files = shots.iter().filter_map(|f| Some(json!({"name": Path::new(f).file_name()?.to_string_lossy(), "data": crate::media::data_url(&self.0.dir.join(f)).ok()?}))).collect();
+        }
+        let screens = match (shots.len(), files.len()) {
+            (0, _) => String::new(),
+            (n, 0) => format!("\n\nThe checks captured {n} images of it running, which your model cannot see: say in your summary that nobody looked at them yet."),
+            (_, n) => format!("\n\nWith this message come {n} images, in order, that the checks captured of it running. Judge what they show as you judge the code: whether it draws what the task asks, what is broken, cut, unreadable, empty or out of place, and what does not match the rest."),
+        };
         let text = format!(
-            "{}{report}\n\n## The change\nYou are in its worktree. Read it with `git diff {}...HEAD` (add `--stat` first when it is large). {checks}\n\nGive your verdict with nebula_review: one entry in `criteria` for each acceptance criterion, in order.",
+            "{}{report}{screens}\n\n## The change\nYou are in its worktree. Read it with `git diff {}...HEAD` (add `--stat` first when it is large). {checks}\n\nGive your verdict with nebula_review: one entry in `criteria` for each acceptance criterion, in order.",
             t.brief(),
             t.base
         );
-        self.prompt(&json!({"session": session, "text": text})).await.map(|_| ())
+        self.prompt(&json!({"session": session, "text": text, "files": files})).await.map(|_| ())
+    }
+
+    /// Whether an agent's model takes images
+    fn sees(&self, session: &str) -> bool {
+        if claude::is(session) {
+            return true;
+        }
+        self.with_ws(|ws| {
+            let m = ws.sessions.get(session).and_then(|s| s.get("model").filter(|m| !m.is_null())).cloned().unwrap_or_else(|| ws.default_model.clone());
+            let id = m.get("id").or_else(|| m.get("modelID")).cloned().unwrap_or_default();
+            let found = ws.models.iter().find(|x| x["id"] == id && x["providerID"] == m["providerID"]);
+            Ok(found.and_then(|x| x.pointer("/capabilities/input").and_then(Value::as_array)).is_some_and(|i| i.iter().any(|x| x == "image")))
+        })
+        .unwrap_or(false)
+    }
+
+    /// Where a task's files are: its worktree, or the project once that is gone
+    pub(super) fn task_root(&self, n: u32) -> Result<PathBuf> {
+        let t = self.task(n)?;
+        let tree = PathBuf::from(&t.worktree);
+        Ok(if t.worktree.is_empty() || !tree.exists() { self.0.dir.clone() } else { tree })
+    }
+
+    /// Opens what a task made (0: the project as it is) for the person to try, until they close it or say Stop
+    fn play(&self, n: u32) -> Result<()> {
+        let command = self.0.board.lock().config.play.trim().to_string();
+        if command.is_empty() {
+            bail!("say in Checks and roles how to open it");
+        }
+        let dir = if n == 0 { self.0.dir.clone() } else { Self::task_dir(&self.task(n)?) };
+        if !dir.exists() {
+            bail!("task {n} has no worktree any more");
+        }
+        let (tx, stop) = watch::channel(false);
+        {
+            let mut p = self.0.playing.lock();
+            if p.contains_key(&n) {
+                bail!("it is open already");
+            }
+            p.insert(n, tx);
+        }
+        self.emit_board();
+        let me = self.clone();
+        tokio::spawn(async move {
+            let gate = gates::Gate { name: "Play".into(), command };
+            let (run, full) = gates::run_with(&gate, &dir, Duration::from_secs(24 * 3600), stop, &[], false).await;
+            me.0.playing.lock().remove(&n);
+            me.keep_output(n, "Play", &full);
+            if run.state == "failed" {
+                let last = run.output.lines().rev().find(|l| !l.trim().is_empty() && !l.starts_with('(')).unwrap_or(&run.output).to_string();
+                me.toast("error", format!("It ended with an error: {last}"));
+            }
+            me.emit_board();
+        });
+        Ok(())
     }
 
     /// The reviewer's turn ended
@@ -893,6 +979,13 @@ impl Project {
                 self.bring_base(&t).await?;
                 Ok(json!(true))
             }
+            "board.play" => {
+                let playing = self.0.playing.lock().get(&n).map(|tx| tx.send(true));
+                if playing.is_none() {
+                    self.play(n)?;
+                }
+                Ok(json!(playing.is_none()))
+            }
             "board.diff" => {
                 let t = self.task(n)?;
                 if t.worktree.is_empty() || !Path::new(&t.worktree).exists() {
@@ -1049,7 +1142,7 @@ fn fill(t: &mut Task, p: &Value) {
         t.risks = v;
     }
     if let Some(v) = s("kind", 20) {
-        t.kind = v;
+        t.kind = if matches!(v.as_str(), "design" | "art") { v } else { String::new() };
     }
     if let Some(v) = list("criteria") {
         t.criteria = v;

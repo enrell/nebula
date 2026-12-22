@@ -3,6 +3,7 @@
 // diff of what an agent changed, skills, models, and generate. Like a real agent it calls nebula's MCP tools (the URL
 // nebula gives it) to post live entries and catalog entries.
 //   bun tests/fake-opencode.ts --port 4999 [--speed 1] [--password pw]
+import { model, picture, sound } from './make-media';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -371,7 +372,13 @@ async function runRole(s: Session, text: string) {
   await sleep(200);
   emit('session.step.first-token', { sessionID: sid, assistantMessageID: msg });
   const file = join(s.directory, 'src/parse.js');
-  if (/You plan this task/.test(role)) {
+  if (/make the art and the sound/.test(role)) {
+    await tool('bash', { command: 'python tools/draw_hills.py' }, 'art/hills.png', 700);
+    mkdirSync(join(s.directory, 'art'), { recursive: true });
+    writeFileSync(join(s.directory, 'art/hills.png'), picture(0.8));
+    await mcp(sid, 'nebula_report', { summary: 'The hills of the first level, drawn in the palette the title screen has.', verify: 'Open the game: they are behind the figure.', commit: 'Hills for the first level' });
+    await say('The hills are in `art/hills.png` and behind the first level.');
+  } else if (/You plan this task/.test(role)) {
     await tool('read', { filePath: 'src/parse.js' }, PARSER(''));
     await say('`list()` in `src/parse.js` reads an item after every comma, so a comma before the bracket makes it look for one that is not there. Nothing else calls it.');
     await mcp(sid, 'nebula_task', CARD);
@@ -380,7 +387,7 @@ async function runRole(s: Session, text: string) {
     await tool('bash', { command: 'git diff main...HEAD' }, 'diff --git a/src/parse.js b/src/parse.js', 900);
     // what a reviewer writes must not stay
     writeFileSync(join(s.directory, 'left-by-reviewer.txt'), 'x');
-    const code = readFileSync(file, 'utf8');
+    const code = existsSync(file) ? readFileSync(file, 'utf8') : '';
     if (goal.includes('silent') && s.turns === 1) await say('It looks fine to me.');
     else {
       const count = Number(/## Acceptance criteria\n((?:\d+\. .*\n?)+)/.exec(s.messages.map((x) => x.text).join('\n'))?.[1].trim().split('\n').length ?? 0);
@@ -419,8 +426,34 @@ async function runRole(s: Session, text: string) {
   return finish(s, msg, content, started, s.interrupted);
 }
 
+/** an agent that makes things: files in its folder, named in its answer */
+async function runMaker(s: Session) {
+  s.running = true;
+  s.interrupted = false;
+  s.turns++;
+  const sid = s.id;
+  const msg = id('msg');
+  const started = now();
+  emit('session.execution.started', { sessionID: sid });
+  emit('session.step.started', { sessionID: sid, assistantMessageID: msg, agent: 'build', model: s.model ?? models[0] });
+  await sleep(300);
+  mkdirSync(join(s.directory, 'dusk'), { recursive: true });
+  writeFileSync(join(s.directory, 'dusk/hills.png'), picture());
+  writeFileSync(join(s.directory, 'dusk/note.wav'), sound());
+  writeFileSync(join(s.directory, 'dusk/gem.glb'), model());
+  const words = 'The scene is in `dusk/hills.png`: three rows of hills, the sun low on the right.\n\nThe note is in `dusk/note.wav`, and the gem the figure looks for is in [dusk/gem.glb](dusk/gem.glb).';
+  emit('session.text.started', { sessionID: sid, assistantMessageID: msg, ordinal: 0 });
+  for (const w of words.match(/.{1,14}/gs) ?? []) {
+    emit('session.text.delta', { sessionID: sid, assistantMessageID: msg, ordinal: 0, delta: w });
+    await sleep(30);
+  }
+  emit('session.text.ended', { sessionID: sid, assistantMessageID: msg, ordinal: 0, text: words });
+  return finish(s, msg, [{ type: 'text', text: words }], started, s.interrupted);
+}
+
 async function run(s: Session, text: string) {
-  if (s.instructions['nebula-role'] && !s.parentID) return runRole(s, text);
+  if (/You (plan|review) (this|one) task|nebula's board/.test(s.instructions['nebula-role'] ?? '') && !s.parentID) return runRole(s, text);
+  if (/hills at dusk/i.test(text) && !s.parentID) return runMaker(s);
   if (/subagents?/i.test(text) && !s.parentID) return runSubagents(s);
   if (/in the background/i.test(text) && !s.parentID) runInBackground(s, text);
   s.running = true;
@@ -712,7 +745,7 @@ Bun.serve({
         s.title = body.title ?? s.title;
         if (typeof body.archived === 'boolean') s.archived = body.archived;
       }
-      return json({ data: { id: s.id, title: s.title, parentID: s.parentID, model: s.model, metadata: s.metadata, permissions: s.rules, location: { directory: s.directory } } });
+      return json({ data: { id: s.id, title: s.title, parentID: s.parentID, model: s.model, metadata: s.metadata, permissions: s.rules, instructions: s.instructions, location: { directory: s.directory } } });
     }
     if ((m = p.match(/^\/api\/session\/([^/]+)\/(message|inbox|prompt|synthetic|interrupt|model|generate|diff)$/))) {
       const s = sessions.get(m[1]);

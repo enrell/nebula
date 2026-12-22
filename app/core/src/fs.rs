@@ -172,12 +172,10 @@ pub fn read(root: &std::path::Path, path: &str) -> Result<Value> {
     }))
 }
 
-/// Files of the workspace whose path holds the query's letters in order (a fuzzy match), best first
-pub fn find(root: &std::path::Path, query: &str, limit: usize) -> Result<Value> {
-    let root = root.canonicalize()?;
-    let q: Vec<char> = query.to_lowercase().chars().filter(|c| !c.is_whitespace()).collect();
+/// The files of a folder and of those in it, without what SKIP names; at most 50 000
+pub fn walk(root: &std::path::Path) -> Vec<PathBuf> {
     let mut all = vec![];
-    let mut stack = vec![root.clone()];
+    let mut stack = vec![root.to_path_buf()];
     while let Some(d) = stack.pop() {
         let Ok(rd) = std::fs::read_dir(&d) else { continue };
         for e in rd.flatten() {
@@ -188,13 +186,21 @@ pub fn find(root: &std::path::Path, query: &str, limit: usize) -> Result<Value> 
                     stack.push(e.path());
                 }
             } else if ft.is_file() {
-                all.push(e.path().strip_prefix(&root).unwrap_or(&e.path()).to_string_lossy().replace('\\', "/"));
+                all.push(e.path());
             }
             if all.len() >= 50_000 {
-                break;
+                return all;
             }
         }
     }
+    all
+}
+
+/// Files of the workspace whose path holds the query's letters in order (a fuzzy match), best first
+pub fn find(root: &std::path::Path, query: &str, limit: usize) -> Result<Value> {
+    let root = root.canonicalize()?;
+    let q: Vec<char> = query.to_lowercase().chars().filter(|c| !c.is_whitespace()).collect();
+    let all: Vec<String> = walk(&root).iter().map(|p| p.strip_prefix(&root).unwrap_or(p).to_string_lossy().replace('\\', "/")).collect();
     let mut scored: Vec<(i64, String)> = all.into_iter().filter_map(|p| score(&p, &q).map(|s| (s, p))).collect();
     scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.len().cmp(&b.1.len())));
     Ok(json!({ "files": scored.into_iter().take(limit).map(|(_, p)| p).collect::<Vec<_>>() }))

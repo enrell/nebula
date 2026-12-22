@@ -5,7 +5,7 @@
   import { crossfade, fade, fly, slide } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import { app } from '../lib/app.svelte';
-  import { COLUMNS, inColumn } from '../lib/board';
+  import { COLUMNS, inColumn, KINDS } from '../lib/board';
   import Button from '../components/Button.svelte';
   import Icon from '../components/Icon.svelte';
   import BoardSetup from './board/BoardSetup.svelte';
@@ -35,6 +35,7 @@
   }
 
   let text = $state('');
+  let kind = $state('');
   let busy = $state(false);
   let box: HTMLTextAreaElement | undefined = $state();
   $effect(() => {
@@ -47,7 +48,7 @@
     const what = text.trim();
     if (!what || busy) return;
     busy = true;
-    const r = await app.run<{ number: number }>('board.create', { text: what, plan });
+    const r = await app.run<{ number: number }>('board.create', { text: what, plan, kind: app.mode === 'games' ? kind : '' });
     busy = false;
     if (!r) return;
     text = '';
@@ -84,6 +85,7 @@
       <h1>Board</h1>
       {#if repo}<span class="base mono" title="Tasks start from this branch, and are merged into it when you say so"><Icon name="branch" size={12} /> {board.config.base || repo.branch || 'no branch checked out'}</span>{/if}
       <span class="grow"></span>
+      {#if board.config.play && !app.remote}<Button size="sm" variant="ghost" icon={board.playing.includes(0) ? 'stop' : 'play'} title={board.config.play} onclick={() => app.run('board.play', { number: 0 })}>{board.playing.includes(0) ? 'Close it' : app.mode === 'games' ? 'Play' : 'Open it'}</Button>{/if}
       <Button size="sm" variant="ghost" icon="settings" onclick={() => (setup = true)}>{board.config.confirmed ? (board.config.gates.length ? `Checks: ${board.config.gates.map((g) => g.name).join(', ')}` : 'No checks') : 'Checks and roles'}</Button>
     </header>
 
@@ -112,6 +114,11 @@
                   aria-label="New task"
                   onkeydown={(e) => e.key === 'Enter' && !e.shiftKey && !e.isComposing && (e.preventDefault(), add(true))}
                 ></textarea>
+                {#if text.trim() && app.mode === 'games'}
+                  <div class="kinds" role="radiogroup" aria-label="What it is" transition:slide={{ duration: 140 }}>
+                    {#each KINDS as k (k.id)}<button type="button" role="radio" aria-checked={kind === k.id} class:on={kind === k.id} onclick={() => (kind = k.id)}>{k.label}</button>{/each}
+                  </div>
+                {/if}
                 {#if text.trim()}
                   <div class="how" transition:slide={{ duration: 140 }}>
                     <Button size="sm" variant="primary" type="submit" disabled={busy} title="An agent reads the code and writes the card with you (Enter)">Plan it</Button>
@@ -134,6 +141,28 @@
 <BoardSetup bind:open={setup} onsaved={saved} />
 
 <style>
+  .kinds {
+    display: flex;
+    gap: 2px;
+    margin-bottom: 6px;
+  }
+  .kinds button {
+    height: 22px;
+    padding: 0 7px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-3);
+    font-size: var(--text-xs);
+    white-space: nowrap;
+  }
+  .kinds button:hover {
+    color: var(--text);
+  }
+  .kinds button.on {
+    background: var(--bg-4);
+    color: var(--text);
+  }
   .board {
     display: flex;
     flex-direction: column;

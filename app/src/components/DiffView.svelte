@@ -1,8 +1,12 @@
 <script lang="ts">
   // One file's changes, line by line or side by side (Appearance > Diff view); `onask`: what a hunk's button does with it
   import { app } from '../lib/app.svelte';
+  import { kindOf } from '../lib/media';
   import Icon from './Icon.svelte';
-  let { file, patch, onask, asklabel = 'Ask about this' }: { file: string; patch: string; onask?: (hunk: string) => void; asklabel?: string } = $props();
+  import Media from './media/Media.svelte';
+  let { file, patch, onask, asklabel = 'Ask about this', session, task, rev }: { file: string; patch: string; onask?: (hunk: string) => void; asklabel?: string; session?: string; task?: number; rev?: number | string } = $props();
+  // an image or a model it changed is seen, not read
+  let seen = $state(0);
 
   interface Line {
     kind: 'add' | 'del' | 'ctx' | 'hunk' | 'meta';
@@ -79,6 +83,7 @@
 </script>
 
 <div class="code scroll selectable" role="table" aria-label="Changes to {file}">
+  {#if kindOf(file)}<div class="look"><Media paths={[file]} {session} {task} {rev} onfound={(n) => (seen = n)} /></div>{/if}
   {#if split}
     {#each rows as r (r.i)}
       {#if r.full}
@@ -101,7 +106,7 @@
       </div>
     {/each}
   {/if}
-  {#if !lines.length}<p class="faint empty">No textual changes (a binary file, or only its name or mode changed).</p>{/if}
+  {#if !lines.length && !seen}<p class="faint empty">No textual changes (a binary file, or only its name or mode changed).</p>{/if}
 </div>
 
 <style>
@@ -206,6 +211,10 @@
   }
   .k-meta {
     color: var(--text-3);
+  }
+  .look {
+    padding: 4px 16px;
+    font-family: var(--font-ui);
   }
   .empty {
     padding: 12px 16px;

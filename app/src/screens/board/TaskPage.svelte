@@ -5,13 +5,14 @@
   import { fade, fly, slide } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import { app } from '../../lib/app.svelte';
-  import { active, agentAt, stageWord } from '../../lib/board';
+  import { active, agentAt, KINDS, kindOf, stageWord } from '../../lib/board';
   import { ago, duration } from '../../lib/format';
   import type { DiffFile, Role, Task } from '../../lib/types';
   import Button from '../../components/Button.svelte';
   import Dialog from '../../components/Dialog.svelte';
   import DiffView from '../../components/DiffView.svelte';
   import Icon from '../../components/Icon.svelte';
+  import Media from '../../components/media/Media.svelte';
   import Markdown from '../../components/Markdown.svelte';
   import RolePicker from './RolePicker.svelte';
   import Steps from './Steps.svelte';
@@ -118,13 +119,19 @@
     if (await act('board.discard')) app.boardTask = null;
   }
 
-  const ROLES = [
+  const ROLES = $derived([
     ['plan', 'Plan', () => task.planner],
-    ['implement', 'Implement', () => task.implementer],
+    [kindOf(task).role, task.kind ? kindOf(task).label : 'Implement', () => task.implementer],
     ['review', 'Review', () => task.reviewer],
-  ] as const;
+  ] as [string, string, () => string][]);
+  const shots = $derived(task.runs.filter((r) => r.shots?.length));
+  const play = $derived(app.ws?.board.config.play && !app.remote ? app.ws.board.config.play : '');
+  const playing = $derived(!!app.ws?.board.playing.includes(n));
   const who = (id: string) => {
-    const r = task.roles[id]?.model ? task.roles[id] : app.settings?.board.roles[id];
+    // as the core chooses it: this task's own, this kind of work's, everyone's; levels and art fall back to who codes
+    const all = app.settings?.board.roles ?? {};
+    const of = (x: string) => [task.roles[x], all[`${app.mode}.${x}`], all[x]].find((r) => r?.model);
+    const r = of(id) ?? (id === 'design' || id === 'art' ? of('implement') : undefined);
     const m = app.ws?.models.find((x) => `${x.providerID}/${x.id}` === r?.model);
     return r?.model ? `${m?.name ?? r.model}${r.variant ? `, ${r.variant}` : ''}` : 'The default model';
   };
@@ -174,7 +181,7 @@
   {#if files.length}
     <div class="tabs" role="tablist">
       <button role="tab" aria-selected={tab === 'task'} class:on={tab === 'task'} onclick={() => (tab = 'task')}>Task</button>
-      <button role="tab" aria-selected={tab === 'changes'} class:on={tab === 'changes'} onclick={() => (tab = 'changes')}>Changes <span class="faint">{files.length} file{files.length === 1 ? '' : 's'}</span> <span class="plus">+{added}</span> <span class="minus">−{removed}</span></button>
+      <button role="tab" aria-selected={tab === 'changes'} class:on={tab === 'changes'} onclick={() => (tab = 'changes')}>Changes <span class="faint">{files.length} file{files.length === 1 ? '' : 's'}</span>{#if added || removed} <span class="plus">+{added}</span> <span class="minus">−{removed}</span>{/if}</button>
     </div>
   {/if}
 
@@ -182,11 +189,11 @@
     <div class="diffs">
       <ul class="files scroll" aria-label="Changed files">
         {#each files as f (f.file)}
-          <li><button class:on={f.file === file} aria-current={f.file === file ? 'true' : undefined} onclick={() => (file = f.file)} title={f.file}><span class="fname ellipsis">{f.file.split('/').pop()}</span><span class="fdir ellipsis faint">{f.file.split('/').slice(0, -1).join('/')}</span><span class="mono count"><span class="plus">+{f.additions}</span> <span class="minus">−{f.deletions}</span></span></button></li>
+          <li><button class:on={f.file === file} aria-current={f.file === file ? 'true' : undefined} onclick={() => (file = f.file)} title={f.file}><span class="fname ellipsis">{f.file.split('/').pop()}</span><span class="fdir ellipsis faint">{f.file.split('/').slice(0, -1).join('/')}</span>{#if f.additions || f.deletions}<span class="mono count"><span class="plus">+{f.additions}</span> <span class="minus">−{f.deletions}</span></span>{/if}</button></li>
         {/each}
       </ul>
       <div class="diff-pane">
-        {#if shown}{#key shown.file}<DiffView file={shown.file} patch={shown.patch} asklabel="Ask for a change here" onask={mine || sent ? quote : undefined} />{/key}{/if}
+        {#if shown}{#key shown.file}<DiffView file={shown.file} patch={shown.patch} task={n} rev={task.round} asklabel="Ask for a change here" onask={mine || sent ? quote : undefined} />{/key}{/if}
       </div>
     </div>
   {:else}
@@ -194,6 +201,9 @@
       <div class="words">
         {#if editable}
           <label class="f"><span>Title</span><input value={task.title} onchange={(e) => put({ title: e.currentTarget.value })} placeholder="What it is, in a few words" /></label>
+          {#if app.mode === 'games'}
+            <label class="f"><span>What it is</span><select value={task.kind} onchange={(e) => put({ kind: e.currentTarget.value })}>{#each KINDS as k (k.id)}<option value={k.id}>{k.label}</option>{/each}</select></label>
+          {/if}
           <label class="f"><span>Goal</span><textarea rows="3" value={task.goal} onchange={(e) => put({ goal: e.currentTarget.value })} placeholder="What should be true when it is done, and why"></textarea></label>
           <label class="f"><span>Done when <em>one per line; the reviewer answers each</em></span><textarea rows="4" value={task.criteria.join('\n')} onchange={(e) => put({ criteria: lines(e.currentTarget.value) })} placeholder={'Empty input shows the message\nThe old format still opens'}></textarea></label>
           <label class="f"><span>Plan <em>Markdown</em></span><textarea class="plan" rows="8" value={task.plan} onchange={(e) => put({ plan: e.currentTarget.value })} placeholder="How to do it, step by step. An agent can write it with you."></textarea></label>
@@ -216,6 +226,12 @@
               {#if task.verify}<h3>How to see it</h3><Markdown text={task.verify} />{/if}
             </section>
           {/if}
+          {#each shots as r (r.name)}
+            <section in:fly={{ y: 6, duration: 200, easing: cubicOut }}>
+              <h2>{r.name}</h2>
+              <div class="shots"><Media paths={r.shots} rev={r.ms} /></div>
+            </section>
+          {/each}
           {#if task.verdict}
             {@const v = task.verdict}
             <section in:fly={{ y: 6, duration: 200, easing: cubicOut }}>
@@ -288,7 +304,7 @@
               <div class="whoset"><span>{name}</span><RolePicker label="{name.toLowerCase()} task {n}" value={task.roles[id]} fallback="As in the board" onchange={(r) => role(id, r)} /></div>
             {:else if !editable || task.planner}
               {@const a = agents.find((x) => x.session === session())}
-              <button class="agent" disabled={!session()} onclick={() => app.openTaskAgent(n, id)} title={session() ? 'Open its conversation' : 'Not started yet'}>
+              <button class="agent" disabled={!session()} onclick={() => app.openTaskAgent(n, id === 'plan' || id === 'review' ? id : 'implement')} title={session() ? 'Open its conversation' : 'Not started yet'}>
                 <span class="aname">{name}</span>
                 <span class="amodel ellipsis faint">{who(id)}</span>
                 {#if a?.activity.state === 'working'}<span class="spin"></span>{:else if a?.activity.state === 'waiting'}<span class="needs">Needs you</span>{:else if session()}<Icon name="chevron-right" size={12} />{/if}
@@ -334,8 +350,10 @@
           onkeydown={(e) => e.key === 'Enter' && !e.shiftKey && !e.isComposing && (e.preventDefault(), ask())}
         ></textarea>
         {#if changes.trim() || task.stage === 'blocked' || sent}
+          {#if play && !sent}{@render opens()}{/if}
           <Button type="submit" variant={sent ? 'quiet' : 'primary'} disabled={busy || (!changes.trim() && task.stage !== 'blocked')}>{changes.trim() ? 'Send it back' : task.stage === 'blocked' ? 'Try again' : 'Send it back'}</Button>
         {:else}
+          {#if play}{@render opens()}{/if}
           <Button variant="ghost" disabled={busy} title="The branch {task.branch} stays; you merge it when you want" onclick={() => end('keep')}>Keep the branch</Button>
           <Button icon="github" disabled={busy} title="Pushes the branch and opens a request" onclick={() => ends('request')}>Open a PR</Button>
           <Button variant="cta" disabled={busy || loading} onclick={() => ends('merge')}>Merge into {task.base}</Button>
@@ -344,6 +362,10 @@
     </footer>
   {/if}
 </div>
+
+{#snippet opens()}
+  <Button icon={playing ? 'stop' : 'play'} title="Runs {play} on this task's own copy" onclick={() => app.run('board.play', { number: n })}>{playing ? 'Close it' : app.mode === 'games' ? 'Play' : 'Open it'}</Button>
+{/snippet}
 
 <Dialog bind:open={finishing} title={finish === 'merge' ? `Merge into ${task.base}` : 'Open a pull request'} width={560}>
   <p class="dtext">{finish === 'merge' ? `One commit on ${task.base}, on this machine: nothing is pushed.` : `Pushes ${task.branch} to the remote and opens a request against ${task.base}. Others can see it.`}</p>
@@ -363,6 +385,9 @@
 </Dialog>
 
 <style>
+  .shots :global(img) {
+    max-height: 124px;
+  }
   .page {
     display: flex;
     flex-direction: column;

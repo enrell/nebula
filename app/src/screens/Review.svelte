@@ -101,6 +101,7 @@
       <DiffView
         file={sel.f.file}
         patch={sel.f.patch}
+        session={sel.session}
         asklabel="Ask {selAgent?.letter} about this"
         onask={(hunk) => void app.ask(sel.session, `About this part of your change to ${sel.f.file}:\n\`\`\`diff\n${hunk}\n\`\`\`\n`)}
       />
