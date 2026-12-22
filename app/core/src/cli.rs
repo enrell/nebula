@@ -10,7 +10,6 @@ pub struct Output {
     pub stderr: String,
 }
 
-/// Runs `program args` in `dir` for at most `secs` seconds
 /// It runs, and took longer than it was given
 #[derive(Debug)]
 pub struct Late(String);
@@ -21,6 +20,7 @@ impl std::fmt::Display for Late {
 }
 impl std::error::Error for Late {}
 
+/// Runs `program args` in `dir` for at most `secs` seconds
 pub async fn run(program: &str, args: &[&str], dir: Option<&Path>, secs: u64) -> Result<Output> {
     let mut c = tokio::process::Command::new(program);
     c.args(args).stdin(std::process::Stdio::null()).kill_on_drop(true);

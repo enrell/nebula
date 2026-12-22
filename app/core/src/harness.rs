@@ -1607,14 +1607,16 @@ impl Project {
         };
         // glab asks each of its servers, one after the other
         let (gh, glab, ssh) = tokio::join!(ask("gh", &["auth", "status"], 15), ask("glab", &["auth", "status"], 30), ask("ssh", &["-V"], 5));
-        let opencode = crate::opencode::resolve_program("opencode");
+        // the one chosen in Settings: another command, or a server that runs already
+        let launch = self.0.sh.settings.lock().opencode.clone();
+        let (there, ok, detail) = if only.is_empty() || only == "opencode" { launch.found().await } else { Default::default() };
         let claude = self.0.sh.claude_state.lock().view();
         let mut all = json!({
             "gh": gh,
             "glab": glab,
             "ssh": ssh,
             "claude": {"installed": claude["status"] != "failed", "ok": claude["status"] == "ready", "detail": claude["error"].as_str().or(claude["plan"].as_str()).unwrap_or_default()},
-            "opencode": {"installed": opencode.is_absolute() && opencode.is_file(), "ok": opencode.is_absolute(), "detail": opencode.to_string_lossy()},
+            "opencode": {"installed": there, "ok": ok, "late": there && !ok, "detail": detail},
         });
         if let (false, Some(all)) = (only.is_empty(), all.as_object_mut()) {
             all.retain(|id, _| id == only);

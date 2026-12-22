@@ -8,11 +8,9 @@
 //!
 //! A value goes in and is never told to an agent, logged, or put on a command line.
 
-use crate::catalog::write_private;
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -130,6 +128,8 @@ mod files {
 #[cfg(not(windows))]
 mod unix {
     use super::*;
+    use crate::catalog::write_private;
+    use std::path::{Path, PathBuf};
 
     fn home() -> PathBuf {
         std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()

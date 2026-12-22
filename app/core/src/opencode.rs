@@ -36,6 +36,36 @@ impl Default for Launch {
     }
 }
 
+impl Launch {
+    /// Whether the opencode the person chose is there, for the list of commands: (it is there, it answers or can run,
+    /// where it is or what is wrong)
+    pub async fn found(&self) -> (bool, bool, String) {
+        match self {
+            Launch::Attach { url, password } => {
+                let asked = async { Client::new(url, password)?.info().await };
+                match tokio::time::timeout(Duration::from_secs(5), asked).await {
+                    Ok(Ok(_)) => (true, true, url.clone()),
+                    Ok(Err(e)) => (true, false, format!("no opencode server answers at {url}: {e:#}")),
+                    Err(_) => (true, false, format!("no opencode server answers at {url}")),
+                }
+            }
+            Launch::Spawn { command, .. } => {
+                let program = resolve_program(command.first().map(String::as_str).unwrap_or_default());
+                let at = if program.components().count() > 1 {
+                    program.is_file().then(|| program.clone())
+                } else {
+                    let names = [program.clone(), std::path::PathBuf::from(format!("{}.exe", program.display()))];
+                    std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).flat_map(|d| names.clone().map(|n| d.join(n))).find(|p| p.is_file()))
+                };
+                match at {
+                    Some(p) => (true, true, p.to_string_lossy().into()),
+                    None => (false, false, format!("{} was not found", program.display())),
+                }
+            }
+        }
+    }
+}
+
 /// The program to run for `opencode`: from PATH, else where its installers put it (the OpenCode desktop app's CLI on
 /// Windows, `~/.opencode/bin`, `~/.bun/bin`), so a desktop launch without a shell's PATH still finds it. Any other
 /// command is run as given.
@@ -567,6 +597,20 @@ pub fn workspace_dir(dir: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn the_chosen_opencode_is_found() {
+        let d = tempfile::tempdir().unwrap();
+        let mine = d.path().join("my-opencode");
+        let spawn = |p: &Path| Launch::Spawn { command: vec![p.to_string_lossy().into()], env: vec![] };
+        assert_eq!(spawn(&mine).found().await, (false, false, format!("{} was not found", mine.display())));
+        std::fs::write(&mine, "").unwrap();
+        assert_eq!(spawn(&mine).found().await, (true, true, mine.to_string_lossy().into()));
+        assert!(!spawn(Path::new("nebula-no-such-program")).found().await.0);
+        // a server that is not up is no reason to install anything
+        let (there, ok, why) = Launch::Attach { url: format!("http://127.0.0.1:{}", free_port().unwrap()), password: String::new() }.found().await;
+        assert!(there && !ok && why.contains("no opencode server answers"), "{why}");
+    }
 
     #[test]
     fn sse_blocks() {

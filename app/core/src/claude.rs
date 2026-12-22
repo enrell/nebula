@@ -86,10 +86,19 @@ pub(crate) fn find_program(name: &str) -> Option<PathBuf> {
     }
     if cfg!(windows) {
         dirs.extend(std::env::var_os("ProgramFiles").map(|p| PathBuf::from(p).join("nodejs")));
+        dirs.extend(std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join("npm")));
+        dirs.extend(std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join(r"Microsoft\WinGet\Links")));
     } else {
         dirs.extend(["/usr/local/bin", "/opt/homebrew/bin", "/usr/bin"].map(PathBuf::from));
     }
-    dirs.into_iter().map(|d| d.join(&file)).find(|p| p.is_file())
+    dirs.iter().map(|d| d.join(&file)).find(|p| p.is_file()).or_else(|| if cfg!(windows) && name == "claude" { from_npm(&dirs) } else { None })
+}
+
+/// Claude Code installed with npm on Windows: what npm puts on PATH is a script (claude.cmd), which only a shell can
+/// run, and the program is in the package beside it
+#[cfg_attr(not(windows), allow(dead_code))]
+fn from_npm(dirs: &[PathBuf]) -> Option<PathBuf> {
+    dirs.iter().filter(|d| d.join("claude.cmd").is_file()).map(|d| d.join("node_modules/@anthropic-ai/claude-code/bin/claude.exe")).find(|p| p.is_file())
 }
 
 type Answer = Result<Value, String>;
@@ -192,6 +201,20 @@ impl Bridge {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn installed_with_npm() {
+        let d = tempfile::tempdir().unwrap();
+        let (other, npm) = (d.path().join("other"), d.path().join("npm"));
+        let bin = npm.join("node_modules/@anthropic-ai/claude-code/bin");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("claude.exe"), "").unwrap();
+        // the package without its command on PATH is not an install
+        assert_eq!(from_npm(&[other.clone(), npm.clone()]), None);
+        std::fs::write(npm.join("claude.cmd"), "").unwrap();
+        assert_eq!(from_npm(&[other, npm]), Some(bin.join("claude.exe")));
+    }
 
     #[test]
     fn sessions() {
