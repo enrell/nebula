@@ -2,7 +2,8 @@
   // The folders of the machine nebula-core runs on (another one, over SSH), to choose a workspace there by clicking
   // and typing instead of writing its path: a breadcrumb, the subfolders filtered as you type, a new folder, and the
   // folders that already are workspaces marked. Keys: ↑ ↓ move, Enter goes in, Backspace on an empty filter goes up,
-  // Ctrl+Enter opens the folder you are in. A path typed in the filter (/srv/x, ~/cases) goes there.
+  // Ctrl+Enter opens the folder you are in, or the path typed in the filter (/srv/x, ~/cases); Enter goes to that path.
+  import { untrack } from 'svelte';
   import { fly } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import { app } from '../lib/app.svelte';
@@ -62,32 +63,48 @@
   // a deep folder keeps one line: the first, then … for the middle (it goes there), then the last three
   const shownCrumbs = $derived(crumbs.length <= 5 ? crumbs : [crumbs[0], { label: '…', path: crumbs[crumbs.length - 4].path }, ...crumbs.slice(-3)]);
 
-  async function go(dir: string) {
+  // the folder being read, if any: only the last one asked for is shown
+  let reading: Promise<boolean> | null = null;
+  let asked = 0;
+  function go(dir: string): Promise<boolean> {
+    return (reading = read(dir, ++asked));
+  }
+  async function read(dir: string, n: number): Promise<boolean> {
+    const typed = filter;
     const r = await app.run<Listing>('fs.list', { dir, hidden }).catch(() => null);
+    if (n !== asked) return false;
+    reading = null;
     if (!r) {
       error = `Cannot open ${dir}`;
-      return;
+      return false;
     }
     error = '';
     listing = r;
-    filter = '';
+    if (filter === typed) filter = ''; // what was typed meanwhile stays
     index = 0;
     naming = false;
     list?.scrollTo({ top: 0 });
     input?.focus();
+    return true;
+  }
+
+  // the folder in view is the answer: a path typed, or a folder still being read, is waited for, never the one before
+  async function choose() {
+    const ok = await (isPath ? go(filter.trim()) : (reading ?? true));
+    if (ok && listing) onopen(listing.dir);
   }
 
   // where to start: next to the last workspace opened there, else the home folder
   $effect(() => {
     if (listing) return;
     const last = app.settings?.recent[0];
-    void go(last ? last.replace(/[\\/][^\\/]+[\\/]?$/, '') || '~' : '~');
+    untrack(() => void go(last ? last.replace(/[\\/][^\\/]+[\\/]?$/, '') || '~' : '~'));
   });
 
   function key(e: KeyboardEvent) {
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
       e.preventDefault();
-      if (listing) onopen(listing.dir);
+      void choose();
     } else if (e.key === 'ArrowDown') {
       e.preventDefault();
       index = Math.min(index + 1, shown.length - 1);
@@ -166,7 +183,7 @@
 
   <div class="foot">
     <span class="mono faint ellipsis" title={listing?.dir}>{error || listing?.dir || 'Reading…'}</span>
-    <Button variant="primary" icon="folder" kbd="Ctrl ⏎" disabled={!listing} onclick={() => listing && onopen(listing.dir)}>{action}</Button>
+    <Button variant="primary" icon="folder" kbd="Ctrl ⏎" disabled={!listing} onclick={choose}>{action}</Button>
   </div>
 </div>
 

@@ -543,8 +543,7 @@ test('a whole investigation', async ({ page }) => {
   await cSession.getByRole('button', { name: 'More' }).click();
   await cSession.getByRole('menuitem', { name: /Move to another folder/ }).click();
   const moveDialog = page.getByRole('dialog', { name: /Move C · Scraper elsewhere/ });
-  await moveDialog.getByLabel('Filter folders, or type a path').fill(focus);
-  await moveDialog.getByLabel('Filter folders, or type a path').press('Enter');
+  await moveDialog.getByLabel('Filter folders, or type a path').fill(focus); // no Enter: the path typed is where it goes, not the folder listed
   await moveDialog.getByRole('button', { name: /Move it here/ }).click();
   await expect(moveDialog).toBeHidden({ timeout: 15_000 });
   await expect(page.locator('.nav .folder.open')).toContainText('focus');
