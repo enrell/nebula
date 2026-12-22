@@ -1445,7 +1445,7 @@ impl Project {
 
     /// Whether it is the workspace of a folder, however that folder is written
     fn is_at(&self, dir: &Path) -> bool {
-        self.0.dir == dir || dir.canonicalize().is_ok_and(|d| self.0.dir.canonicalize().is_ok_and(|x| x == d))
+        self.0.dir == dir || crate::fs::real(dir).is_ok_and(|d| crate::fs::real(&self.0.dir).is_ok_and(|x| x == d))
     }
 
     fn ws_dir(&self) -> Result<PathBuf> {
@@ -1857,7 +1857,7 @@ impl Project {
                 ws.state.agents.iter().filter_map(|a| a.side.clone()).collect(),
             ))
         })?;
-        let here = dir.to_string_lossy().to_string();
+        let here = crate::fs::written(&dir);
         let mut out: Vec<Value> = list
             .iter()
             .filter_map(|s| {
@@ -1871,7 +1871,7 @@ impl Project {
                     "id": id,
                     "title": s.get("title").and_then(Value::as_str).unwrap_or_default(),
                     "directory": directory,
-                    "here": directory.is_empty() || directory == here,
+                    "here": directory.is_empty() || here.iter().any(|h| h == directory),
                     "updated": s.pointer("/time/updated").or_else(|| s.pointer("/time/created")).cloned().unwrap_or(Value::Null),
                     "created": s.pointer("/time/created").cloned().unwrap_or(Value::Null),
                     "agent": agent.map(|a| a.0.clone()),

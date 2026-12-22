@@ -252,14 +252,14 @@ mod tests {
 
     async fn project() -> (tempfile::TempDir, PathBuf, PathBuf) {
         let t = tempfile::tempdir().unwrap();
-        let top = t.path().canonicalize().unwrap().join("app");
+        let top = crate::fs::real(t.path()).unwrap().join("app");
         std::fs::create_dir(&top).unwrap();
-        for a in [vec!["init", "-q", "-b", "main"], vec!["config", "user.name", "t"], vec!["config", "user.email", "t@t"], vec!["config", "commit.gpgsign", "false"]] {
+        for a in [vec!["init", "-q", "-b", "main"], vec!["config", "user.name", "t"], vec!["config", "user.email", "t@t"], vec!["config", "commit.gpgsign", "false"], vec!["config", "core.autocrlf", "false"]] {
             git(&top, &a).await.unwrap();
         }
         std::fs::write(top.join("a.txt"), "one\ntwo\nthree\n").unwrap();
         commit_all(&top, "first").await.unwrap();
-        let tree = t.path().canonicalize().unwrap().join("trees/1");
+        let tree = crate::fs::real(t.path()).unwrap().join("trees/1");
         (t, top, tree)
     }
 

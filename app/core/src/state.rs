@@ -262,7 +262,16 @@ impl Settings {
     }
 
     pub fn load() -> Settings {
-        std::fs::read(Self::path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        let mut s: Settings = std::fs::read(Self::path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        s.plain_folders(|d| dunce::simplified(Path::new(d)).to_string_lossy().into());
+        s
+    }
+
+    /// Folders kept by nebula up to 0.7.0 on Windows are written as `\\?\C:\…`: the same ones, as people write them
+    fn plain_folders(&mut self, plain: impl Fn(&str) -> String) {
+        let mut seen = std::collections::HashSet::new();
+        self.recent = std::mem::take(&mut self.recent).iter().map(|d| plain(d)).filter(|d| seen.insert(d.clone())).collect();
+        self.folder_modes = std::mem::take(&mut self.folder_modes).into_iter().map(|(d, m)| (plain(&d), m)).collect();
     }
 
     pub fn save(&self) -> Result<()> {
@@ -336,5 +345,10 @@ mod tests {
         assert_eq!(st.recent[0], "/w3");
         assert_eq!(st.folder_modes["/w3"], "investigation");
         assert_eq!(st.folder_modes.len(), 24, "a folder out of the list keeps its mode in itself");
+
+        let mut st = Settings { recent: [r"\\?\C:\a", r"C:\b", r"C:\a"].map(String::from).to_vec(), ..Default::default() };
+        st.folder_modes.insert(r"\\?\C:\a".into(), "code".into());
+        st.plain_folders(|d| d.trim_start_matches(r"\\?\").into());
+        assert_eq!((st.recent, st.folder_modes[r"C:\a"].as_str()), (vec![r"C:\a".to_string(), r"C:\b".into()], "code"));
     }
 }

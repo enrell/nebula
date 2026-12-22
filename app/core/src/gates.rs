@@ -403,6 +403,16 @@ mod tests {
         assert_eq!(f.gates.iter().map(|g| g.command.as_str()).collect::<Vec<_>>(), ["bun run build", "cargo clippy --all-targets", "bun run check", "just test"]);
     }
 
+    #[tokio::test]
+    async fn works_in_the_workspace() {
+        let d = tempfile::tempdir().unwrap();
+        // as a workspace is opened: cmd starts elsewhere, without a word, when given Windows' own form of a path
+        let ws = crate::opencode::workspace_dir(d.path());
+        assert!(!ws.to_string_lossy().starts_with(r"\\?\"), "{}", ws.display());
+        let (r, out) = run(&gate("echo here> made.txt"), &ws, Duration::from_secs(20), never()).await;
+        assert!(r.state == "passed" && d.path().join("made.txt").is_file(), "{out}");
+    }
+
     #[test]
     fn output_as_text() {
         assert_eq!(plain("\u{1b}[31mred\u{1b}[0m\r\n10%\r90%\rdone\n\u{1b}]0;title\u{7}x"), "red\ndone\nx");

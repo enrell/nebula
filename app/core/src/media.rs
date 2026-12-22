@@ -51,7 +51,7 @@ fn about(root: &Path, p: &Path) -> Option<Value> {
 
 /// Everything of the workspace the window can show, the newest first
 pub fn list(root: &Path, limit: usize) -> Result<Value> {
-    let root = root.canonicalize()?;
+    let root = crate::fs::real(root)?;
     let mut all: Vec<Value> = crate::fs::walk(&root).iter().filter_map(|p| about(&root, p)).collect();
     all.sort_by(|a, b| b["time"].as_f64().unwrap_or(0.0).total_cmp(&a["time"].as_f64().unwrap_or(0.0)));
     let total = all.len();
@@ -61,7 +61,7 @@ pub fn list(root: &Path, limit: usize) -> Result<Value> {
 
 /// Which of these paths (as an agent wrote them) are such files of the workspace; the others are left out
 pub fn find(root: &Path, paths: &[String]) -> Result<Value> {
-    let root = root.canonicalize()?;
+    let root = crate::fs::real(root)?;
     let mut out: Vec<Value> = vec![];
     for p in paths.iter().take(200) {
         let Some(v) = crate::fs::inside(&root, p).ok().and_then(|p| about(&root, &p)) else { continue };

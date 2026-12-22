@@ -307,22 +307,26 @@ impl Client {
     }
 
     pub async fn sessions(&self, dir: &Path) -> Result<Vec<Value>> {
-        let q = enc(&dir.to_string_lossy());
-        let v = Self::data(self.get(&format!("/api/session?directory={q}&limit=200")).await?);
-        Ok(v.as_array().cloned().unwrap_or_default())
+        let mut all = vec![];
+        for d in crate::fs::written(dir) {
+            let v = Self::data(self.get(&format!("/api/session?directory={}&limit=200", enc(&d))).await?);
+            all.extend(v.as_array().cloned().unwrap_or_default());
+        }
+        Ok(all)
     }
 
     /// Root sessions (not subagents) anywhere on this opencode, newest first; `search` filters by title
     pub async fn root_sessions(&self, dir: Option<&Path>, search: &str, archived: bool, limit: usize) -> Result<Vec<Value>> {
         let mut q = format!("/api/session?parentID=null&order=desc&limit={limit}&archived={archived}");
-        if let Some(d) = dir {
-            q.push_str(&format!("&directory={}", enc(&d.to_string_lossy())));
-        }
         if !search.trim().is_empty() {
             q.push_str(&format!("&search={}", enc(search.trim())));
         }
-        let v = Self::data(self.get(&q).await?);
-        Ok(v.as_array().cloned().unwrap_or_default())
+        let mut all = vec![];
+        for d in dir.map_or(vec![String::new()], |d| crate::fs::written(d).iter().map(|d| format!("&directory={}", enc(d))).collect()) {
+            let v = Self::data(self.get(&format!("{q}{d}")).await?);
+            all.extend(v.as_array().cloned().unwrap_or_default());
+        }
+        Ok(all)
     }
 
     /// Moves a session to another folder: its tools work there from its next step on (after the work it is doing)
@@ -591,7 +595,7 @@ pub fn opencode_from_env() -> Vec<String> {
 }
 
 pub fn workspace_dir(dir: &Path) -> PathBuf {
-    std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())
+    crate::fs::real(dir).unwrap_or_else(|_| dir.to_path_buf())
 }
 
 #[cfg(test)]

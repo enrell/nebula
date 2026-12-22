@@ -223,7 +223,7 @@ test('a question waits for the person; what they stop, or nebula closing, waits 
 
   // a slow check, and nebula closes in the middle of it
   const { config } = await board();
-  await call('board.config', { config: { ...config, gates: [{ name: 'Slow', command: 'sleep 1; echo ok' }] } });
+  await call('board.config', { config: { ...config, gates: [{ name: 'Slow', command: 'sleep 1 && echo ok' }] } });
   const m = await approved('slow');
   await until(m, 'checking', at('checks'));
   core.kill();

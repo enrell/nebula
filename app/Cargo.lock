@@ -2254,6 +2254,7 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "chrono",
+ "dunce",
  "futures-util",
  "jsonc-parser",
  "libc",

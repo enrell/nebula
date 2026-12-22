@@ -4,7 +4,7 @@
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// the most folders one listing returns
 const MAX: usize = 1000;
@@ -25,11 +25,27 @@ pub fn expand(path: &str) -> PathBuf {
     PathBuf::from(p)
 }
 
+/// The real folder or file, written as people and other programs write it: Windows answers with `\\?\C:\…`, which cmd
+/// and many tools refuse as the folder to work in
+pub fn real(p: &Path) -> std::io::Result<PathBuf> {
+    dunce::canonicalize(p)
+}
+
+/// The ways opencode may have a folder written: nebula up to 0.7.0 gave it Windows' own form
+pub fn written(dir: &Path) -> Vec<String> {
+    let plain = dir.to_string_lossy().to_string();
+    let mut all = vec![plain];
+    if cfg!(windows) {
+        all.extend(std::fs::canonicalize(dir).ok().map(|d| d.to_string_lossy().to_string()).filter(|d| *d != all[0]));
+    }
+    all
+}
+
 /// a folder's subfolders, sorted, hidden ones only when asked; each says whether it is already a nebula workspace or
 /// a git repository
 pub fn list(dir: &str, hidden: bool) -> Result<Value> {
     let dir = expand(dir);
-    let dir = dir.canonicalize().with_context(|| format!("no folder {}", dir.display()))?;
+    let dir = real(&dir).with_context(|| format!("no folder {}", dir.display()))?;
     if !dir.is_dir() {
         bail!("{} is not a folder", dir.display());
     }
@@ -73,7 +89,7 @@ pub fn mkdir(parent: &str, name: &str) -> Result<String> {
     if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) || name.chars().any(char::is_control) {
         bail!("“{name}” is not a folder name");
     }
-    let parent = expand(parent).canonicalize().map_err(|e| anyhow!("no folder {parent}: {e}"))?;
+    let parent = real(&expand(parent)).map_err(|e| anyhow!("no folder {parent}: {e}"))?;
     let path = parent.join(name);
     std::fs::create_dir(&path).with_context(|| format!("cannot make {}", path.display()))?;
     Ok(path.to_string_lossy().to_string())
@@ -82,7 +98,6 @@ pub fn mkdir(parent: &str, name: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     #[test]
     fn folders() {
@@ -123,10 +138,10 @@ const SKIP: &[&str] = &[".git", "node_modules", "target", ".nebula", "dist", "bu
 
 /// `path` inside `root` (the workspace), or an error: the Files tool never reads outside the workspace
 pub fn inside(root: &std::path::Path, path: &str) -> Result<PathBuf> {
-    let root = root.canonicalize()?;
+    let root = real(root)?;
     let p = expand(path);
     let p = if p.is_absolute() { p } else { root.join(p) };
-    let p = p.canonicalize().with_context(|| format!("no file {}", p.display()))?;
+    let p = real(&p).with_context(|| format!("no file {}", p.display()))?;
     if !p.starts_with(&root) {
         bail!("{} is outside the workspace", p.display());
     }
@@ -144,7 +159,7 @@ pub fn entries(root: &std::path::Path, dir: &str) -> Result<Value> {
         out.push(json!({
             "name": name,
             "path": path.to_string_lossy(),
-            "rel": path.strip_prefix(root.canonicalize()?).unwrap_or(&path).to_string_lossy(),
+            "rel": path.strip_prefix(real(root)?).unwrap_or(&path).to_string_lossy().replace('\\', "/"),
             "dir": is_dir,
             "size": if is_dir { Value::Null } else { json!(e.metadata().map(|m| m.len()).unwrap_or(0)) },
         }));
@@ -161,7 +176,7 @@ pub fn read(root: &std::path::Path, path: &str) -> Result<Value> {
     let mut bytes = vec![];
     std::io::Read::read_to_end(&mut std::io::Read::take(std::fs::File::open(&p)?, MAX), &mut bytes)?;
     let binary = bytes.iter().take(8192).any(|b| *b == 0);
-    let rel = p.strip_prefix(root.canonicalize()?).unwrap_or(&p).to_string_lossy().to_string();
+    let rel = p.strip_prefix(real(root)?).unwrap_or(&p).to_string_lossy().replace('\\', "/");
     Ok(json!({
         "path": p.to_string_lossy(),
         "rel": rel,
@@ -198,7 +213,7 @@ pub fn walk(root: &std::path::Path) -> Vec<PathBuf> {
 
 /// Files of the workspace whose path holds the query's letters in order (a fuzzy match), best first
 pub fn find(root: &std::path::Path, query: &str, limit: usize) -> Result<Value> {
-    let root = root.canonicalize()?;
+    let root = real(root)?;
     let q: Vec<char> = query.to_lowercase().chars().filter(|c| !c.is_whitespace()).collect();
     let all: Vec<String> = walk(&root).iter().map(|p| p.strip_prefix(&root).unwrap_or(p).to_string_lossy().replace('\\', "/")).collect();
     let mut scored: Vec<(i64, String)> = all.into_iter().filter_map(|p| score(&p, &q).map(|s| (s, p))).collect();
