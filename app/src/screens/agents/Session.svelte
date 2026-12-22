@@ -125,6 +125,7 @@
         <button class="plain" ondblclick={() => ((name = agent.name), (editingName = true))}>{agent.name}</button>
       </h1>
     {/if}
+    {#if agent.task}<button class="to-task" onclick={() => app.openTask(agent.task!)} title="The task it works on"><Icon name="board" size={12} /> Task {agent.task}</button>{/if}
     <div class="more">
       <button class="icon-btn" aria-label="More" aria-expanded={menu} onclick={() => (menu = !menu)}><Icon name="more" size={15} /></button>
       {#if menu}
@@ -136,7 +137,7 @@
           {#if agent.engine !== 'claude'}<button role="menuitem" onclick={() => ((menu = false), (app.moving = agent.session))}><Icon name="folder" size={14} /> Move to another folder…</button>{/if}
           <div class="sep" role="separator"></div>
           <button role="menuitem" onclick={() => copyIt('Session ID', agent.session)}><Icon name="copy" size={14} /> Copy session ID</button>
-          <button role="menuitem" onclick={() => copyIt('Working directory', app.ws?.dir ?? '')}><Icon name="folder" size={14} /> Copy working directory</button>
+          <button role="menuitem" onclick={() => copyIt('Working directory', agent.dir || (app.ws?.dir ?? ''))}><Icon name="folder" size={14} /> Copy working directory</button>
           <button role="menuitem" onclick={() => copyIt('Conversation', timelineMarkdown(`${agent.letter} · ${agent.name}`, items))}><Icon name="note" size={14} /> Copy as Markdown</button>
           <div class="sep" role="separator"></div>
           <button role="menuitem" class="danger" onclick={() => ((menu = false), app.archive(agent.session))}><Icon name="archive" size={14} /> Archive agent</button>
@@ -230,6 +231,23 @@
 <svelte:window onclick={(e) => menu && !e.composedPath().some((n) => n instanceof HTMLElement && n.classList.contains('more')) && (menu = false)} onkeydown={(e) => (e.ctrlKey || e.metaKey) && e.key === '.' && working && app.run('agent.interrupt', { session: agent.session })} />
 
 <style>
+  .to-task {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 22px;
+    padding: 0 8px;
+    border: 1px solid var(--line-2);
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-2);
+    font-size: var(--text-xs);
+    white-space: nowrap;
+  }
+  .to-task:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
   .session {
     position: relative;
     display: flex;

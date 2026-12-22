@@ -4,6 +4,7 @@
   import { app } from '../lib/app.svelte';
   import { MODE_INFO, modeInfo } from '../lib/modes';
   import { inTauri } from '../lib/api';
+  import { stageWord } from '../lib/board';
   import Icon from './Icon.svelte';
   import AgentBadge from './AgentBadge.svelte';
 
@@ -33,6 +34,11 @@
       out.push({ id: 'new-agent', group: 'Agents', label: `New ${app.info.agent}`, hint: 'its first message is its task', icon: 'plus', kbd: 'Ctrl N', run: () => app.quickAgent() });
       out.push({ id: 'new-agent-options', group: 'Agents', label: 'New agent with options…', hint: 'name, goal, model, skills', icon: 'plus', kbd: 'Ctrl Shift N', run: () => (app.newAgent = true) });
       out.push({ id: 'view:agents', group: 'Go to', label: 'Agents', icon: 'arrow', kbd: 'Ctrl 1', run: () => (app.view = 'agents') });
+      if (app.info.board) {
+        out.push({ id: 'view:board', group: 'Go to', label: 'Board', icon: 'board', kbd: 'Ctrl 2', run: () => app.openTask(null) });
+        out.push({ id: 'new-task', group: 'Tasks', label: 'New task…', hint: 'planned with an agent, then implemented and reviewed', icon: 'plus', run: () => (app.openTask(null), (app.focusTask = true)) });
+        for (const t of ws.board.tasks) if (t.stage !== 'done') out.push({ id: `task:${t.number}`, group: 'Tasks', label: `${t.number} · ${t.title}`, hint: stageWord(t), icon: 'board', run: () => app.openTask(t.number) });
+      }
       out.push({ id: 'view:automations', group: 'Go to', label: 'Automations', icon: 'arrow', run: () => (app.view = 'automations') });
       if (app.info.codeReview) out.push({ id: 'view:codereview', group: 'Go to', label: 'Code Review', icon: 'arrow', run: () => (app.view = 'codereview') });
       app.tools.forEach((t) => out.push({ id: `tool:${t.id}`, group: 'Tools', label: t.label, hint: t.hint, icon: t.icon, kbd: app.keyOf(t.id), run: () => ((app.view = 'agents'), app.openTool(t.id)) }));

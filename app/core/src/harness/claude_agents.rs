@@ -60,7 +60,7 @@ fn effort(m: Option<&ModelRef>) -> &str {
     m.and_then(|m| m.variant.as_deref()).unwrap_or_default()
 }
 
-const SIDE_MODE: &str = "dontAsk";
+pub(super) const SIDE_MODE: &str = "dontAsk";
 
 impl Project {
     fn emit_claude(&self) {
@@ -181,6 +181,7 @@ impl Project {
             let owner = side.as_deref().unwrap_or(session);
             let a = ws.state.agent(owner).ok_or_else(|| anyhow!("no agent {session}"))?;
             let mut how = vec![];
+            let (allow, deny) = tasks::claude_limits(if side.is_some() { "" } else { &a.role });
             if side.is_some() {
                 how.push(("nebula-side", side_instructions(&a.letter, &a.name)));
             } else {
@@ -188,18 +189,22 @@ impl Project {
                 if !a.goal.is_empty() {
                     how.push(("nebula-goal", goal_instructions(&a.goal)));
                 }
+                if !a.role.is_empty() {
+                    how.push(("nebula-role", Self::role_instructions(&a.role).to_string()));
+                }
                 if let Some(pb) = a.playbook.as_ref().and_then(|r| ws.playbooks.iter().find(|p| p.id == r.id)) {
                     how.push(("nebula-playbook", playbooks::instructions(pb)));
                 }
             }
             Ok((
                 json!({
-                    "session": session, "uuid": claude::parts(session).0, "dir": ws.dir,
+                    "session": session, "uuid": claude::parts(session).0, "dir": ws.dir_of(session),
                     "model": model_id(a.model.as_ref()), "effort": effort(a.model.as_ref()),
                     "mode": if side.is_some() { SIDE_MODE } else { a.mode.as_str() },
                     // the address tells nebula which agent calls its tools
                     "mcp": if side.is_some() || mcp.is_empty() { String::new() } else { format!("{mcp}&session={session}") },
                     "connectors": if side.is_some() { Value::Null } else { connectors.clone() },
+                    "allow": allow, "deny": deny,
                     "title": if side.is_some() { format!("{} · side chat", a.letter) } else { format!("{} · {}", a.letter, a.name) },
                 }),
                 how,
@@ -250,7 +255,7 @@ impl Project {
     }
 
     pub(super) async fn claude_rename(&self, session: &str, title: &str) -> Result<()> {
-        let dir = self.ws_dir()?;
+        let dir = self.dir_of(session)?;
         self.claude().await?.call("session.rename", json!({"uuid": claude::parts(session).0, "dir": dir, "title": title})).await?;
         Ok(())
     }
@@ -422,7 +427,7 @@ impl Project {
     /// A conversation read back from what Claude Code stored
     pub(super) async fn claude_timeline(&self, session: &str) -> Result<()> {
         let (uuid, tool) = claude::parts(session);
-        let dir = self.ws_dir()?;
+        let dir = self.dir_of(session)?;
         let r = self.claude().await?.call("session.messages", json!({"session": session, "uuid": uuid, "dir": dir, "tool": tool})).await?;
         let t = Timeline::from_messages(r["messages"].as_array().map(Vec::as_slice).unwrap_or_default());
         self.with_ws(|ws| {
@@ -488,6 +493,7 @@ impl Project {
     async fn claude_diff(&self, session: &str) -> Result<Value> {
         let (dir, files, reviewed) = self.with_ws(|ws| {
             let mut files: Vec<String> = vec![];
+            let dir = ws.dir_of(session);
             let mut all: Vec<&str> = vec![session];
             all.extend(ws.children.keys().filter(|c| ws.root_of(c).as_deref() == Some(session)).map(String::as_str));
             for it in all.iter().filter_map(|s| ws.timelines.get(*s)).flat_map(|t| t.items.iter()) {
@@ -495,13 +501,13 @@ impl Project {
                     continue;
                 }
                 let Some(path) = it.input.as_ref().and_then(|i| i.get("file_path").or_else(|| i.get("notebook_path"))).and_then(Value::as_str) else { continue };
-                let Ok(rel) = Path::new(path).strip_prefix(&ws.dir) else { continue };
+                let Ok(rel) = Path::new(path).strip_prefix(&dir) else { continue };
                 let rel = rel.to_string_lossy().replace('\\', "/");
                 if !files.contains(&rel) {
                     files.push(rel);
                 }
             }
-            Ok((ws.dir.clone(), files, ws.state.reviewed.get(session).cloned().unwrap_or_default()))
+            Ok((dir, files, ws.state.reviewed.get(session).cloned().unwrap_or_default()))
         })?;
         let mut out = vec![];
         for file in files {

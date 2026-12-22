@@ -17,6 +17,7 @@
   import Agents from './screens/Agents.svelte';
   import Automations from './screens/Automations.svelte';
   import CodeReview from './screens/CodeReview.svelte';
+  import Board from './screens/Board.svelte';
 
   $effect(() => app.syncTitle());
 
@@ -108,7 +109,8 @@
       e.preventDefault();
       const k = app.info.keys[Number(e.key) - 1];
       if (k === 'agents') app.view = 'agents';
-      else app.toggleTool(k);
+      else if (k === 'board') app.openTask(null);
+      else (app.view = 'agents'), app.toggleTool(k);
       return;
     }
     if (e.altKey && !mod && /^[1-8]$/.test(e.key)) {
@@ -147,6 +149,8 @@
       <div class="view" in:fade={{ duration: 140 }}><CodeReview /></div>
     {:else if !app.ws}
       <Home />
+    {:else if app.view === 'board'}
+      <div class="view" in:fade={{ duration: 140 }}><Board /></div>
     {:else}
       <div class="view" in:fade={{ duration: 140 }}><Agents /></div>
     {/if}

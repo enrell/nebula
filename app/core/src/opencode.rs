@@ -257,10 +257,14 @@ impl Client {
         }
     }
 
-    pub async fn create_session(&self, dir: &Path, model: Option<&ModelRef>, metadata: Value) -> Result<Value> {
+    pub async fn create_session(&self, dir: &Path, model: Option<&ModelRef>, metadata: Value, rules: Value) -> Result<Value> {
         let mut body = json!({ "location": { "directory": dir.to_string_lossy() }, "metadata": metadata });
         if let Some(m) = model {
             body["model"] = serde_json::to_value(m)?;
+        }
+        // on top of the person's own, and its subagents' too
+        if rules.as_array().is_some_and(|r| !r.is_empty()) {
+            body["permissions"] = rules;
         }
         Ok(Self::data(self.post("/api/session", &body).await?))
     }

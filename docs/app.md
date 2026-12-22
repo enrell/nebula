@@ -74,6 +74,34 @@ investigation. **Use it for something else** (`…` beside its name, or `Ctrl+K`
 The default model of each kind is in Settings > Models, and a connector says which kinds it is on for. A playbook with
 `modes: code, games` in its front matter shows only there.
 
+## The board
+
+In Code and Games, **Board** (`Ctrl+2`) takes a change from a sentence to a commit: agents plan, implement and review it,
+nebula runs the project's checks, and you decide at both ends. It needs a git repository with a first commit.
+
+1. **Draft.** Say what should change. *Plan it* opens a conversation with an agent that reads the code, asks what the
+   code does not answer and writes the card: goal, plan, criteria to check one by one, files, risks. Or write the card
+   yourself. Everything on it can be edited until it starts.
+2. **Approve** it, and it is *Ready*: it starts when there is room (two tasks at once by default). The first time, the
+   board shows the checks it found in the project (`package.json`, `Cargo.toml`, `Justfile` and the like) for you to
+   confirm or change: they are commands that run on your machine.
+3. **Implementing.** The task gets its own branch (`nebula/<number>-<title>`) and worktree, outside your folder, prepared
+   with the setup command and with the files you listed that git leaves out (`.env`). Your checkout is not touched.
+4. **Checks.** nebula runs them there, not the agent. Click one to read its output.
+5. **Review.** Another agent, in a new conversation that can only read, compares the change with the criteria and gives a
+   verdict with findings. A model other than the implementer's sees other things.
+6. What fails goes back to the same implementer with the output or the findings. After three rounds (*Checks and roles*)
+   the task is **Blocked** and waits for you.
+7. **Your turn.** What was done, the review, the checks and the changes. Say what to change (or point at a hunk) and it
+   goes back; or **Merge** (one commit on the base branch, on this machine), **Open a PR** (pushes the branch, with `gh`
+   or `glab`) or **Keep the branch**. When the base moved meanwhile, nebula says so and can bring it in and check again;
+   conflicts go to the implementer.
+
+Nothing is merged, pushed or published without that click. Each role has its own model and effort, from either engine,
+for every project in *Checks and roles* or for one task on its card. The agents of a task show in the navigation only
+while they work or wait for you, and open from the card. **Stop** ends what a task is doing and **Continue** goes on; a
+task that was at work when nebula closed waits for Continue. The board is kept in `<folder>/.nebula/app/board.json`.
+
 ## Agents on Claude
 
 An agent can run on Claude Code instead of opencode: pick one of the models under **Claude** for it, when it is created
@@ -207,6 +235,8 @@ An MCP server set up once reaches the agents of both engines, in the modes it is
 - Playbooks: built in, then `~/.config/nebula/playbooks/*.md` and `<folder>/.nebula/playbooks/*.md`. A playbook is
   Markdown with a front matter (`name`, `description`, `danger: true` for those that change production) and one
   numbered step per line.
+- The board's worktrees: `~/.local/share/nebula/worktrees`, `%LOCALAPPDATA%\nebula\worktrees` on Windows. Finishing or
+  discarding a task removes its own.
 
 ## A workspace on another machine
 

@@ -7,11 +7,13 @@ mod claude_agents;
 mod hub;
 mod modes;
 mod providers;
+mod tasks;
 pub use providers::Connector;
 use modes::{instructions, max_agents};
 pub use hub::Hub;
 use hub::Shared;
 
+use crate::board::Board;
 use crate::catalog::Catalog;
 use crate::claude;
 use crate::opencode::{Client, Launch, ModelRef, Server};
@@ -30,7 +32,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, watch};
 
 /// The UI's palette has this many agent colors
 pub const PALETTE: usize = 8;
@@ -161,6 +163,11 @@ impl Ws {
         None
     }
 
+    fn dir_of(&self, session: &str) -> PathBuf {
+        let own = self.root_of(session).and_then(|r| self.state.agent(&r)).map(|a| a.dir.as_str()).unwrap_or_default();
+        if own.is_empty() { self.dir.clone() } else { PathBuf::from(own) }
+    }
+
     fn subagents_of(&self, agent: &str) -> Vec<Value> {
         let mut subs: Vec<&Sub> = self.children.values().filter(|s| !s.side && self.root_of(&s.session).as_deref() == Some(agent)).collect();
         subs.sort_by(|a, b| a.started.total_cmp(&b.started));
@@ -191,6 +198,21 @@ struct Inner {
     connected: Mutex<HashMap<String, Value>>,
     /// opencode said its models changed, and they are about to be read again
     relisting: std::sync::atomic::AtomicBool,
+    board: Mutex<Board>,
+    /// what nebula runs for each task now, and how to stop it
+    steps: Mutex<HashMap<u32, (u64, watch::Sender<bool>)>>,
+}
+
+/// Where and as what an agent of the board works
+struct Place {
+    /// the task's worktree (None: the workspace)
+    dir: Option<PathBuf>,
+    task: u32,
+    role: String,
+    /// Claude's permission mode
+    mode: String,
+    /// opencode's permission rules for its session
+    rules: Value,
 }
 
 /// One open workspace
@@ -211,6 +233,8 @@ impl Project {
             terms: Mutex::new(vec![]),
             connected: Mutex::new(HashMap::new()),
             relisting: Default::default(),
+            board: Mutex::new(Board::default()),
+            steps: Mutex::new(HashMap::new()),
         }))
     }
 
@@ -282,7 +306,7 @@ impl Project {
         let g = self.0.ws.lock();
         let ws = g.as_ref()?;
         let agents: Vec<Value> = ws.state.agents.iter().filter(|a| !a.archived).map(|a| Self::agent_view(ws, a)).collect();
-        Some(json!({"dir": ws.dir, "name": workspace_name(&ws.dir), "mode": ws.state.mode(), "server": {"version": ws.version, "status": ws.status, "error": ws.error}, "agents": agents}))
+        Some(json!({"dir": ws.dir, "name": workspace_name(&ws.dir), "mode": ws.state.mode(), "server": {"version": ws.version, "status": ws.status, "error": ws.error}, "agents": agents, "board": self.board_counts()}))
     }
 
     /// All the UI shows of it
@@ -315,6 +339,7 @@ impl Project {
                     "variants": m.get("variants").and_then(Value::as_array).map(|v| v.iter().filter_map(|x| x.get("id").cloned()).collect::<Vec<_>>()).unwrap_or_default(),
                 })).chain(claude_models).collect::<Vec<_>>(),
                 "defaultModel": ws.default_model,
+                "board": self.board_view(),
             })
         })
     }
@@ -330,6 +355,7 @@ impl Project {
         }
         match method {
             "app.snapshot" => Ok(self.snapshot()),
+            _ if method.starts_with("board.") => self.board_call(method, &p).await,
             "settings.set" => {
                 let next: Settings = serde_json::from_value(p.get("settings").cloned().unwrap_or_default()).context("settings")?;
                 if !claude::MODES.contains(&next.claude.mode.as_str()) {
@@ -352,6 +378,9 @@ impl Project {
                     if let Ok(b) = self.claude().await {
                         let _ = b.call("limit", json!({"agents": next.claude.agents})).await;
                     }
+                }
+                if was.board.parallel != next.board.parallel {
+                    self.0.sh.projects().iter().for_each(Project::wake_board);
                 }
                 if was.connectors != next.connectors {
                     let restart = asks_first(&was.connectors) != asks_first(&next.connectors);
@@ -557,7 +586,8 @@ impl Project {
                 let archive = p.get("archived").and_then(Value::as_bool).unwrap_or(true);
                 self.with_ws(|ws| {
                     let most = max_agents(ws.state.mode());
-                    if !archive && ws.state.open_agents() >= most {
+                    let counted = ws.state.agent(&session).is_some_and(|a| a.task == 0);
+                    if !archive && counted && ws.state.open_agents() >= most {
                         bail!("{most} agents are open: archive one first");
                     }
                     let a = ws.state.agent_mut(&session).ok_or_else(|| anyhow!("no agent {session}"))?;
@@ -778,6 +808,7 @@ impl Project {
         let dir = self.0.dir.clone();
         let mut state = WorkspaceState::load(&dir);
         let catalog = Catalog::load(&dir);
+        *self.0.board.lock() = Board::load(&dir);
         self.settle_mode(&mut state, !catalog.entries.is_empty(), from);
         let generation = self.0.generation.fetch_add(1, Ordering::SeqCst) + 1;
         self.emit("server", json!({"status": "starting"}));
@@ -967,6 +998,7 @@ impl Project {
 
     async fn close(&self) {
         self.0.generation.fetch_add(1, Ordering::SeqCst);
+        self.stop_steps();
         for t in std::mem::take(&mut *self.0.terms.lock()) {
             self.0.sh.terms.close(&t);
         }
@@ -1157,6 +1189,7 @@ impl Project {
         }
         if matches!(ty, "session.execution.succeeded" | "session.execution.interrupted" | "session.execution.failed") {
             self.end_turn(&session, ty);
+            self.task_turn(&session, ty);
         }
         if activity_changed || ty == "session.model.selected" {
             self.emit_agent(&session);
@@ -1404,6 +1437,24 @@ impl Project {
         self.with_ws(|ws| Ok(ws.dir.clone()))
     }
 
+    /// The folder an agent works in: the workspace, or the worktree of its task
+    fn dir_of(&self, session: &str) -> Result<PathBuf> {
+        self.with_ws(|ws| Ok(ws.dir_of(session)))
+    }
+
+    /// A folder of this workspace's opencode that is not the workspace itself gets the same servers
+    async fn equip(&self, dir: &Path) -> Result<()> {
+        let c = self.client()?;
+        let q = crate::opencode::at(dir);
+        let mut servers: Vec<(String, Value)> = self.0.connected.lock().iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        // with the tools of the mode it is in now, which may not be the one its opencode was started in
+        servers.push(("nebula".into(), json!({"type": "remote", "url": self.mcp_url(), "timeout": {"execution": MCP_TIMEOUT}})));
+        for (id, config) in servers {
+            c.put(&format!("/api/experimental/mcp/{id}?{q}"), &json!({"config": config})).await.with_context(|| format!("connecting {id}"))?;
+        }
+        Ok(())
+    }
+
     /// The agent's side chat: an opencode session with the agent's context, for questions that leave the agent alone.
     /// Made once per agent, kept with it.
     async fn side_chat(&self, agent: &str) -> Result<Value> {
@@ -1432,7 +1483,7 @@ impl Project {
         }
         let model = self.with_ws(|ws| Ok(ws.sessions.get(agent).and_then(|s| s.get("model")).cloned()))?;
         let model = model.and_then(|m| serde_json::from_value::<ModelRef>(m).ok());
-        let info = c.create_session(&dir, model.as_ref(), json!({"nebula": {"side": agent}})).await?;
+        let info = c.create_session(&dir, model.as_ref(), json!({"nebula": {"side": agent}}), Value::Null).await?;
         let side = info.get("id").and_then(Value::as_str).ok_or_else(|| anyhow!("opencode returned no session id"))?.to_string();
         let _ = c.rename(&side, &format!("{letter} · side chat")).await;
         let how = side_instructions(&letter, &name);
@@ -1631,10 +1682,18 @@ impl Project {
     }
 
     async fn create_agent(&self, p: &Value) -> Result<Value> {
+        self.create_agent_at(p, None).await
+    }
+
+    async fn create_agent_at(&self, p: &Value, place: Option<Place>) -> Result<Value> {
         let name = p.get("name").and_then(Value::as_str).unwrap_or_default().trim().to_string();
         let goal = p.get("goal").and_then(Value::as_str).unwrap_or_default().trim().to_string();
         // no name: "Agent C" until its model names it from the work
         let (dir, letter, color) = self.with_ws(|ws| {
+            // a task's agents are counted by the board
+            if let Some(at) = &place {
+                return Ok((at.dir.clone().unwrap_or_else(|| ws.dir.clone()), at.task.to_string(), at.task as usize % PALETTE));
+            }
             let most = max_agents(ws.state.mode());
             if ws.state.open_agents() >= most {
                 bail!("{most} agents are open: archive one first");
@@ -1668,6 +1727,7 @@ impl Project {
         // without an opencode here, an agent nobody chose a model for runs on Claude
         let on_claude = model.as_ref().is_some_and(|m| m.provider_id == claude::PROVIDER) || (model.is_none() && self.client().is_err());
         let mode = p.get("mode").and_then(Value::as_str).filter(|m| claude::MODES.contains(m)).map(str::to_string).unwrap_or_else(|| self.0.sh.settings.lock().claude.mode.clone());
+        let mode = place.as_ref().map(|at| at.mode.clone()).unwrap_or(mode);
         if on_claude {
             // refused here, not at its first message: Claude Code missing or turned off
             self.claude().await?;
@@ -1675,7 +1735,11 @@ impl Project {
         let info = if on_claude {
             json!({"id": claude::new_session(), "model": model})
         } else {
-            self.client()?.create_session(&dir, model.as_ref(), json!({"nebula": {"letter": letter, "name": name}})).await?
+            if place.as_ref().is_some_and(|at| at.dir.is_some()) {
+                self.equip(&dir).await?;
+            }
+            let rules = place.as_ref().map(|at| at.rules.clone()).unwrap_or(Value::Null);
+            self.client()?.create_session(&dir, model.as_ref(), json!({"nebula": {"letter": letter, "name": name}}), rules).await?
         };
         let session = info.get("id").and_then(Value::as_str).ok_or_else(|| anyhow!("opencode returned no session id"))?.to_string();
         let auto_name = name.is_empty();
@@ -1686,6 +1750,9 @@ impl Project {
         if !goal.is_empty() {
             how.push(("nebula-goal", goal_instructions(&goal)));
         }
+        if let Some(at) = &place {
+            how.push(("nebula-role", Self::role_instructions(&at.role).to_string()));
+        }
         if !on_claude {
             let _ = self.rename(&session, &format!("{letter} · {name}")).await;
             for (key, text) in &how {
@@ -1693,7 +1760,12 @@ impl Project {
             }
         }
         let (model, mode) = if on_claude { (model, mode) } else { (None, String::new()) };
-        let agent = Agent { session: session.clone(), letter, name, goal, color, auto_name, model, mode, created: now_ms(), ..Default::default() };
+        let mut agent = Agent { session: session.clone(), letter, name, goal, color, auto_name, model, mode, created: now_ms(), ..Default::default() };
+        if let Some(at) = place {
+            agent.task = at.task;
+            agent.role = at.role;
+            agent.dir = at.dir.map(|d| d.to_string_lossy().to_string()).unwrap_or_default();
+        }
         self.with_ws(|ws| {
             ws.state.agents.push(agent);
             ws.sessions.insert(session.clone(), info);
@@ -1704,7 +1776,7 @@ impl Project {
         })?;
         for skill in p.get("skills").and_then(Value::as_array).cloned().unwrap_or_default() {
             if let Some(id) = skill.as_str() {
-                let _ = Box::pin(self.call("agent.skill", json!({"session": session, "skill": id}))).await;
+                let _ = self.method("agent.skill", json!({"session": session, "skill": id})).await;
             }
         }
         self.emit_agent(&session);
@@ -2000,7 +2072,7 @@ impl Project {
         if list.is_empty() {
             return Ok(vec![]);
         }
-        let dir = self.ws_dir()?;
+        let dir = self.dir_of(p.get("session").and_then(Value::as_str).unwrap_or_default())?;
         let mut out = vec![];
         for f in &list {
             let name = f.get("name").and_then(Value::as_str).unwrap_or_default().to_string();

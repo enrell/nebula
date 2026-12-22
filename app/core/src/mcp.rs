@@ -15,6 +15,11 @@ pub trait Host: Send + Sync {
     fn agents_text(&self, session: &str) -> String;
     /// an automation the agent sets up for the examiner: a task that runs on a schedule in this workspace
     fn automation_put(&self, session: &str, name: &str, prompt: &str, schedule: &Value) -> Result<String, String>;
+    /// the task board: what is on it, and what a planner, an implementer and a reviewer say
+    fn board_text(&self, session: &str) -> String;
+    fn task_put(&self, session: &str, card: &Value) -> Result<String, String>;
+    fn task_report(&self, session: &str, report: &Value) -> Result<String, String>;
+    fn task_verdict(&self, session: &str, verdict: &Value) -> Result<String, String>;
     /// asks the person for an environment variable's value, and waits a while for the answer
     fn env_request(&self, session: &str, name: &str, reason: &str, link: &str, replace: bool) -> Result<String, String>;
 }
@@ -77,6 +82,51 @@ pub fn tools() -> Value {
             "name": "nebula_agents",
             "description": "What the other agents of this workspace are working on: each one's goal and what it is doing now. Read it before starting on something another agent may own.",
             "inputSchema": {"type": "object", "properties": {}}
+        },
+        {
+            "name": "nebula_board",
+            "description": "Read the project's task board: each task's number, title, state and goal.",
+            "inputSchema": {"type": "object", "properties": {}}
+        },
+        {
+            "name": "nebula_task",
+            "description": "Write a task on the project's board, or update a draft. A planner writes its own card with it: without a number it updates that card, and with another title it adds a card for another part of the work. Other agents add a draft with it when the user asks for a task. Fields left out stay as they are. The user approves the card on the board; nothing starts before that.",
+            "inputSchema": {"type": "object", "properties": {
+                "number": {"type": "integer", "description": "the draft to update"},
+                "title": {"type": "string", "description": "short and concrete, in the user's language"},
+                "goal": {"type": "string", "description": "what is wrong or missing, and what is true when it is done"},
+                "plan": {"type": "string", "description": "Markdown: how, file by file, with the decisions and their reasons"},
+                "criteria": {"type": "array", "items": {"type": "string"}, "description": "acceptance criteria, each checkable on its own"},
+                "files": {"type": "array", "items": {"type": "string"}, "description": "paths it is expected to touch"},
+                "risks": {"type": "string", "description": "what could break, and what to look at with care"}
+            }}
+        },
+        {
+            "name": "nebula_report",
+            "description": "For the agent that implements a task of the board: say that the work is done. Then end your turn: nebula runs the project's checks and another agent reviews.",
+            "inputSchema": {"type": "object", "properties": {
+                "summary": {"type": "string", "description": "what changed and why, in the user's language: a few short sentences or lines, with anything you did differently from the plan"},
+                "verify": {"type": "string", "description": "how the user can see it for themselves"},
+                "commit": {"type": "string", "description": "the message the commit should have, in the project's own style and language: a subject line, then the reason"}
+            }, "required": ["summary"]}
+        },
+        {
+            "name": "nebula_review",
+            "description": "For the agent that reviews a task of the board: your verdict. approve only when every criterion is met and there is no `must` finding.",
+            "inputSchema": {"type": "object", "properties": {
+                "verdict": {"type": "string", "enum": ["approve", "changes"]},
+                "summary": {"type": "string", "description": "one to three sentences, in the user's language"},
+                "criteria": {"type": "array", "description": "one entry for each acceptance criterion, in order", "items": {"type": "object", "properties": {
+                    "met": {"type": "boolean"},
+                    "note": {"type": "string", "description": "what in the code shows it, or what is missing"}
+                }, "required": ["met"]}},
+                "findings": {"type": "array", "items": {"type": "object", "properties": {
+                    "severity": {"type": "string", "enum": ["must", "should", "nit"]},
+                    "file": {"type": "string"},
+                    "line": {"type": "integer"},
+                    "text": {"type": "string", "description": "what is wrong and what would fix it"}
+                }, "required": ["severity", "text"]}}
+            }, "required": ["verdict", "summary", "criteria", "findings"]}
         }
     ])
 }
@@ -114,6 +164,10 @@ fn call(host: &dyn Host, name: &str, args: &Value, session: &str) -> Value {
             host.playbook_step(session, step, s("state"), s("note"))
         }
         "nebula_agents" => Ok(host.agents_text(session)),
+        "nebula_board" => Ok(host.board_text(session)),
+        "nebula_task" => host.task_put(session, args),
+        "nebula_report" => host.task_report(session, args),
+        "nebula_review" => host.task_verdict(session, args),
         "nebula_automation" => host.automation_put(session, s("name"), s("prompt"), args.get("schedule").unwrap_or(&Value::Null)),
         "nebula_env_request" => host.env_request(session, s("name"), s("reason"), s("link"), args.get("replace") == Some(&json!(true))),
         _ => Err(format!("no tool {name}")),
@@ -124,8 +178,6 @@ fn call(host: &dyn Host, name: &str, args: &Value, session: &str) -> Value {
     }
 }
 
-/// Answers one JSON-RPC message; None for a notification (no id). `caller`: the session the address names, for an engine
-/// that does not say in each call which session makes it (Claude Code)
 /// Which of the tools a mode's agents get ("": all of them)
 fn tools_of(mode: &str) -> Value {
     let mut all = tools();
@@ -133,9 +185,14 @@ fn tools_of(mode: &str) -> Value {
         // the Case is an investigation's
         all.as_array_mut().unwrap().retain(|t| !matches!(t["name"].as_str(), Some("nebula_catalog" | "nebula_catalog_put")));
     }
+    if !matches!(mode, "" | "code" | "games") {
+        all.as_array_mut().unwrap().retain(|t| !matches!(t["name"].as_str(), Some("nebula_board" | "nebula_task" | "nebula_report" | "nebula_review")));
+    }
     all
 }
 
+/// Answers one JSON-RPC message; None for a notification (no id). `caller`: the session the address names, for an engine
+/// that does not say in each call which session makes it (Claude Code)
 pub fn handle(host: &dyn Host, msg: &Value, caller: &str, mode: &str) -> Option<Value> {
     let id = msg.get("id").cloned()?;
     let method = msg.get("method").and_then(Value::as_str).unwrap_or_default();
@@ -199,6 +256,18 @@ mod tests {
             self.calls.lock().push(format!("automation {session} {name} {schedule}"));
             Ok("set up".into())
         }
+        fn board_text(&self, _: &str) -> String {
+            "empty".into()
+        }
+        fn task_put(&self, session: &str, card: &Value) -> Result<String, String> {
+            Ok(format!("{session} {card}"))
+        }
+        fn task_report(&self, _: &str, _: &Value) -> Result<String, String> {
+            Ok("reported".into())
+        }
+        fn task_verdict(&self, _: &str, _: &Value) -> Result<String, String> {
+            Ok("recorded".into())
+        }
         fn env_request(&self, session: &str, name: &str, reason: &str, _: &str, replace: bool) -> Result<String, String> {
             self.calls.lock().push(format!("env {session} {name} {reason} {replace}"));
             Ok("saved".into())
@@ -220,9 +289,11 @@ mod tests {
         assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
         assert!(handle(&h, &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}), "", "").is_none());
         let list = handle(&h, &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}), "", "").unwrap();
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 7, "live, catalog put, catalog, playbook step, automation, env request, agents");
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 11, "live, catalog put, catalog, playbook step, automation, env request, agents, and the board's four");
         let code = handle(&h, &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}), "", "code").unwrap();
-        assert!(!code.to_string().contains("nebula_catalog") && code.to_string().contains("nebula_live"));
+        assert!(!code.to_string().contains("nebula_catalog") && code.to_string().contains("nebula_live") && code.to_string().contains("nebula_review"));
+        let general = handle(&h, &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}), "", "general").unwrap();
+        assert!(!general.to_string().contains("nebula_review"));
         let bad = handle(&h, &json!({"jsonrpc": "2.0", "id": 3, "method": "nope"}), "", "").unwrap();
         assert_eq!(bad["error"]["code"], -32601);
     }

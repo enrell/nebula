@@ -3,7 +3,7 @@
 // diff of what an agent changed, skills, models, and generate. Like a real agent it calls nebula's MCP tools (the URL
 // nebula gives it) to post live entries and catalog entries.
 //   bun tests/fake-opencode.ts --port 4999 [--speed 1] [--password pw]
-import { existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -37,6 +37,7 @@ interface Session {
   interrupted: boolean;
   form?: { id: string; resolve: (v: unknown) => void } | null;
   permission: { id: string; resolve: (d: string) => void } | null;
+  rules?: Json[];
   diff: Json[];
   turns: number;
   parentID?: string;
@@ -310,7 +311,116 @@ function finishJob(job: Job, status: string, told = true) {
   if (told) emit('experimental.job.updated', { info: job.info });
 }
 
+// An agent of the board: what it does is chosen by words of the task's goal. `careless`: its first try breaks the check;
+// `hopeless`: every try does; `picky`: the reviewer sends the first good one back; `silent`: the reviewer has to be asked
+// twice for a verdict; `asks`: the implementer has a question first.
+const CARD = {
+  title: 'Accept trailing commas in lists',
+  goal: 'The parser stops at a comma before a closing bracket. Lists written over several lines end with one, so files people already have do not load.',
+  plan: '1. In `src/parse.js`, let `list()` see the closing bracket after a comma and end there.\n2. Keep two commas in a row an error: they hide a missing value.\n\nNothing else calls `list()`, so the change stays in one function.',
+  criteria: ['A list that ends with a comma parses to the same value as one without it', 'Two commas in a row are still an error'],
+  files: ['src/parse.js', 'test/parse.test.js'],
+  risks: 'A file that relied on the error to be noticed now loads.',
+};
+const PARSER = (extra: string) => `// Reads a list: [1, 2, 3]
+export function list(text) {
+  const items = [];
+  let at = 1;
+  while (at < text.length) {
+    if (text[at] === ']') return items;
+    const end = next(text, at);
+    items.push(text.slice(at, end).trim());
+    at = end + 1;
+  }
+  throw new Error('the list is not closed');
+}
+${extra}`;
+
+async function runRole(s: Session, text: string) {
+  s.running = true;
+  s.interrupted = false;
+  s.turns++;
+  const sid = s.id;
+  const role = s.instructions['nebula-role'];
+  const goal = (s.instructions['nebula-goal'] ?? '').toLowerCase();
+  const msg = id('msg');
+  const started = now();
+  const content: Json[] = [];
+  let ordinal = 0;
+  const say = async (words: string) => {
+    const at = ordinal++;
+    emit('session.text.started', { sessionID: sid, assistantMessageID: msg, ordinal: at });
+    for (const w of words.match(/.{1,14}/gs) ?? []) {
+      if (s.interrupted) break;
+      emit('session.text.delta', { sessionID: sid, assistantMessageID: msg, ordinal: at, delta: w });
+      await sleep(16);
+    }
+    emit('session.text.ended', { sessionID: sid, assistantMessageID: msg, ordinal: at, text: words });
+    content.push({ type: 'text', text: words });
+  };
+  const tool = async (name: string, input: Json, output: string, ms = 500) => {
+    const call = id('call');
+    emit('session.tool.input.started', { sessionID: sid, assistantMessageID: msg, id: call, name });
+    emit('session.tool.called', { sessionID: sid, assistantMessageID: msg, id: call, input, executed: true });
+    await sleep(ms);
+    emit('session.tool.success', { sessionID: sid, assistantMessageID: msg, id: call, content: [{ type: 'text', text: output }], executed: true });
+    content.push({ type: 'tool', id: call, name, state: { status: 'completed', input, content: [{ type: 'text', text: output }] }, time: { created: now() - ms, completed: now() } });
+  };
+  emit('session.execution.started', { sessionID: sid });
+  emit('session.step.started', { sessionID: sid, assistantMessageID: msg, agent: 'build', model: s.model ?? models[0] });
+  await sleep(200);
+  emit('session.step.first-token', { sessionID: sid, assistantMessageID: msg });
+  const file = join(s.directory, 'src/parse.js');
+  if (/You plan this task/.test(role)) {
+    await tool('read', { filePath: 'src/parse.js' }, PARSER(''));
+    await say('`list()` in `src/parse.js` reads an item after every comma, so a comma before the bracket makes it look for one that is not there. Nothing else calls it.');
+    await mcp(sid, 'nebula_task', CARD);
+    await say('I wrote the card: one function changes, and two commas in a row stay an error. Approve it on the board when it says what you want.');
+  } else if (/You review one task/.test(role)) {
+    await tool('bash', { command: 'git diff main...HEAD' }, 'diff --git a/src/parse.js b/src/parse.js', 900);
+    // what a reviewer writes must not stay
+    writeFileSync(join(s.directory, 'left-by-reviewer.txt'), 'x');
+    const code = readFileSync(file, 'utf8');
+    if (goal.includes('silent') && s.turns === 1) await say('It looks fine to me.');
+    else {
+      const count = Number(/## Acceptance criteria\n((?:\d+\. .*\n?)+)/.exec(s.messages.map((x) => x.text).join('\n'))?.[1].trim().split('\n').length ?? 0);
+      const bad = goal.includes('picky') && !code.includes('two commas');
+      const told = await mcp(sid, 'nebula_review', {
+        verdict: bad ? 'changes' : 'approve',
+        summary: bad ? 'A trailing comma works, but two commas in a row are now accepted too.' : 'Both criteria hold: the trailing comma ends the list, and two commas in a row still throw.',
+        criteria: Array.from({ length: count }, (_, i) => ({ met: !(bad && i === count - 1), note: bad && i === count - 1 ? '`[1,,2]` returns an empty item' : 'covered by the new test in test/parse.test.js' })),
+        findings: bad ? [{ severity: 'must', file: 'src/parse.js', line: 7, text: 'An empty item is pushed for `[1,,2]`. Throw when the item is empty and a comma follows.' }] : [{ severity: 'nit', file: 'src/parse.js', line: 4, text: '`at` could be named for what it holds.' }],
+      });
+      await say(told ?? 'nebula did not answer');
+    }
+  } else {
+    await mcp(sid, 'nebula_live', { text: 'Reading how lists are parsed', state: 'trying' });
+    await tool('read', { filePath: 'src/parse.js' }, PARSER(''), 700);
+    if (goal.includes('asks') && s.turns === 1) {
+      await say('Should two commas in a row stay an error?');
+      return finish(s, msg, content, started, s.interrupted);
+    }
+    const broken = goal.includes('hopeless') || (goal.includes('careless') && s.turns === 1);
+    const kept = existsSync(file) ? readFileSync(file, 'utf8') : '';
+    const extra = [broken ? '// broken\n' : '', /reviewed your work/.test(text) || kept.includes('two commas') ? '// two commas in a row are an error\n' : '', /The user looked/.test(text) ? '// as the user asked\n' : ''].join('');
+    if (!s.interrupted) {
+      mkdirSync(join(s.directory, 'test'), { recursive: true });
+      mkdirSync(join(s.directory, 'src'), { recursive: true });
+      writeFileSync(file, PARSER(extra));
+      writeFileSync(join(s.directory, 'test/parse.test.js'), "import { list } from '../src/parse.js';\n\ntest('a comma before the bracket', () => {\n  expect(list('[1, 2,]')).toEqual(['1', '2']);\n});\n");
+      await tool('edit', { filePath: 'src/parse.js' }, 'edited', 900);
+    }
+    if (!s.interrupted) {
+      await mcp(sid, 'nebula_live', { text: 'A comma before the bracket ends the list', state: 'ok' });
+      await mcp(sid, 'nebula_report', { summary: 'A comma before the closing bracket now ends the list. The check is in `list()`, where the item is read; nothing else changed.', verify: 'Run the tests, or load a file whose lists end with a comma.', commit: 'Accept trailing commas in lists\n\nLists written over several lines end with one.' });
+      await say('Done: a list may end with a comma now, and there is a test for it.');
+    }
+  }
+  return finish(s, msg, content, started, s.interrupted);
+}
+
 async function run(s: Session, text: string) {
+  if (s.instructions['nebula-role'] && !s.parentID) return runRole(s, text);
   if (/subagents?/i.test(text) && !s.parentID) return runSubagents(s);
   if (/in the background/i.test(text) && !s.parentID) runInBackground(s, text);
   s.running = true;
@@ -571,7 +681,7 @@ Bun.serve({
       return new Response(null, { status: 204 });
     }
     if (p === '/api/session' && req.method === 'POST') {
-      const s: Session = { id: id('ses'), title: body.title ?? '', created: now(), model: body.model ?? null, metadata: body.metadata ?? {}, directory: body.location?.directory ?? '/', messages: [], inbox: [], instructions: {}, running: false, interrupted: false, permission: null, diff: [], turns: 0 };
+      const s: Session = { id: id('ses'), title: body.title ?? '', created: now(), model: body.model ?? null, metadata: body.metadata ?? {}, rules: body.permissions, directory: body.location?.directory ?? '/', messages: [], inbox: [], instructions: {}, running: false, interrupted: false, permission: null, diff: [], turns: 0 };
       sessions.set(s.id, s);
       emit('session.created', { sessionID: s.id });
       return json({ data: { id: s.id, model: s.model, metadata: s.metadata, time: { created: now() }, location: { directory: s.directory } } });
@@ -602,7 +712,7 @@ Bun.serve({
         s.title = body.title ?? s.title;
         if (typeof body.archived === 'boolean') s.archived = body.archived;
       }
-      return json({ data: { id: s.id, title: s.title, parentID: s.parentID, model: s.model, metadata: s.metadata, location: { directory: s.directory } } });
+      return json({ data: { id: s.id, title: s.title, parentID: s.parentID, model: s.model, metadata: s.metadata, permissions: s.rules, location: { directory: s.directory } } });
     }
     if ((m = p.match(/^\/api\/session\/([^/]+)\/(message|inbox|prompt|synthetic|interrupt|model|generate|diff)$/))) {
       const s = sessions.get(m[1]);

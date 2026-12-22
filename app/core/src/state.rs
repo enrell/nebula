@@ -84,6 +84,20 @@ pub struct Agent {
     /// its side chat: an opencode session for questions about it that leave it alone
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub side: Option<String>,
+    /// the board's task it works on (0: none), as what (plan, implement, art, review), and in which worktree
+    #[serde(default, skip_serializing_if = "none")]
+    pub task: u32,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub role: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub dir: String,
+    /// a planner that wrote its card already: another title is another card
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wrote: bool,
+}
+
+fn none(n: &u32) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -144,7 +158,7 @@ impl WorkspaceState {
     }
 
     pub fn open_agents(&self) -> usize {
-        self.agents.iter().filter(|a| !a.archived).count()
+        self.agents.iter().filter(|a| !a.archived && a.task == 0).count()
     }
 }
 
@@ -204,6 +218,8 @@ pub struct Settings {
     /// MCP servers both engines get
     #[serde(default)]
     pub connectors: Vec<crate::harness::Connector>,
+    #[serde(default)]
+    pub board: crate::board::BoardSettings,
     /// how the window looks (colors, fonts, sizes, density, diffs): the UI's to read and write
     #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
     pub appearance: serde_json::Value,
@@ -218,7 +234,7 @@ fn dark() -> String {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { opencode: Launch::default(), claude: ClaudeSettings::default(), summaries: true, recent: vec![], theme: dark(), default_model: String::new(), default_variant: String::new(), modes: BTreeMap::new(), folder_modes: BTreeMap::new(), favorites: vec![], connectors: vec![], appearance: serde_json::Value::Null }
+        Settings { opencode: Launch::default(), claude: ClaudeSettings::default(), summaries: true, recent: vec![], theme: dark(), default_model: String::new(), default_variant: String::new(), modes: BTreeMap::new(), folder_modes: BTreeMap::new(), favorites: vec![], connectors: vec![], board: Default::default(), appearance: serde_json::Value::Null }
     }
 }
 

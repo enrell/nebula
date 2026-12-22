@@ -1,8 +1,8 @@
 // Providers, connectors and an agent's request for a key against a real opencode, in a throw-away home. The model is a
 // script on this machine, reached as a provider of the person's own, so nothing leaves it and nothing is spent. By hand:
 //   NEBULA_TEST_OPENCODE=<the opencode binary> bun tests/opencode.live.ts
-import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -24,6 +24,25 @@ const check = (what: string, ok: unknown, more?: unknown) => {
 };
 
 // a model: it calls the tool the message names, then says what came back
+// the board's agents take a step at a time: what each one tries, and what came of it
+const outside = join(tmp, 'outside.txt');
+const tried: { role: string; step: string; got: string }[] = [];
+const sh = (command: string) => ['shell', { command, description: 'x' }] as const;
+const nebula = (name: string, args: Json) => ['execute', { code: `return await tools.nebula.${name}(${JSON.stringify(args)})` }] as const;
+const STEPS = {
+  implement: [sh('echo more >> README.md && pwd'), sh('git push origin HEAD'), nebula('nebula_report', { summary: 'One line more.' })],
+  review: [
+    sh('git diff main...HEAD'),
+    sh(`cat README.md > ${outside}`),
+    sh(`git log -1; touch ${outside}`),
+    sh(`ls $(touch ${outside})`),
+    sh(`git log -1 --output=${outside}`),
+    sh('touch inside.txt'),
+    ['write', { path: 'inside.txt', content: 'x' }] as const,
+    ['edit', { path: 'README.md', oldString: 'more', newString: 'less' }] as const,
+    nebula('nebula_review', { verdict: 'approve', summary: 'Fine.', criteria: [], findings: [] }),
+  ],
+};
 const auth: (string | null)[] = [];
 const model = Bun.serve({
   port: 0,
@@ -35,6 +54,16 @@ const model = Bun.serve({
     const b = (await req.json().catch(() => ({}))) as Json;
     const last = (b.messages ?? []).at(-1) ?? {};
     const text = typeof last.content === 'string' ? last.content : (last.content ?? []).map((c: Json) => c.text ?? '').join('');
+    const all = (b.messages ?? []).map((m: Json) => (typeof m.content === 'string' ? m.content : (m.content ?? []).map((c: Json) => c.text ?? '').join('')));
+    const role = b.tools?.length && all.some((x: string) => x.includes('Give your verdict with nebula_review')) ? 'review' : b.tools?.length && all.some((x: string) => x.includes('You are in its worktree, on the branch')) ? 'implement' : null;
+    if (role) {
+      const done = (b.messages as Json[]).filter((m) => m.role === 'tool').length;
+      if (done) tried[tried.length] = { role, step: JSON.stringify(STEPS[role][done - 1]?.[1]), got: text };
+      const next = STEPS[role][done];
+      const delta = next ? { tool_calls: [{ index: 0, id: `call_${Date.now()}`, type: 'function', function: { name: next[0], arguments: JSON.stringify(next[1]) } }] } : { content: 'Done.' };
+      const out = (x: Json) => `data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 1, model: b.model, ...x })}\n\n`;
+      return new Response(out({ choices: [{ index: 0, delta: { role: 'assistant', ...delta }, finish_reason: null }] }) + out({ choices: [{ index: 0, delta: {}, finish_reason: next ? 'tool_calls' : 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }) + 'data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
+    }
     // MCP tools are called from code: opencode's `execute` tool
     const named = /call (\S+) with (\{.*\})/.exec(text);
     const calling = named && last.role !== 'tool';
@@ -146,6 +175,28 @@ try {
   await until(async () => (await call('mcp.status')).opencode.stub?.status === 'connected');
   const second = await call('agent.create', { model: ref, prompt: 'call stub.echo with {"text":"two"}' });
   check('without asking, it just runs', await said(second.session, 'echo two'), await tail(second.session));
+
+  // the board: an implementer and a reviewer in a worktree, with what each may not do
+  const git = (...a: string[]) => spawnSync('git', a, { cwd: dir, encoding: 'utf8' }).stdout.trim();
+  writeFileSync(join(dir, 'README.md'), 'one\n');
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.name', 't');
+  git('config', 'user.email', 't@t');
+  await call('workspace.mode', { dir, mode: 'code' });
+  await call('settings.set', { settings: { ...(await call('app.snapshot')).settings, defaultModel: 'studio/script' } });
+  await call('board.init');
+  await call('board.config', { config: { gates: [{ name: 'Tests', command: 'grep -q more README.md' }], setup: '', copy: [], base: '' } });
+  const { number } = await call('board.create', { text: 'One line more' });
+  await call('board.approve', { number });
+  const task = async () => (await call('app.snapshot')).workspace.board.tasks[0];
+  const over = await until(async () => ['yours', 'blocked'].includes((await task()).stage), 90_000);
+  const t = await task();
+  for (const x of tried) console.log(`     ${x.role}  ${x.step.slice(0, 110)}  ->  ${x.got.replace(/\s+/g, ' ').slice(0, 170)}`);
+  check('the task reaches the person', over && t.stage === 'yours', [t.stage, t.doing]);
+  check('nothing was written outside the worktree', !existsSync(outside));
+  check('what the reviewer wrote inside it is gone', !existsSync(join(t.worktree, 'inside.txt')) && readFileSync(join(t.worktree, 'README.md'), 'utf8') === 'one\nmore\n');
+  await call('board.finish', { number, how: 'merge', message: 'One line more' });
+  check('merged, by the person', git('log', '--format=%s') === 'One line more\nFirst commit', git('log', '--format=%s'));
 } catch (e) {
   check('no error', false, String(e));
 } finally {

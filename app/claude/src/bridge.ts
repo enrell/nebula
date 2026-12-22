@@ -96,6 +96,9 @@ interface Setup {
   title?: string;
   /** nebula's connectors: the servers this workspace has, the ones it goes without, and the ones whose every use asks */
   connectors?: { on: Record<string, any>; off: string[]; ask: string[] };
+  /** what its role on the board may do without asking, and never: Claude Code's own permission rules */
+  allow?: string[];
+  deny?: string[];
 }
 
 interface Ask {
@@ -140,7 +143,8 @@ class Session {
       settingSources: ['user', 'project', 'local'],
       mcpServers: { ...(s.connectors?.on ?? {}), ...(s.mcp ? { nebula: { type: 'http', url: s.mcp } } : {}) },
       // signed in to from Claude Code itself, a connector is there in every session: the ones that are off stay out
-      ...(s.connectors?.off.length ? { disallowedTools: s.connectors.off.map((id) => `mcp__${id}`) } : {}),
+      disallowedTools: [...(s.connectors?.off ?? []).map((id) => `mcp__${id}`), ...(s.deny ?? [])],
+      ...(s.allow?.length ? { allowedTools: s.allow } : {}),
       ...(s.connectors?.ask.length ? { settings: { permissions: { ask: s.connectors.ask.map((id) => `mcp__${id}`) } } } : {}),
       // over stdin: the address holds a secret, and anyone on the machine can read a command line
       mcpServersDelivery: 'initialize',
@@ -467,7 +471,7 @@ const methods: Record<string, (p: Json) => unknown> = {
     return true;
   },
   'session.open': (p) => {
-    const setup: Setup = { dir: p.dir, model: p.model || undefined, effort: p.effort || undefined, mode: p.mode || undefined, mcp: p.mcp || undefined, title: p.title || undefined, connectors: p.connectors || undefined };
+    const setup: Setup = { dir: p.dir, model: p.model || undefined, effort: p.effort || undefined, mode: p.mode || undefined, mcp: p.mcp || undefined, title: p.title || undefined, connectors: p.connectors || undefined, allow: p.allow || undefined, deny: p.deny || undefined };
     if (!sessions.has(p.session)) sessions.set(p.session, new Session(p.session, p.uuid, setup));
     return true;
   },

@@ -359,6 +359,18 @@ impl crate::mcp::Host for Hub {
     fn automation_put(&self, session: &str, name: &str, prompt: &str, schedule: &Value) -> Result<String, String> {
         self.caller(session).automation_put(session, name, prompt, schedule)
     }
+    fn board_text(&self, session: &str) -> String {
+        self.caller(session).board_text()
+    }
+    fn task_put(&self, session: &str, card: &Value) -> Result<String, String> {
+        self.caller(session).task_put(session, card)
+    }
+    fn task_report(&self, session: &str, report: &Value) -> Result<String, String> {
+        self.caller(session).task_report(session, report)
+    }
+    fn task_verdict(&self, session: &str, verdict: &Value) -> Result<String, String> {
+        self.caller(session).task_verdict(session, verdict)
+    }
     fn env_request(&self, session: &str, name: &str, reason: &str, link: &str, replace: bool) -> Result<String, String> {
         Hub::env_request(self, session, name, reason, link, replace)
     }

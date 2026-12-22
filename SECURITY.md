@@ -49,6 +49,14 @@ and is not a vulnerability follows from that:
   a variable you did not confirm, is.
 - **Connectors** run or call MCP servers you add, with your account there.
   Each use asks first unless you turn that off.
+- **The board** runs commands: the checks and the setup you confirmed for a
+  project, as you, in a task's worktree, on code an agent wrote. A way to
+  make it run a command you did not confirm, or to merge, push or open a
+  request without your click, is a vulnerability. Planners and reviewers are
+  refused edits and most commands, and implementers `git push` and pull
+  requests, by the engine's own permission rules: that keeps a cooperating
+  agent in its role and is no sandbox. Your own rules for Claude Code apply
+  to them too.
 - **Another machine** is reached with the system's `ssh` and your keys, through
   a forwarded local port. Nothing listens beyond 127.0.0.1 on either side.
 - **Background commands**: Stop ends commands an agent started, and on Linux

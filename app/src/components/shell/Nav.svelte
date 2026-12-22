@@ -7,7 +7,7 @@
   import { cubicOut } from 'svelte/easing';
   import { app } from '../../lib/app.svelte';
   import { ago } from '../../lib/format';
-  import { MODE_INFO } from '../../lib/modes';
+  import { MODE_INFO, modeInfo } from '../../lib/modes';
   import type { Project, WorkMode } from '../../lib/types';
   import Icon from '../Icon.svelte';
   
@@ -37,9 +37,13 @@
   const home = $derived(app.snap?.generalDir);
   // the conversations about no folder come first, on their own
   const shown = $derived(app.projects.filter((p) => p.mode === app.mode).sort((a, b) => Number(b.dir === home) - Number(a.dir === home)));
-  const waitingIn = (m: WorkMode) => app.projects.filter((p) => p.mode === m).flatMap((p) => p.agents).filter((a) => a.activity.state === 'waiting').length;
+  const board = $derived(app.projects.find((p) => p.dir === app.ws?.dir)?.board);
+  const forYou = (p: Project) => (modeInfo(p.mode).board ? (p.board?.yours ?? 0) + (p.board?.blocked ?? 0) : 0);
+  const waitingIn = (m: WorkMode) => app.projects.filter((p) => p.mode === m).reduce((n, p) => n + p.agents.filter((a) => a.activity.state === 'waiting').length + forYou(p), 0);
   const workingIn = (m: WorkMode) => app.projects.some((p) => p.mode === m && p.agents.some((a) => a.activity.state === 'working'));
-  const ordered = (p: Project) => [...p.agents].sort((x, y) => (p.dir === home ? y.created - x.created : x.letter.localeCompare(y.letter)));
+  // the board's agents are on their tasks' cards: here only while they work or wait
+  const listed = (p: Project) => p.agents.filter((a) => !a.task || a.session === app.selected || a.activity.state === 'waiting' || a.activity.state === 'working');
+  const ordered = (p: Project) => listed(p).sort((x, y) => (p.dir === home ? y.created - x.created : (x.task ?? 0) - (y.task ?? 0) || x.letter.localeCompare(y.letter)));
   /** the folder whose "use it for" row is open */
   let using = $state<string | null>(null);
   function another() {
@@ -77,6 +81,13 @@
     <button class="item" onclick={() => app.showHome()} title="Type its task and it starts (Ctrl+N); with options: Ctrl+Shift+N">
       <Icon name="plus" size={13} /> New {app.info.agent}
     </button>
+    {#if app.info.board}
+      <button class="item" class:on={app.view === 'board'} disabled={!app.ws} title="Tasks that agents plan, implement and review (Ctrl+2)" onclick={() => app.openTask(null)}>
+        <Icon name="board" size={13} /> Board
+        {#if board?.yours || board?.blocked}<span class="count needs" title="{board.yours} ready for you, {board.blocked} stopped">{board.yours + board.blocked}</span>
+        {:else if board?.working}<span class="spin count" title="{board.working} at work"></span>{/if}
+      </button>
+    {/if}
     <button class="item" class:on={app.view === 'automations'} onclick={() => (app.view = 'automations')}>
       <Icon name="refresh" size={13} /> Automations
     </button>
@@ -103,6 +114,7 @@
             <Icon name="folder" size={13} />
             <span class="ellipsis">{p.name}</span>
             {#if app.remote}<span class="host mono">{app.remote}</span>{/if}
+            {#if !inView && forYou(p)}<span class="count needs" title="Tasks waiting for you on its board">{forYou(p)}</span>{/if}
             {#if p.server.status !== 'running' && !inView}<span class="off" title={p.server.error ?? p.server.status}></span>{/if}
           </button>
           {#if !inView && p.agents.length}
@@ -131,7 +143,7 @@
                   style="--c: var(--agent-{a.color % 8})"
                   onclick={() => app.select(a.session)}
                   aria-current={on ? 'true' : undefined}
-                  title="{a.letter} · {a.name}{a.summary || a.goal ? `\n${a.summary || a.goal}` : ''}{a.playbook ? `\n${a.playbook.name}: ${a.playbook.steps.filter((s) => s.state === 'done').length} of ${a.playbook.steps.length} steps` : ''}{inView ? `\nAlt+${app.agents.indexOf(a) + 1}` : ''}"
+                  title="{a.task ? 'Task ' : ''}{a.letter} · {a.name}{a.summary || a.goal ? `\n${a.summary || a.goal}` : ''}{a.playbook ? `\n${a.playbook.name}: ${a.playbook.steps.filter((s) => s.state === 'done').length} of ${a.playbook.steps.length} steps` : ''}{inView ? `\nAlt+${app.agents.indexOf(a) + 1}` : ''}"
                 >
                   <span class="dot-c" class:pulse={st === 'working'} aria-hidden="true"></span>
                   <span class="name ellipsis">{a.name}</span>
@@ -333,6 +345,9 @@
   .item.on {
     background: var(--raised-2);
     color: var(--text);
+  }
+  .count {
+    margin-left: auto;
   }
   .item:disabled {
     opacity: 0.45;

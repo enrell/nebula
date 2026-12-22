@@ -122,6 +122,103 @@ export interface Agent {
   subagents: Sub[];
   /** what it (or one of its subagents) left running in the background, oldest first */
   jobs?: Job[];
+  /** the board's task it works on, and as what (plan, implement, art, review) */
+  task?: number;
+  role?: string;
+  /** the worktree it works in, when it is not the workspace */
+  dir?: string;
+}
+
+export type Stage = 'draft' | 'ready' | 'implementing' | 'checks' | 'review' | 'yours' | 'done' | 'blocked';
+
+/** who does a role of the board: provider/model ('' = the default) and effort */
+export interface Role {
+  model: string;
+  variant: string;
+  mode?: string;
+}
+
+export interface Gate {
+  name: string;
+  command: string;
+}
+
+export interface GateRun extends Gate {
+  state: 'waiting' | 'running' | 'passed' | 'failed' | 'stopped';
+  ms: number;
+  output: string;
+}
+
+export interface Finding {
+  severity: 'must' | 'should' | 'nit';
+  file: string;
+  line: number | null;
+  text: string;
+}
+
+export interface Verdict {
+  approved: boolean;
+  summary: string;
+  findings: Finding[];
+  criteria: { met: boolean; note: string }[];
+}
+
+/** a task of the board (core/src/board.rs) */
+export interface Task {
+  number: number;
+  title: string;
+  goal: string;
+  plan: string;
+  criteria: string[];
+  files: string[];
+  risks: string;
+  kind: string;
+  stage: Stage;
+  created: number;
+  updated: number;
+  roles: Record<string, Role>;
+  paused: boolean;
+  doing: string;
+  round: number;
+  base: string;
+  branch: string;
+  worktree: string;
+  planner: string;
+  implementer: string;
+  reviewer: string;
+  runs: GateRun[];
+  verdict: Verdict | null;
+  report: string;
+  verify: string;
+  message: string;
+  outcome: '' | 'merged' | 'request' | 'kept';
+  url: string;
+  history: { time: number; kind: string; text: string }[];
+}
+
+export interface BoardConfig {
+  confirmed: boolean;
+  setup: string;
+  gates: Gate[];
+  copy: string[];
+  base: string;
+}
+
+export interface Board {
+  config: BoardConfig;
+  tasks: Task[];
+}
+
+export interface BoardCounts {
+  yours: number;
+  blocked: number;
+  working: number;
+}
+
+export interface BoardSettings {
+  parallel: number;
+  rounds: number;
+  roles: Record<string, Role>;
 }
 
 /** a background job of opencode's: a shell command, mostly */
@@ -264,6 +361,7 @@ export interface Workspace {
   skills: Skill[];
   models: Model[];
   defaultModel: (ModelRef & { modelID?: string; name?: string }) | null;
+  board: Board;
 }
 
 export interface Launch {
@@ -298,6 +396,7 @@ export interface Settings {
   favorites: string[];
   /** MCP servers both engines get */
   connectors: Connector[];
+  board: BoardSettings;
   /** how the window looks (see lib/look.ts) */
   appearance?: unknown;
 }
@@ -357,6 +456,7 @@ export interface Project {
   mode: WorkMode;
   server: { version: string; status: string; error?: string | null };
   agents: Agent[];
+  board: BoardCounts;
 }
 
 export interface Snapshot {
@@ -402,6 +502,8 @@ export type CoreEvent = { dir?: string } & (
   | { type: 'automations' }
   | { type: 'env.requests'; requests: EnvRequest[] }
   | { type: 'connectors' }
+  | { type: 'board'; board: Board; counts: BoardCounts }
+  | { type: 'board.news'; number: number; title: string; stage: Stage; text: string }
 );
 
 export type Schedule = { kind: 'interval'; minutes: number } | { kind: 'daily'; time: string } | { kind: 'weekdays'; time: string };

@@ -34,18 +34,23 @@ pub fn max_agents(mode: &str) -> usize {
     }
 }
 
-/// Where conversations that are about no folder keep what they make
-pub fn general_dir() -> PathBuf {
+/// What nebula keeps on this machine besides its settings: that folder, and the worktrees of the boards' tasks
+pub fn data_dir() -> PathBuf {
     if std::env::var_os("NEBULA_CONFIG_DIR").is_some_and(|d| !d.is_empty()) {
-        return crate::state::config_dir().join("general");
+        return crate::state::config_dir();
     }
     let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
     if cfg!(windows) {
         if let Some(d) = var("LOCALAPPDATA") {
-            return d.join("nebula/general");
+            return d.join("nebula");
         }
     }
-    var("XDG_DATA_HOME").unwrap_or_else(|| var("HOME").or_else(|| var("USERPROFILE")).unwrap_or_default().join(".local/share")).join("nebula/general")
+    var("XDG_DATA_HOME").unwrap_or_else(|| var("HOME").or_else(|| var("USERPROFILE")).unwrap_or_default().join(".local/share")).join("nebula")
+}
+
+/// Where conversations that are about no folder keep what they make
+pub fn general_dir() -> PathBuf {
+    data_dir().join("general")
 }
 
 impl Project {

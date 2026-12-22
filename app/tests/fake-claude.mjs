@@ -98,7 +98,19 @@ async function turn(content) {
   say({ type: 'system', subtype: 'init', claude_code_version: '2.1.354', model, apiKeySource: 'none', cwd: process.cwd(), tools: [], mcp_servers: [], permissionMode: mode, slash_commands: [], output_style: 'default', skills: [], plugins: [] });
   say({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.16, resetsAt: Math.floor(Date.now() / 1000) + 3600, unifiedWindows: { five_hour: { utilization: 0.16, resetsAt: Math.floor(Date.now() / 1000) + 3600, status: 'allowed' }, seven_day: { utilization: 0.42, resetsAt: Math.floor(Date.now() / 1000) + 86400, status: 'allowed' } } } });
   let error = null;
-  if (/reach the limit/.test(said)) {
+  if (/You review one task/.test(prompt)) {
+    // a reviewer of nebula's board: its verdict goes through nebula's own tool
+    const criteria = (/## Acceptance criteria\n((?:\d+\. .*\n?)+)/.exec(said)?.[1].trim().split('\n') ?? []).map(() => ({ met: true, note: 'read by Claude' }));
+    const input = { verdict: 'approve', summary: 'Claude read it: every criterion holds.', criteria, findings: [] };
+    await tool('mcp__nebula__nebula_review', input, '', {
+      before: async () => {
+        const res = await fetch(nebula, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'nebula_review', arguments: input } }) });
+        const { result } = await res.json();
+        return { result: result.content, error: !!result.isError };
+      },
+    });
+    await text('Reviewed.');
+  } else if (/reach the limit/.test(said)) {
     say({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour', utilization: 1, isUsingOverage: false, resetsAt: Math.ceil(Date.now() / 1000) + 1 } });
     error = 'You have reached your usage limit';
   } else if (/needs permission/.test(said)) {
@@ -184,10 +196,14 @@ async function pump() {
 }
 
 let servers = [];
+let prompt = '';
+let nebula = '';
 function control(r) {
   switch (r.subtype) {
     case 'initialize':
       servers = Object.keys(r.mcpServers ?? {});
+      prompt = r.appendSystemPrompt ?? '';
+      nebula = r.mcpServers?.nebula?.url ?? '';
       log({ initialize: { mcp: Object.keys(r.mcpServers ?? {}).sort(), ask: (typeof r.settings === 'string' ? JSON.parse(r.settings) : r.settings)?.permissions?.ask, append: r.appendSystemPrompt ?? '' } });
       return { ...(r.mcpServers ? { mcp_servers_applied: true } : {}), ...(r.settings ? { settings_applied: true } : {}), commands: [{ name: 'compact', description: 'Free up context by summarizing the conversation so far', argumentHint: '', builtin: true }, { name: 'review-pr', description: 'Review a pull request', argumentHint: '<number>' }], agents: [], output_style: 'default', available_output_styles: ['default'], models: MODELS, account: { email: 'someone@example.com', organization: 'Someone', subscriptionType: 'Claude Max', apiProvider: 'firstParty' }, pid: process.pid };
     case 'interrupt':

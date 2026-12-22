@@ -8,7 +8,7 @@ import { MODE_INFO, modeInfo, type ModeInfo } from './modes';
 import type { Agent, Attachment, Change, Command, CoreEvent, DiffFile, Entry, Item, Settings, Snapshot, Sub, Workspace, Project, WorkMode } from './types';
 
 /** what the middle of the window shows */
-export type View = 'agents' | 'automations' | 'codereview';
+export type View = 'agents' | 'board' | 'automations' | 'codereview';
 
 /** what the right panel can hold, as tabs */
 export type Tool = 'live' | 'subagents' | 'case' | 'requests' | 'tests' | 'review' | 'files' | 'terminal' | 'browser' | 'chat' | 'prs';
@@ -159,6 +159,29 @@ class AppState {
     this.applySnapshot(snap);
     this.toast('ok', `${dir.split(/[\\/]/).filter(Boolean).pop()} is now in ${modeInfo(m).label}`);
   }
+  /** the board's task in view (null: the board itself) */
+  boardTask = $state<number | null>(null);
+  /** the board's new task box takes the focus */
+  focusTask = $state(false);
+
+  openTask(n: number | null) {
+    this.settingsPage = false;
+    this.boardTask = n;
+    this.view = 'board';
+  }
+
+  /** a task of any open workspace: that one comes into view first */
+  async openTaskOf(dir: string | undefined, n: number) {
+    if (dir && dir !== this.ws?.dir) await this.openWorkspace(dir);
+    this.openTask(n);
+  }
+
+  /** the conversation of one of a task's agents */
+  async openTaskAgent(n: number, role: 'plan' | 'implement' | 'review') {
+    const r = await this.run<{ session: string }>('board.agent', { number: n, role });
+    if (r) this.select(r.session);
+  }
+
   /** the full-window settings page */
   settingsPage = $state(false);
   /** the New investigation dialog */
@@ -268,7 +291,8 @@ class AppState {
   }
 
   get agents(): Agent[] {
-    return [...(this.ws?.agents ?? [])].sort((a, b) => a.letter.localeCompare(b.letter));
+    // the board's agents after the person's own
+    return [...(this.ws?.agents ?? [])].sort((a, b) => (a.task ?? 0) - (b.task ?? 0) || a.letter.localeCompare(b.letter));
   }
 
   get agent(): Agent | null {
@@ -378,7 +402,9 @@ class AppState {
     }
     if (prev !== ws.dir || was !== ws.mode) this.keepMode(ws.mode);
     this.lastDir[ws.mode] = ws.dir;
+    if (this.view === 'board' && !modeInfo(ws.mode).board) this.view = 'agents';
     if (prev !== ws.dir) {
+      this.boardTask = null;
       this.diffs = {};
       this.sub = null;
       void this.loadCommands();
@@ -391,7 +417,7 @@ class AppState {
     // a workspace just opened shows its first agent; the start screen (nothing selected) stays as it is
     if (prev !== ws.dir || (this.selected && !ws.agents.some((a) => a.session === this.selected))) {
       const before = prev !== ws.dir ? this.lastSelected[ws.dir] : undefined;
-      this.selected = this.agents.find((a) => a.session === before)?.session ?? this.agents[0]?.session ?? null;
+      this.selected = this.agents.find((a) => a.session === before)?.session ?? this.agents.find((a) => !a.task)?.session ?? null;
     }
     if (this.selected) void this.loadTimeline(this.selected);
   }
@@ -425,6 +451,7 @@ class AppState {
       else p.agents.push(ev.agent);
     } else if (ev.type === 'agent.removed') p.agents = p.agents.filter((a) => a.session !== ev.session);
     else if (ev.type === 'server') p.server = { ...p.server, status: ev.status, error: ev.error };
+    else if (ev.type === 'board') p.board = ev.counts;
   }
 
   /** it just started waiting (or asks something new): tell the examiner if they are elsewhere */
@@ -435,7 +462,7 @@ class AppState {
 
   onEvent(ev: CoreEvent) {
     const ws = this.snap?.workspace;
-    if (ev.dir && ev.dir !== ws?.dir && ['agent', 'agent.removed', 'catalog', 'server', 'review', 'context'].includes(ev.type)) {
+    if (ev.dir && ev.dir !== ws?.dir && ['agent', 'agent.removed', 'catalog', 'server', 'review', 'context', 'board'].includes(ev.type)) {
       const p = this.snap?.projects.find((x) => x.dir === ev.dir);
       if (p) this.onOther(ev, p);
       return;
@@ -455,7 +482,7 @@ class AppState {
       case 'agent.removed': {
         if (!ws) return;
         ws.agents = ws.agents.filter((a) => a.session !== ev.session);
-        if (this.selected === ev.session) this.selected = this.agents[0]?.session ?? null;
+        if (this.selected === ev.session) this.selected = this.agents.find((a) => !a.task)?.session ?? null;
         break;
       }
       case 'timeline':
@@ -503,6 +530,21 @@ class AppState {
       case 'connectors':
         this.connectorsRev++;
         break;
+      case 'board': {
+        if (ws) ws.board = ev.board;
+        const p = this.snap?.projects.find((x) => x.dir === ev.dir);
+        if (p) p.board = ev.counts;
+        break;
+      }
+      // a task that needs the person, wherever they are in the window
+      case 'board.news': {
+        const at = ev.dir;
+        const open = () => void this.openTaskOf(at, ev.number);
+        const what = ev.stage === 'yours' ? 'is ready for you' : ev.stage === 'blocked' ? 'is blocked' : 'stopped';
+        if (!(this.view === 'board' && this.ws?.dir === at)) this.toast(ev.stage === 'yours' ? 'ok' : 'warn', `Task ${ev.number} ${what}: ${ev.title}`, { label: 'Open', run: open });
+        void notify(`Task ${ev.number} ${what}`, `${ev.title}\n${ev.text}`, `task-${ev.number}`, open);
+        break;
+      }
       case 'env.requests': {
         if (!this.snap) return;
         const known = new Set(this.snap.envRequests.map((r) => r.id));
@@ -725,9 +767,20 @@ class AppState {
     const p = this.projects.find((x) => x.dir === dir);
     if (!p) return;
     const busy = p.agents.filter((a) => a.activity.state === 'working' || a.jobs?.some((j) => j.status === 'running'));
-    if (busy.length && !anyway) {
-      this.toast('warn', `${busy.length === 1 ? `${busy[0].name} is` : `${busy.length} agents are`} working in ${p.name}: closing it stops ${busy.length === 1 ? 'it' : 'them'}`, { label: 'Close anyway', run: () => void this.closeWorkspace(dir, true) });
+    const tasks = p.board?.working ?? 0;
+    if ((busy.length || tasks) && !anyway) {
+      const who = tasks ? `${tasks} task${tasks === 1 ? ' is' : 's are'}` : busy.length === 1 ? `${busy[0].name} is` : `${busy.length} agents are`;
+      this.toast('warn', `${who} working in ${p.name}: closing it stops ${(tasks || busy.length) === 1 ? 'it' : 'them'}`, { label: 'Close anyway', run: () => void this.closeWorkspace(dir, true) });
       return;
+    }
+    // the window stays in its kind of work: another of its folders, or its start screen
+    if (dir === this.ws?.dir) {
+      const next = this.projects.find((x) => x.mode === p.mode && x.dir !== dir);
+      if (next) await this.openWorkspace(next.dir);
+      else {
+        const left = await this.run<Snapshot>('workspace.leave');
+        if (left) this.applySnapshot(left);
+      }
     }
     const snap = await this.run<Snapshot>('workspace.close', { dir });
     if (!snap) return;
