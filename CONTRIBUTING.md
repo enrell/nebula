@@ -5,53 +5,33 @@ easy to review and merge.
 
 ## Build and run
 
-You need Qt >= 6.5 (Quick, WebEngine, WebChannel), libvterm >= 0.3, CMake and Ninja; `node` only if you touch
-`renderer/` or the opencode case plugin. [`just`](https://github.com/casey/just) wraps the usual loops:
+nebula has two parts: the desktop app in `app/` (Tauri 2, a Rust core, a Svelte UI) and `nebula-fx` in `src/`, the
+C++ forensic engine it runs. [`just`](https://github.com/casey/just) wraps the usual loops:
 
 | Recipe | What |
 |---|---|
-| `just build` / `just run` / `just install` | release build / build and run / install |
-| `just system-install` / `just system-uninstall` | build the checkout and install it on your desktop (on Arch as a pacman package) / remove it |
-| `just dev` | debug build, isolated instance (own socket and state); QML reloads from disk on save |
-| `just watch` | rebuild and restart the dev instance when C++ changes |
-| `just test` | C++ unit tests (including the view checker running in Qt's JS engine) |
-| `just e2e`, `just e2e-persist`, `just e2e-agents`, `just e2e-views` | end-to-end tests against a throw-away instance |
-| `just renderer` | rebuild and test the views renderer (`renderer/dist` is committed) |
-| `just screenshots` / `just media` | regenerate the screenshots (headless) / the README GIFs and view images (Xvfb, Mesa, ffmpeg, xdotool) |
-| `just ctl <args>` / `just dctl <args>` / `just events` | talk to the running / dev instance, stream agent events |
-| `just pkg` / `just release-local` | Arch package from the checkout / every release artifact in docker containers |
-| `just lint` / `just fmt` | static checks / formatting |
-| `just fx-build` / `just fx-test` | core-only build in `build-core/` (`nebula-fx` and the unit tests) / its unit tests |
+| `just app-dev <folder>` / `just app-window` | the UI in your browser against a throw-away core / the desktop window, reloading from Vite |
+| `just app-build` / `just app-windows` | the release build and bundles / the Windows app, cross-compiled in a container |
+| `just app-test` | the app's unit tests, type check and end-to-end test (a fake opencode, no model) |
+| `just app-desktop-test` | the Linux desktop app itself (WebKitGTK) on a headless sway |
+| `just app-shots <folder>` | screenshots of every screen |
+| `just fx-build` / `just fx-test` | `nebula-fx` in `build-core/` / its unit tests |
 | `just e2e-forensics` / `just fx-doctor` | the forensic end-to-end test through `nebula-fx` / which investigation tools are installed |
 | `just e2e-opencode` | the opencode case kit inside the real opencode 2, with a fake model and no network |
-| `just app-dev` / `just app-window` / `just app-build` | the desktop app (`app/`): its UI in a browser / its window with the UI reloading / its release bundles |
-| `just app-test` / `just app-shots` | the app's unit tests, type check and whole-UI end-to-end test (fake opencode, Chrome) / screenshots of every screen |
-| `just app-model-test` / `just app-bench` | the app's harness against a real opencode and model (spends tokens) / the core's speed |
+| `just renderer` | rebuild and test the report format's checker and page (`renderer/dist` is committed) |
 
-The desktop app needs Rust and [bun](https://bun.sh); its window needs WebKitGTK 4.1 on Linux and WebView2 on
-Windows. See [docs/app.md](docs/app.md).
+The app needs Rust and [bun](https://bun.sh); its window needs WebKitGTK 4.1 on Linux and WebView2 on Windows. See
+[docs/app.md](docs/app.md).
 
-On Windows (no `just` needed): Visual Studio 2022 C++ tools, Qt 6.8 for MSVC 2022 with WebEngine, WebChannel and
-Positioning, CMake and Ninja, in an "x64 Native Tools" prompt. libvterm comes from `third_party/libvterm`.
+`nebula-fx` needs CMake and Qt >= 6.5 (Core, Network and Qml), and `node` only for `renderer/` and the opencode case
+plugin. Without `just`:
 
-    cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=C:\Qt\6.8.3\msvc2022_64
-    cmake --build build && ctest --test-dir build --output-on-failure
-    bash tests/e2e_windows.sh build/nebula.exe        # in Git Bash: the end-to-end test (PowerShell on a pseudo console)
-
-The platform split is small: `src/ptyprocess.h` (forkpty in `ptyprocess_posix.cpp`, ConPTY in `ptyprocess_win.cpp`),
-`src/platform.*` (shell, quoting, notifications), `src/procinfo.*` (what `/proc` gives on Linux) and `src/win/`, plain
-Win32 without Qt, which `tests/win_probe.cpp` exercises on its own. New code should go through those, not `#ifdef`s.
-
-**Core-only build.** The forensic layer, `nebula-fx` and every unit test build without the window, with only Qt Core,
-Network and Qml: no Qt Quick, WebEngine or libvterm. Without Ninja, leave out `-G Ninja` (or pass
-`-G "Unix Makefiles"`):
-
-    cmake -S . -B build-core -DCMAKE_BUILD_TYPE=Debug -DNEBULA_CORE_ONLY=ON
+    cmake -S . -B build-core -DCMAKE_BUILD_TYPE=Debug
     cmake --build build-core -j
     ctest --test-dir build-core --output-on-failure
     ./tests/e2e_forensics.sh ./build-core/nebula-fx      # case, evidence, scope, review gate, report, tampering, MCP
 
-`tests/e2e_forensics.sh` drives `nebula-fx` in a throw-away `HOME`; CI runs it with `./build-dev/nebula-fx`.
+What differs between Linux and Windows goes through `src/platform.*`, not `#ifdef`s.
 
 **The opencode case plugin** (`forensics/opencode/nebula.js`) has two tests. The ctest `opencode_plugin` runs
 `node --test tests/opencode/plugin.test.mjs` against a fake nebula-fx (`tests/opencode/fake-fx.mjs`) and a mocked
@@ -86,23 +66,19 @@ Every test and screenshot script runs headless in a throw-away `HOME` and never 
 
 | Path | What |
 |---|---|
-| `src/terminalsession.*`, `src/terminalview.*` | terminal emulation (libvterm) and drawing |
-| `src/host.*`, `src/hostclient.*` | the pty host daemon that keeps shells alive across GUI restarts |
-| `src/workspace.*` | spaces, tabs, the split layout, keybindings, the modal view stack |
-| `src/apiserver.*`, `src/cli.cpp`, `src/tools.cpp`, `src/mcp.cpp` | automation API, `nebula ctl`, MCP tools for agents |
+| `src/tools.cpp`, `src/mcp.cpp` | the MCP server and its tools |
 | `src/opencode.*` | opencode 2: models, `nebula opencode-start`, the command line a pane restores |
 | `src/forensics/` | the forensic layer: the case store (`case.*`), the method table (`fx.*`) and each area's methods |
-| `src/fxmain.cpp` | `nebula-fx`: the forensic command line and MCP server without the window |
+| `src/fxmain.cpp` | `nebula-fx`: the forensic command line and MCP server |
 | `forensics/` | compiled-in files of the forensic layer: the case kit (role briefs, playbooks, the method, the opencode plugin, agent preamble and `/case/...` commands), the Frida scripts and the mitmproxy addon |
 | `tests/opencode/` | the opencode case plugin's tests: unit tests with a fake nebula-fx, and the fake model and scenario of `tests/e2e_opencode.sh` |
-| `src/views/` | view panes: checker host, file sandbox, `nebula-view://` scheme |
+| `src/views/` | the report format's checker host and file sandbox |
 | `renderer/` | view components: schemas and checks (`src/components`), page renderer (`src/page`), tests |
-| `qml/` | the Qt UI |
 | `app/core/` | the desktop app's core (Rust): the opencode client (`opencode.rs`), the harness (`harness.rs`), timelines, the Case catalog, playbooks, its MCP server and the UI bridge (`web.rs`) |
 | `app/src-tauri/` | the desktop app's window (Tauri 2) |
 | `app/src/` | the desktop app's UI (Svelte 5): screens in `screens/`, shared parts in `components/`, state in `lib/app.svelte.ts` |
 | `app/tests/` | the fake opencode, the end-to-end tests (`e2e/`) and the desktop app's own test (`desktop/`) |
-| `tests/` | unit, end-to-end, QML sanity and media scripts |
+| `tests/` | the forensic engine's unit and end-to-end tests |
 
 ## What makes a good pull request
 
@@ -128,39 +104,32 @@ Start with the problem, not the diff:
 Describe how the change feels to the people who meet it:
 
 - **Users**: what they see or do differently. New keybindings, settings, defaults, messages.
-- **Agents**: new or changed MCP tools, `nebula ctl` methods, view components; show the call and its output.
+- **Agents**: new or changed MCP tools, forensic methods, view components; show the call and its output.
 - **Developers**: new commands, files, dependencies, build steps, and anything a packager has to know.
 
-Before/after snippets work well:
-
-```text
-before: nebula ctl view.show file=r.md     → opens next to the pane, squeezing it
-after:  nebula ctl view.show file=r.md     → opens as a modal; `where=right` still docks it
-```
+Before/after snippets work well.
 
 ### 4. Show it: images for anything visual
 
 **Every change a user can see needs images in the PR description**: a screenshot, and a GIF when it moves or
 has several steps (open, dock, hide). Show before and after when you change existing UI.
 
-- Produce them with the scripts, not from your own session: `just screenshots` (headless) or `just media`
-  (real WebGL, needs Xvfb, Mesa and ffmpeg). Both use a throw-away `HOME` with stand-in agents, so no personal
-  data, paths or accounts leak into the repository.
-- If you change what the README shows, commit the regenerated images in the same PR.
+- Produce them with `just app-shots <folder>`, not from your own session, so no personal data, paths or accounts leak
+  into the repository.
 - Keep GIFs short (under ~20 s, under ~3 MB) and at a readable size (about 1000 px wide).
 
 ### 5. Tests: what ran, what did not
 
-- Add or update tests with the change: C++ unit tests (`tests/test_*.cpp`), `renderer/test` cases for view
-  components, the `tests/e2e_*.sh` scripts for API and UI flows.
+- Add or update tests with the change: the app's (`app/core`, `app/src/lib`, `app/tests/e2e`), the engine's
+  (`tests/test_*.cpp`, `tests/e2e_*.sh`) and `renderer/test` cases for view components.
 - List what you ran and the result, and say plainly what you could **not** test and why (another distro, a GPU,
   Wayland only). Reviewers can then test exactly that.
-- CI runs the unit tests, every end-to-end script, the QML sanity check (fails on any QML warning) and checks that
+- CI runs `just app-test`, the engine's unit tests (Linux and Windows) and end-to-end scripts, and checks that
   `renderer/dist` matches its sources.
 
 ### 6. Risks
 
-Call out anything that needs a careful look: compatibility (settings, `session.json`, API), packaging and new
+Call out anything that needs a careful look: compatibility (settings, workspace state, case files), packaging and new
 dependencies, security (anything that reads files, runs commands or talks to the network; see
 [SECURITY.md](SECURITY.md)), performance.
 
@@ -170,7 +139,7 @@ dependencies, security (anything that reads files, runs commands or talks to the
 - Keep one source of truth. For example, view components are defined once in `renderer/src/components`, and the
   checker, the page and the MCP tool descriptions all derive from that list.
 - No new warnings: our own targets build with the flags of the `nebula_warnings()` function in `CMakeLists.txt`
-  (`-Wall -Wextra`; `/W3 /utf-8 /permissive-` with MSVC), and the QML sanity check fails on QML warnings. A new
+  (`-Wall -Wextra`; `/W3 /utf-8 /permissive-` with MSVC). A new
   target of ours calls `nebula_warnings(<target>)`.
 - Files under `forensics/` are compiled into the `nebula_fxkit` object library as resources by a glob that CMake
   re-checks at every build, so a new kit file needs no `CMakeLists.txt` change. A new source file under `src/` still
@@ -184,11 +153,10 @@ dependencies, security (anything that reads files, runs commands or talks to the
 2. Register it in `renderer/src/components/index.js` and add a renderer in `renderer/src/page/components.js`
    that draws only from the resolved props and uses the theme's CSS variables.
 3. Add `renderer/test/cases/*.md` cases (valid and invalid), run `just renderer` and commit `renderer/dist`.
-4. Document it in the README's Views table, and include a screenshot in the PR.
 
 ## Commits
 
-Short imperative subject with the area first (`Views: …`, `Terminal: …`), then a body that says why. Rebase or
+Short imperative subject with the area first (`App: …`, `Forensics: …`), then a body that says why. Rebase or
 squash fixups before review so the history reads as a story.
 
 ## Security issues

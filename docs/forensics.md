@@ -3,11 +3,10 @@
 nebula runs investigations of web and mobile targets with a team of agents: route and bundle mapping of web
 applications, static and dynamic examination of Android apps, traffic capture, Android emulation on QEMU, native
 debugging and instrumentation. Everything is recorded in one case, with its evidence, its chain of custody and its
-findings. Every method is available three ways, with the same checks and the same records:
+findings. Every method is available two ways, with the same checks and the same records:
 
 - to agents, as MCP tools (`nebula mcp`; `case.create` is the tool `case_create`);
-- in a terminal, as `nebula fx <method> key=value ...` (or `nebula-fx`, the same thing without the window);
-- in the window, through the case panel (`Ctrl+Shift+I`).
+- in a terminal, as `nebula fx <method> key=value ...` (or `nebula-fx`, the same thing).
 
 `nebula fx --help` lists every method; `nebula fx help <method>` shows its parameters and their types. In the list,
 `[active]` marks a method that reaches a target (a host, a device, an app process) and needs a current authorization,
@@ -24,6 +23,12 @@ value is one entry, and several go in a JSON array or one per line. `key=@-` rea
 This software is for investigations you are authorized to perform. It records the authorization and the scope of
 each case and refuses to act outside them. It observes and documents; it does not bypass security controls
 (certificate pinning, root or debugger detection, anti-tamper) and has no exploitation features.
+
+> **Panes.** This engine was written for nebula's earlier Qt window, which is gone. What it did in that window's
+> terminal panes has no window to do it in: a step that opens a pane (interactive lldb and Frida sessions, launching
+> the team) answers that nebula is not running, or runs in a batch where it can. The case panel, and the views a report
+> (`.neb`) opened in, are gone too; every report still comes with its JSON twin. Text below that speaks of panes, the
+> window or `Ctrl+Shift` keys describes the earlier window.
 
 ## The method
 

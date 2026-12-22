@@ -17,56 +17,33 @@ Report privately through GitHub: go to the
 [Security tab](https://github.com/enrell/nebula/security/advisories/new) of
 this repository and choose *Report a vulnerability*.
 
-Include the affected version and build (`nebula ctl status` shows both), your
+Include the affected version and build (the commit it was built from), your
 distro, steps to reproduce and the impact you expect. You can expect an acknowledgement within
 a few days. Fixes are released as a new version and credited in the release
 notes unless you prefer otherwise.
 
 ## Security model
 
-nebula gives programs (and people) control of your terminals by design. What
-is and is not a vulnerability follows from that:
+nebula runs coding agents that read files and execute commands as you. What is
+and is not a vulnerability follows from that:
 
-- **Automation socket** (`$XDG_RUNTIME_DIR/nebula.sock`; on Windows the named pipe
-  `\\.\pipe\nebula-<user>`, restricted to your account): anyone who can
-  connect can read and type into every pane. It lives in your per-user runtime
-  directory; a way for another local user to reach it is a vulnerability.
-- **MCP server** (`nebula mcp`): exposes the terminal control to agents.
-  Only install the MCP server in agents you trust. Pane text is passed to
-  agents as untrusted data, but prompt injection through terminal output is
-  an inherent risk. When opencode names the calling session in a tool call
-  (`params._meta`), the call is attributed to the pane that runs that session
-  (`agent:pane-<N>`, or `agent:opencode` when none does) and never inherits the
-  role, case, approval or harness ids of the environment the server was started
-  in, which belong to another client.
-- **API keys** are stored in the system keyring (Secret Service; the Credential
-  Manager on Windows) and only fall back to `~/.config/nebula/secrets.json`
-  (mode 0600; `%APPDATA%\nebula\secrets.json` on Windows). They are never written
-  to `settings.json` or `session.json`, and `list_profiles` never returns them.
-- **Hooks and integrations** edit agent config files (`~/.claude/settings.json`,
-  `~/.config/opencode/opencode.json`, ...) by merging, with `*.nebula-bak`
-  backups, and the hooks are no-ops outside nebula. Each file is written whole
-  to a temporary file that then replaces it, so a crash or a full disk leaves it
-  as it was; a file that is a link is written through the link, keeping its
-  permissions. A file nebula cannot read is never overwritten, a JSON file with
-  comments is not rewritten, and an opencode `mcp.nebula` entry that nebula did
-  not write is left alone. opencode 2 needs no plugin; the opencode 1 plugin an
-  older nebula installed is removed at startup only when the file starts with
-  nebula's marker.
-- **Views** render agent-written documents in Qt WebEngine with an off-the-record profile that blocks all network
-  requests and serves only the files a document references, resolved inside the document's directory (no absolute
-  paths, `..` or symlink escapes). Raw HTML in Markdown is not rendered, pages cannot navigate and run no
-  `eval`. `html` blocks run agent-written code in a sandboxed frame with an opaque origin and a CSP without network
-  sources. A way for a view
-  document to read other files, reach the network or run script outside the page is a vulnerability.
-- **The window** shows text that agents, terminals and investigated targets wrote (pane, tab and view titles, agent
-  names and summaries, everything in the case panel) as plain text, and its QML engine loads only local files and its
-  own resources. A way to make such text render as markup, or to make the window reach the network, is a
-  vulnerability.
-- **Summaries** are off by default because they send terminal output to your
-  configured provider.
-- **Installer** (`install.sh`) verifies a checksum and installs into your home
-  directory without root.
+- **The app's local server** listens on 127.0.0.1 only, behind a random token:
+  the agents' MCP endpoint and, when nebula-core serves a UI, its WebSocket. A
+  way to use it without the token is a vulnerability.
+- **opencode**, when nebula starts it, listens on 127.0.0.1 with a random
+  password. What its agents may do without asking is opencode's permission
+  configuration.
+- **Another machine** is reached with the system's `ssh` and your keys, through
+  a forwarded local port. Nothing listens beyond 127.0.0.1 on either side.
+- **Background commands**: Stop ends commands an agent started, and on Linux
+  also those another opencode runs for the same session. A way to make it end
+  an unrelated process is a vulnerability.
+- **MCP server** (`nebula mcp`): only install it in agents you trust. What
+  agents read (tool output, evidence, web pages) is untrusted, and prompt
+  injection through it is an inherent risk. When opencode names the calling
+  session in a tool call (`params._meta`), the call never inherits the role,
+  case, approval or harness ids of the environment the server was started in,
+  which belong to another client.
 - **Forensic cases** (`nebula fx`, `nebula-fx`, and the forensic MCP tools: `case_*`, `evidence_*`, `derived_*`,
   `finding_*`, `task_*`, `timeline_*`, `activity_record`, `toolkit_*`, `web_*`, `apk_*`, `android_*`, `emulator_*`,
   `qemu_*`, `frida_*`, `proxy_*`, `native_*`, `report_*` and `team_*`):

@@ -4,6 +4,10 @@ All notable changes to nebula are documented here. Release tags match `project(n
 
 ## Unreleased
 
+### Removed
+
+- **The Qt window** (`qml/`, its terminal, panes, views, launcher, `nebula ctl` and the automation socket), replaced by the desktop app, with its packages, installers (`install.sh`, `install.ps1`) and release workflow. `nebula-fx`, the forensic engine, stays; its steps that opened a pane, and opening a `.neb` report, have no window for now.
+
 ### Added
 
 - **The desktop app** (`app/`, Tauri 2): a new window for investigations run by several opencode agents, replacing the Qt window for that work. See [docs/app.md](docs/app.md).

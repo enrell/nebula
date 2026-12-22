@@ -8,22 +8,22 @@
 ## Experience
 
 <!-- How this changes things for the people who meet it:
-     users (UI, keys, settings, defaults), agents (MCP tools, nebula ctl, view components),
+     users (UI, keys, settings, defaults), agents (MCP tools, forensic methods, view components),
      developers and packagers (commands, files, dependencies, build steps). Before/after snippets welcome. -->
 
 ## Screenshots
 
 <!-- Required for anything a user can see. Screenshot, and a GIF when it moves or has several steps.
-     Before/after for changes to existing UI. Generate with `just screenshots` or `just media`. -->
+     Before/after for changes to existing UI. Generate with `just app-shots`. -->
 
 ## Testing
 
 <!-- What you ran and the result. What you could NOT test, and why. -->
 
-- [ ] `just test`
-- [ ] end-to-end scripts that cover the change (`just e2e`, `just e2e-views`, …)
+- [ ] `just app-test`
+- [ ] `just fx-test` and `just e2e-forensics` (if `src/` or `forensics/` changed)
 - [ ] `just renderer` (if `renderer/` changed; `renderer/dist` committed)
 
 ## Risks
 
-<!-- Compatibility (settings, session.json, API), packaging / dependencies, security, performance. -->
+<!-- Compatibility (settings, workspace state, case files), packaging / dependencies, security, performance. -->

@@ -1,6 +1,6 @@
 # nebula
 
-Workspace nativo para rodar agentes de terminal (Claude Code, Codex, opencode, Gemini e outros) lado a lado, com um operador embutido que os dirige, views ricas e sessões que sobrevivem ao fechamento da janela. Linux e Windows. Projeto público (`enrell/nebula`, MIT), pré-1.0, com releases (último no CHANGELOG: 0.3.0).
+App de desktop para investigações feitas por vários agentes do opencode lado a lado, com um motor forense (`nebula-fx`) por trás. Linux e Windows. Projeto público (`enrell/nebula`, MIT), pré-1.0. A janela antiga em Qt/QML foi removida; os releases até o 0.6.0 são dela.
 
 ## Escopo
 
@@ -10,40 +10,37 @@ Workspace nativo para rodar agentes de terminal (Claude Code, Codex, opencode, G
 
 ## Stack
 
-- C++ e Qt Quick/QML (Qt >= 6.5: Quick, WebEngine, WebChannel), libvterm >= 0.3, CMake + Ninja.
-- `renderer/`: JavaScript (esbuild, `node --test`); só precisa de `node` se você mexer nele.
-- Windows: ConPTY e Win32 em `src/win/`; libvterm de `third_party/libvterm`.
+- `app/`: Tauri 2, núcleo em Rust (`app/core`, binário `nebula-core`), interface em Svelte 5 + TypeScript, bun, Playwright.
+- `src/`: `nebula-fx`, o motor forense, em C++20 com Qt >= 6.5 (só Core, Network e Qml) e CMake.
+- `renderer/`: JavaScript (esbuild, `node --test`), o formato `.neb` dos relatórios; só precisa de `node` se você mexer nele.
 
 ## Comandos
 
 Receitas do `Justfile` (`just` lista todas):
 
-- `just build` / `just run`: build release em `build/` / build e roda o app de verdade.
-- `just dev`: build debug em `build-dev/` e instância isolada (socket e estado próprios, QML recarrega do disco). `just watch` reinicia quando o C++ muda.
-- `just test`: testes unitários C++ (ctest).
-- `just e2e`, `just e2e-persist`, `just e2e-agents`, `just e2e-views`: ponta a ponta contra uma instância descartável.
-- `just renderer`: `npm ci && npm test` em `renderer/` (regera `renderer/dist`).
-- `just lint` (qmllint) e `just fmt` (clang-format em `src/` e `tests/`).
-- `just shot`, `just screenshots`, `just media`: capturas headless.
-- `just pkg`, `just release-local`, `just install`, `just system-install`: empacotar e instalar.
+- `just app-dev <pasta>`: a interface no navegador contra um núcleo descartável. `just app-window`: a janela, recarregando do Vite.
+- `just app-test`: testes do núcleo e da interface, tipos e ponta a ponta com opencode falso. `just app-desktop-test`: o app Linux de verdade, headless.
+- `just app-shots <pasta>`: capturas de todas as telas.
+- `just app-build` / `just app-windows` / `just app-remote-install <host>`: build e bundles / Windows via docker / `nebula-core` em outra máquina.
+- `just fx-build`, `just fx-test`, `just e2e-forensics`, `just e2e-opencode`: o motor forense e os testes dele.
+- `just renderer`: `npm ci && npm test` em `renderer/` (regera `renderer/dist`). `just fmt`: clang-format.
 
 ## Estrutura
 
-- `src/`: `terminalsession.*`/`terminalview.*` (terminal), `host.*`/`hostclient.*` (daemon de pty), `workspace.*` (espaços, abas, splits), `apiserver.*`/`cli.cpp`/`tools.cpp`/`mcp.cpp` (automação e MCP), `views/`, `win/`.
-- `qml/`: a interface. `renderer/`: componentes das views (`src/components`, `src/page`, `test`, `dist`).
-- `tests/`: `test_*.cpp`, scripts `e2e_*.sh`, `qml_sanity.sh`, agentes falsos em Python.
-- `docs/`: documentação do produto (`usage.md`, `agents.md`, `views.md`, `automation.md`, `install.md`). `docs/agents.md` descreve o recurso de agentes do nebula; não é instrução para você.
-- `packaging/`: Arch, AUR e scripts de release.
+- `app/core/src/`: cliente do opencode (`opencode.rs`), harness (`harness.rs`), timelines, catálogo, MCP e ponte da UI (`web.rs`). `app/src/`: telas, componentes e ferramentas. `app/src-tauri/`: a janela. `app/tests/`: opencode falso, e2e e testes do desktop.
+- `src/forensics/`: o caso, a tabela de métodos e cada área. `src/tools.cpp`, `src/mcp.cpp`: MCP. `src/views/`: conferência dos relatórios.
+- `forensics/`: arquivos embutidos no `nebula-fx` (papéis, playbooks, plugin do opencode, scripts Frida).
+- `tests/`: testes do motor forense. `docs/`: `app.md` e `forensics.md`.
 
 ## Convenções e cuidados
 
 - Leia `CONTRIBUTING.md` antes de mexer e `SECURITY.md` se tocar em socket, MCP, arquivos, comandos ou rede.
-- O CI roda os testes do renderer, exige `renderer/dist` igual às fontes (`git diff --exit-code -- dist`), os unitários, os quatro e2e e o `tests/qml_sanity.sh` (falha com qualquer warning de QML); no Windows, build, ctest, empacotamento e `tests/e2e_windows.sh`.
+- O CI roda `just app-test`, os unitários do motor (Linux e Windows), os e2e forenses e exige `renderer/dist` igual às fontes.
 - Mexeu em `renderer/`: rode `just renderer` e commite `renderer/dist` junto.
 - Sem warnings novos: o build usa `-Wall -Wextra`.
-- Código por plataforma passa por `src/ptyprocess.h`, `src/platform.*`, `src/procinfo.*` e `src/win/`, não por `#ifdef` espalhado.
+- No C++, código por plataforma passa por `src/platform.*`, não por `#ifdef` espalhado.
 - Uma fonte de verdade: componentes de view são definidos uma vez em `renderer/src/components`.
-- Commits: assunto curto no imperativo com a área na frente (`Views: …`, `Terminal: …`) e corpo dizendo o porquê. Um propósito por PR; mudança visível precisa de imagens geradas por `just screenshots` ou `just media`. Siga `.github/pull_request_template.md`.
-- Para testar use `just dev`, `just dctl` e os scripts de teste (HOME descartável). `just run`, `just ctl` e `just events` falam com a instância real, onde podem estar sessões do Ênrell.
-- `just install`, `just system-install`, `just pkg` e `just release-local` instalam ou usam docker; só com pedido.
+- Commits: assunto curto no imperativo com a área na frente (`App: …`, `Forensics: …`) e corpo dizendo o porquê. Um propósito por PR; mudança visível precisa de imagens geradas por `just app-shots`. Siga `.github/pull_request_template.md`.
+- Para testar use os scripts de teste e `just app-dev` (configuração descartável). O app instalado, `~/.config/nebula` e o serviço do opencode são do Ênrell: não mexa.
+- `just app-build`, `just app-windows` e `just app-remote-install` empacotam, usam docker ou instalam; só com pedido.
 - Código, docs e commits do projeto são em inglês.

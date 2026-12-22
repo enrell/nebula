@@ -1,9 +1,9 @@
 # The desktop app
 
-`app/` is nebula's new window: a desktop app (Tauri 2) for running an investigation with several
+`app/` is nebula's window: a desktop app (Tauri 2) for running an investigation with several
 [opencode](https://opencode.ai) agents. opencode does the agents' work. nebula starts or attaches to one opencode
 server and adds the parts it lacks: what each agent is doing, the case's source of truth, the requests, the tests,
-playbooks, and a review of what changed. The forensic layer (`nebula-fx`, [forensics.md](forensics.md)) is still the
+playbooks, and a review of what changed. The forensic layer (`nebula-fx`, [forensics.md](forensics.md)) is a
 C++ engine. `nebula mcp`, `nebula fx ...` and the other forensic subcommands run it from the app's binary.
 
 ## The window

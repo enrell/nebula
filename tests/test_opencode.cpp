@@ -4,7 +4,6 @@
 // config in a throw-away HOME) and the MCP bridge's caller when a shared opencode service names it in params._meta.
 #include "forensics/case.h"
 #include "forensics/fx.h"
-#include "integrations.h"
 #include "opencode.h"
 #include "platform.h"
 #include "testenv.h"
@@ -302,120 +301,6 @@ exit 7
         code = start({"--session", "ses_t3", "--dir", dir, "--", tmp.path() + "/no/opencode", "--session", "ses_t3"}, {}, &err, nullptr);
         CHECK(code == 127);
         CHECK(err.contains("cannot start"));
-    }
-
-    // --- the global integration: opencode 2's MCP entry, the move from what an older nebula wrote, and nothing else
-    // in the user's file touched
-    {
-        Integrations integ;
-        const QString cfg = tmp.path() + "/.config/opencode/opencode.json";
-        const QString plugin = tmp.path() + "/.config/opencode/plugins/nebula.js";
-        const QString self = QCoreApplication::applicationFilePath();
-        const auto entryOf = [&] { return json(readAll(cfg))["mcp"].toObject()["servers"].toObject()["nebula"].toObject(); };
-        const auto opencodeRow = [&] {
-            for (const QVariant &v : integ.list())
-                if (v.toMap()["id"] == "opencode") return v.toMap();
-            return QVariantMap();
-        };
-        CHECK(!opencodeRow()["mcp"].toBool());
-        CHECK(!opencodeRow()["hookSupport"].toBool());   // the state comes from opencode itself
-
-        // a fresh install: the V2 shape
-        CHECK_EQ(integ.install("opencode", "mcp"), "");
-        CHECK_EQ(compact(entryOf()), compact(QJsonObject{{"command", QJsonArray{self, "mcp"}}, {"disabled", false}, {"type", "local"}}));
-        CHECK(!json(readAll(cfg))["mcp"].toObject().contains("nebula"));
-        CHECK(opencodeRow()["mcp"].toBool());
-        CHECK_EQ(integ.remove("opencode", "mcp"), "");
-        CHECK(!json(readAll(cfg)).contains("mcp"));
-        CHECK(!opencodeRow()["mcp"].toBool());
-
-        // what an older nebula wrote (V1 mcp.nebula and the opencode 1 plugin) moves; the user's own keys stay
-        write(cfg, R"({"$schema":"https://opencode.ai/config.json","theme":"tokyonight","mcp":{"nebula":{"type":"local","command":["/usr/lib/nebula/bin/nebula","mcp"],"enabled":true},)"
-                   R"("probe":{"type":"local","command":["python3","probe.py"],"enabled":true},"servers":{"mine":{"type":"remote","url":"http://127.0.0.1:9/mcp"}}}})");
-        CHECK(opencodeRow()["mcp"].toBool());   // the old entry still works in opencode 2
-        write(plugin, "// managed by nebula - reports agent state to the nebula sidebar\nexport const NebulaPlugin = async () => ({})\n");
-        CHECK_EQ(integ.install("opencode", "mcp"), "");
-        QJsonObject o = json(readAll(cfg));
-        CHECK_EQ(o["theme"].toString(), "tokyonight");
-        CHECK(!o["mcp"].toObject().contains("nebula"));
-        CHECK_EQ(compact(o["mcp"].toObject()["probe"]), R"({"command":["python3","probe.py"],"enabled":true,"type":"local"})");
-        CHECK_EQ(compact(o["mcp"].toObject()["servers"].toObject()["mine"]), R"({"type":"remote","url":"http://127.0.0.1:9/mcp"})");
-        CHECK_EQ(compact(entryOf()), compact(QJsonObject{{"command", QJsonArray{self, "mcp"}}, {"disabled", false}, {"type", "local"}}));
-        CHECK(!QFile::exists(plugin));
-        CHECK(QFile::exists(cfg + ".nebula-bak"));
-        CHECK_EQ(integ.remove("opencode", "mcp"), "");
-        o = json(readAll(cfg));
-        CHECK(!o["mcp"].toObject()["servers"].toObject().contains("nebula") && o["mcp"].toObject()["servers"].toObject().contains("mine"));
-        CHECK(o["mcp"].toObject().contains("probe"));
-
-        // an mcp.nebula nebula did not write, a plugin without nebula's marker, a file with comments: left as they are
-        const QByteArray own = R"({"mcp":{"nebula":{"type":"local","command":["/home/u/bin/my-wrapper","--mcp"]}}})";
-        write(cfg, own);
-        CHECK(integ.install("opencode", "mcp").contains("not one nebula wrote"));
-        CHECK(integ.remove("opencode", "mcp").contains("nebula did not write"));
-        CHECK(readAll(cfg) == own);
-        const QByteArray mine = "// my own nebula helper\nexport default { id: 'nebula', setup() {} }\n";
-        write(plugin, mine);
-        integ.migrate();
-        CHECK_EQ(integ.install("opencode", "hooks"), "");
-        CHECK_EQ(integ.remove("opencode", "hooks"), "");
-        CHECK(readAll(plugin) == mine);
-        write(plugin, "// managed by nebula - reports agent state to the nebula sidebar\n");
-        integ.migrate();
-        CHECK(!QFile::exists(plugin));
-        const QByteArray commented = "{\n  // my comment\n  \"theme\": \"x\"\n}\n";
-        write(cfg, commented);
-        CHECK(integ.install("opencode", "mcp").contains("comments"));
-        CHECK(readAll(cfg) == commented);
-        // an existing opencode.jsonc (and no opencode.json) is the one used
-        QFile::remove(cfg);
-        write(cfg + "c", R"({"theme":"y"})");
-        CHECK_EQ(integ.install("opencode", "mcp"), "");
-        CHECK(json(readAll(cfg + "c"))["mcp"].toObject()["servers"].toObject().contains("nebula"));
-        CHECK(!QFile::exists(cfg));
-        QFile::remove(cfg + "c");
-
-        // the user's file is replaced only by a complete one: a symlinked dotfile stays a link, with the permissions
-        // it had (it can hold API keys)
-        const QString dot = tmp.path() + "/dotfiles/opencode.json";
-        write(dot, R"({"provider":{"x":{"options":{"apiKey":"sk-secret"}}}})");
-        QFile::setPermissions(dot, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-        if (TestEnv::link(dot, cfg)) {
-            CHECK_EQ(integ.install("opencode", "mcp"), "");
-            CHECK(QFileInfo(cfg).isSymbolicLink());
-            CHECK(json(readAll(dot))["mcp"].toObject()["servers"].toObject().contains("nebula"));
-            CHECK(json(readAll(dot))["provider"].toObject().contains("x"));
-            if (TestEnv::posix)   // Windows has no group and others bits to keep
-                CHECK(QFile::permissions(dot) == (QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ReadUser | QFileDevice::WriteUser));
-            CHECK(QDir(tmp.path() + "/dotfiles").entryList(QDir::Files | QDir::Hidden).size() == 1);   // no temporary left
-            TestEnv::unlink(cfg);
-        } else {
-            std::printf("note: no symbolic links here; the symlinked-dotfile check was skipped\n");
-        }
-        QFile::remove(cfg + ".nebula-bak");
-        // a file nebula cannot read is not taken as empty, and one it cannot replace is left as it was
-        const QByteArray theirs = R"({"theme":"z"})";
-        write(cfg, theirs);
-        QFile::setPermissions(cfg, QFileDevice::WriteOwner);
-        if (!QFileInfo(cfg).isReadable()) {   // not as root
-            const QString e = integ.install("opencode", "mcp");
-            CHECK(e.contains("cannot read"));
-            QFile::setPermissions(cfg, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-            CHECK(readAll(cfg) == theirs);
-            const QString codex = tmp.path() + "/.codex/config.toml";
-            write(codex, "model = \"gpt\"\n");
-            QFile::setPermissions(codex, QFileDevice::WriteOwner);
-            CHECK(integ.install("codex", "hooks").contains("cannot read"));
-            CHECK(integ.install("codex", "mcp").contains("cannot read"));
-            QFile::setPermissions(codex, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-            CHECK(readAll(codex) == "model = \"gpt\"\n");
-            const QString cfgDir = QFileInfo(cfg).absolutePath();
-            QFile::setPermissions(cfgDir, QFileDevice::ReadOwner | QFileDevice::ExeOwner);
-            CHECK(integ.install("opencode", "mcp").startsWith("cannot write"));
-            QFile::setPermissions(cfgDir, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
-            CHECK(readAll(cfg) == theirs);
-        }
-        QFile::setPermissions(cfg, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
     }
 
     // --- the MCP bridge's caller: from this server's environment, or, when a shared opencode service names the session
