@@ -38,7 +38,9 @@ test('every screen holds together', async ({ page }) => {
       for (const theme of ['dark', 'light']) {
         await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
         await page.waitForTimeout(320);
-        for (const f of await page.evaluate(look)) found.push({ screen: `${name} ${width} ${theme}`, ...f });
+        // as a frame is painted: between two of them the page may hold what nobody sees
+        const seen = await page.evaluate<Finding[]>(`new Promise((ok) => requestAnimationFrame(() => ok((${look})())))`);
+        for (const f of seen) found.push({ screen: `${name} ${width} ${theme}`, ...f });
         if (dir) await page.screenshot({ path: join(dir, `${name}-${width}-${theme}.png`) });
       }
     }

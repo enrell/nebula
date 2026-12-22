@@ -41,6 +41,7 @@ export function look(): Finding[] {
     }
     return parts.join(' > ');
   };
+  const spot = (r: DOMRect) => `${Math.round(r.left)},${Math.round(r.top)}-${Math.round(r.right)},${Math.round(r.bottom)}`;
   const add = (rule: Finding['rule'], e: Element, more = '') => out.push({ rule, at: where(e), text: (e.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 60), more });
   const shown = (e: Element) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && !e.closest('[inert], [aria-hidden="true"], .visually-hidden, .xterm');
   /** the part of it that can be seen: cut by the window and by what scrolls or clips around it */
@@ -146,7 +147,7 @@ export function look(): Finding[] {
     }
     if (x > v.l && x < v.r && y > v.t && y < v.b) {
       const top = document.elementFromPoint(x, y);
-      if (top && !e.contains(top) && !top.contains(e) && !(e as HTMLInputElement).labels?.length && !(top.closest('.toasts') && !e.closest('[data-act]')) && !top.closest('[role="menu"], [role="listbox"], .pop, [role="dialog"], [role="tooltip"]') && getComputedStyle(e).pointerEvents !== 'none') add('covered', e, `by ${where(top)}`);
+      if (top && !e.contains(top) && !top.contains(e) && !(e as HTMLInputElement).labels?.length && !(top.closest('.toasts') && !e.closest('[data-act]')) && !top.closest('[role="menu"], [role="listbox"], .pop, [role="dialog"], [role="tooltip"]') && getComputedStyle(e).pointerEvents !== 'none') add('covered', e, `at ${spot(r)} by ${where(top)} at ${spot((top.closest('.toast') ?? top).getBoundingClientRect())} of ${innerWidth}x${innerHeight}`);
     }
   });
   const ids = new Map<string, number>();
