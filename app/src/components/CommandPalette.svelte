@@ -67,6 +67,8 @@
     if (app.ws && app.selected && !app.sub) out.push({ id: 'move', group: 'Workspace', label: 'Move this agent to another folder…', hint: 'that folder becomes its workspace', icon: 'folder', run: () => (app.moving = app.selected) });
     if (ws && ws.dir !== app.snap?.generalDir) for (const m of MODE_INFO) if (m.id !== ws.mode) out.push({ id: `use:${m.id}`, group: 'Workspace', label: `Use ${ws.name} for ${m.label}`, hint: 'its instructions, tools, connectors and default model', icon: m.icon, run: () => app.useFor(ws.dir, m.id) });
     if (ws) out.push({ id: 'close', group: 'Workspace', label: `Close ${ws.name}`, hint: 'its agents stop, their conversations stay', icon: 'x', run: () => app.closeWorkspace(ws.dir) });
+    out.push({ id: 'nav', group: 'nebula', label: app.navOpen ? 'Close the navigation' : 'Open the navigation', icon: 'sidebar', kbd: 'Ctrl Shift \\', run: () => app.toggleNav() });
+    if (app.ws && app.view === 'agents') out.push({ id: 'panel', group: 'nebula', label: app.panelOpen ? 'Close the tools' : 'Open the tools', icon: 'panel', kbd: 'Ctrl \\', run: () => (app.panelOpen = !app.panelOpen) });
     out.push({ id: 'settings', group: 'nebula', label: 'Settings', icon: 'settings', kbd: 'Ctrl ,', run: () => (app.openSettings()) });
     out.push({
       id: 'theme',

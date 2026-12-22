@@ -178,6 +178,7 @@
       ['Ctrl 1', 'The agent in view'],
       ...MODE_INFO.map((m): [string, string] => ['Ctrl 2 … 5', `In ${m.label}: ${m.keys.slice(1).map((k) => (k === 'board' ? 'Board' : TOOLS.find((t) => t.id === k)?.label)).join(', ')}`]),
       ['Ctrl \\', 'Show or hide it'],
+      ['Ctrl Shift \\', 'Show or hide the navigation'],
       ['Ctrl P', 'Go to a file of the workspace'],
       ['Ctrl `', 'A terminal in the workspace'],
       ['Ctrl Shift B', 'A page beside the agent'],

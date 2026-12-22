@@ -127,7 +127,7 @@
     gap: 12px;
     height: 44px;
     flex: none;
-    padding: 0 14px;
+    padding: 0 14px 0 calc(14px + var(--lead, 0px));
   }
   .crumbs {
     flex: 1;

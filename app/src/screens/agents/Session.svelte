@@ -265,7 +265,7 @@
     gap: 8px;
     height: 44px;
     flex: none;
-    padding: 0 14px 0 22px;
+    padding: 0 14px 0 calc(22px + var(--lead, 0px));
     min-width: 0;
   }
   .crumb-ws {

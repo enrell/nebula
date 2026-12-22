@@ -8,7 +8,9 @@ C++ engine. `nebula mcp`, `nebula fx ...` and the other forensic subcommands run
 
 ## The window
 
-Three columns: the navigation on the left, the agent in the middle, and a panel of tools on the right.
+Three columns: the navigation on the left, the agent in the middle, and a panel of tools on the right. The two sides are
+made wider or narrower by their edge (a double click gives the usual width back) and closed or opened with their button
+or a key: `Ctrl+Shift+\` the navigation, `Ctrl+\` the tools. The window remembers both.
 
 - **Navigation**: the [kind of work](#kinds-of-work), search (`Ctrl+K`), **New agent**, **Automations**, **Code
   Review**, then the folders of that kind: the

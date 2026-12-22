@@ -217,6 +217,14 @@ test('every screen holds together', async ({ page }) => {
   await key('Escape');
   await key('Escape');
 
+  // with the navigation closed, its button sits over whatever is in the middle
+  await key('Control+1');
+  await key('Control+Shift+Backslash');
+  await see('nav-closed');
+  await page.keyboard.press('Control+n');
+  await see('nav-closed-home');
+  await key('Control+Shift+Backslash');
+
   // Code: the board, from nothing to merged
   await mode('Code');
   await see('code-home');

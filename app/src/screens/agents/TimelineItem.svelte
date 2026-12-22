@@ -390,6 +390,8 @@
   .fwd button {
     display: inline-flex;
     padding: 2px;
+    border: 0;
+    background: transparent;
     border-radius: var(--radius);
     transition: background var(--dur-1) var(--ease);
   }

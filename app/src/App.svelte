@@ -20,6 +20,10 @@
   import Automations from './screens/Automations.svelte';
   import CodeReview from './screens/CodeReview.svelte';
   import Board from './screens/Board.svelte';
+  import Icon from './components/Icon.svelte';
+
+  // with the navigation closed, its button says that someone waits
+  const waiting = $derived(app.projects.reduce((n, p) => n + p.agents.filter((a) => a.activity.state === 'waiting' && a.session !== app.selected).length, 0));
 
   $effect(() => app.syncTitle());
   $effect(() => keepShells(app.projects.map((p) => place(p.dir))));
@@ -111,6 +115,12 @@
       app.toggleTool('chat');
       return;
     }
+    // Ctrl+\ the tools, with Shift (which types | there) the navigation
+    if (mod && (e.key === '|' || (e.shiftKey && e.key === '\\'))) {
+      e.preventDefault();
+      app.toggleNav();
+      return;
+    }
     if (mod && e.key === '\\') {
       e.preventDefault();
       app.panelOpen = !app.panelOpen;
@@ -153,8 +163,13 @@
 <!-- capture: the window's shortcuts work in the terminal too, as in an editor -->
 <svelte:window onkeydowncapture={keys} onpointerover={whole} />
 
-<div class="shell" class:with-panel={!!app.ws && !!app.agent && app.panelOpen && app.view === 'agents'} class:tight={app.tight} class:expanded={app.panel.expanded} inert={app.settingsPage}>
+<div class="shell" class:with-panel={!!app.ws && !!app.agent && app.panelOpen && app.view === 'agents'} class:tight={app.tight} class:expanded={app.panel.expanded} class:nav-off={!app.navOpen} class:sized={app.sides.panel !== null} class:resizing={app.resizing} style:--nav={app.navOpen ? (app.sides.nav ? `min(${app.sides.nav}px, 36vw)` : undefined) : '0px'} style:--panel={app.sides.panel ? `${app.sides.panel}px` : undefined} inert={app.settingsPage}>
   <Nav />
+  {#if !app.navOpen}
+    <button class="nav-on" aria-label="Show the navigation{waiting ? `, ${waiting} waiting for you` : ''}" title="Show the navigation (Ctrl+Shift+\){waiting ? ` · ${waiting} waiting for you` : ''}" onclick={() => app.toggleNav()} in:fade={{ duration: 140 }}>
+      <Icon name="sidebar" size={15} />{#if waiting}<span class="needs-dot"></span>{/if}
+    </button>
+  {/if}
   <main class="stage">
     {#if app.loading && !app.snap}
       <div class="boot" in:fade={{ duration: 200, delay: 150 }}>
@@ -188,6 +203,7 @@
 
 <style>
   .shell {
+    position: relative;
     display: grid;
     grid-template-columns: var(--nav) minmax(0, 1fr);
     height: 100%;
@@ -200,6 +216,54 @@
     .shell.with-panel {
       grid-template-columns: var(--nav) minmax(0, 1fr) minmax(0, 0.9fr);
     }
+  }
+  /* the width the person gave the panel holds in a small window too, as far as the agent keeps its room */
+  @media (max-width: 1010px) {
+    .shell.with-panel.sized {
+      grid-template-columns: var(--nav) minmax(300px, 1fr) minmax(0, var(--panel));
+    }
+  }
+  .shell.resizing {
+    cursor: col-resize;
+    user-select: none;
+  }
+  /* a page inside the window would take the pointer */
+  .shell.resizing :global(iframe) {
+    pointer-events: none;
+  }
+  /* the navigation closed: its button is over the first header, which leaves it room (--lead) */
+  .nav-on {
+    position: absolute;
+    left: 10px;
+    top: 8px;
+    z-index: 7;
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border: 0;
+    border-radius: var(--radius);
+    background: transparent;
+    color: var(--text-3);
+  }
+  .nav-on:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+  .needs-dot {
+    position: absolute;
+    top: 4px;
+    right: 3px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--needs);
+    box-shadow: 0 0 0 2px var(--bg-1);
+  }
+  .nav-off .stage,
+  .nav-off.tight :global(.panel),
+  .nav-off.expanded :global(.panel) {
+    --lead: 26px;
   }
   /* by its mark, not by a width here: styles would hide the agent a moment before the panel closes, and take the focus
      from who is writing to it */

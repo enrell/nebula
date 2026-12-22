@@ -100,7 +100,7 @@
     <div class="job">
       <div class="line">
         <span class="spin" aria-hidden="true"></span>
-        <span class="kind wait">Waiting for<span class="long"> {isSubagent(first.name) ? 'a subagent' : 'a command'}</span>{slow.length > 1 ? ` (and ${slow.length - 1} more)` : ''}</span>
+        <span class="kind wait">Waiting for{' '}<span class="long">{isSubagent(first.name) ? 'a subagent' : 'a command'}</span>{slow.length > 1 ? ` (and ${slow.length - 1} more)` : ''}</span>
         <span class="cmd ellipsis" class:mono={!isSubagent(first.name)} title={what(first)}>{what(first)}</span>
         <span class="took mono faint">{duration(now - first.time)}</span>
         <button class="b" onclick={background} disabled={moving} title="It keeps running, and the agent goes on (Ctrl+B)">Move to background <kbd>Ctrl B</kbd></button>
@@ -109,7 +109,7 @@
   </section>
 {/if}
 {#if running.length || finished.length}
-  <section class="bg" aria-label="In the background">
+  <section class="bg" aria-label="In the background" data-act>
     {#each running as j (j.id)}
       {@render row(j)}
     {/each}

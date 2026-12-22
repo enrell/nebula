@@ -29,7 +29,11 @@
     place();
     // a screen changes under it, a message box grows
     const every = setInterval(place, 120);
-    return () => clearInterval(every);
+    addEventListener('resize', place);
+    return () => {
+      clearInterval(every);
+      removeEventListener('resize', place);
+    };
   });
 
   const icons = { info: 'dot', ok: 'check', warn: 'alert', error: 'alert' } as const;
@@ -86,7 +90,9 @@
     border: 0;
     background: transparent;
     color: var(--text-3);
-    padding: 3px;
+    min-width: 24px;
+    min-height: 24px;
+    padding: 3px 5px;
     border-radius: var(--radius);
   }
   button:hover {

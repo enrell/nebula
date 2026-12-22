@@ -7,6 +7,7 @@
   import { cubicOut } from 'svelte/easing';
   import { app, TOOLS, type Tool } from '../../lib/app.svelte';
   import { touched } from '../../lib/recent';
+  import Resizer from './Resizer.svelte';
   import Icon from '../Icon.svelte';
   import Aside from '../../screens/agents/Aside.svelte';
   import Case from '../../screens/Case.svelte';
@@ -44,6 +45,7 @@
 </script>
 
 <aside class="panel" class:expanded={app.panel.expanded} aria-label="Tools" in:fly={{ x: 16, duration: 200, easing: cubicOut }}>
+  {#if !app.tight && !app.panel.expanded}<Resizer side="panel" label="Resize the tools" />{/if}
   <header class="bar">
     <div class="tabs strip" role="tablist" aria-label="Open tools" use:strip={`[data-tool="${app.panel.active}"]`}>
     {#each app.panel.tabs as t (t)}
@@ -57,7 +59,7 @@
     <button class="tool" class:on={app.panel.active === 'launcher'} aria-label="Open a tool" title="Tools" onclick={() => (app.panel.active = 'launcher')}><Icon name="plus" size={14} /></button>
     <span class="grow"></span>
     <button class="tool" aria-label={app.panel.expanded ? 'Back beside the agent' : 'Use the whole window'} title={app.panel.expanded ? 'Back beside the agent' : 'Use the whole window'} onclick={() => (app.panel.expanded = !app.panel.expanded)}><Icon name={app.panel.expanded ? 'collapse' : 'expand'} size={14} /></button>
-    <button class="tool" aria-label="Hide the panel" title="Hide (Ctrl+\)" onclick={() => ((app.panelOpen = false), (app.panel.expanded = false))}><Icon name="x" size={14} /></button>
+    <button class="tool" aria-label="Hide the panel" title="Hide it (Ctrl+\)" onclick={() => ((app.panelOpen = false), (app.panel.expanded = false))}><Icon name="panel" size={15} /></button>
   </header>
 
   {#key app.ws?.dir}
@@ -106,6 +108,7 @@
 
 <style>
   .panel {
+    position: relative;
     display: flex;
     flex-direction: column;
     min-width: 0;
@@ -118,7 +121,7 @@
     align-items: center;
     gap: 4px;
     height: 44px;
-    padding: 0 8px;
+    padding: 0 8px 0 calc(8px + var(--lead, 0px) * 1.2);
     border-bottom: 1px solid var(--line);
   }
   .tabs {

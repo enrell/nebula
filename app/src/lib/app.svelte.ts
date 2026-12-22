@@ -72,6 +72,10 @@ async function applyZoom(z: number) {
   document.documentElement.style.zoom = z === 1 ? '' : String(z);
 }
 
+/** the two sides of the window, and how wide each can be made */
+export type Side = 'nav' | 'panel';
+export const SIDES: Record<Side, { min: number; max: number }> = { nav: { min: 190, max: 440 }, panel: { min: 320, max: 1400 } };
+
 class AppState {
   snap = $state<Snapshot | null>(null);
   connected = $state(false);
@@ -115,6 +119,23 @@ class AppState {
   set panelOpen(v: boolean) {
     if (this.tight) this.over = v;
     else this.panel.open = v;
+  }
+
+  /** the widths the person gave the sides (null: their own), and whether the navigation shows; kept in this window */
+  sides = $state<Record<Side, number | null>>({ nav: null, panel: null });
+  navOpen = $state(true);
+  /** an edge is being dragged */
+  resizing = $state(false);
+  widen(side: Side, to: number | null) {
+    const { min, max } = SIDES[side];
+    this.sides[side] = to === null ? null : Math.round(Math.min(max, Math.max(min, to)));
+  }
+  keepSides() {
+    localStorage.setItem('nebula.sides', JSON.stringify({ ...this.sides, open: this.navOpen }));
+  }
+  toggleNav() {
+    this.navOpen = !this.navOpen;
+    this.keepSides();
   }
 
   /** the kind of work the window is set to: the workspace in view's, else the one chosen last */
@@ -377,6 +398,13 @@ class AppState {
     api().listen((ev) => this.onEvent(ev));
     const z = Number(localStorage.getItem('nebula.zoom') ?? '1');
     if (z && z !== 1) this.setZoom(z, true);
+    try {
+      const s = JSON.parse(localStorage.getItem('nebula.sides') ?? '{}');
+      for (const side of ['nav', 'panel'] as const) if (typeof s[side] === 'number') this.widen(side, s[side]);
+      this.navOpen = s.open !== false;
+    } catch {
+      // their own widths, then
+    }
     try {
       this.remoteHosts = JSON.parse(localStorage.getItem('nebula.remote.hosts') ?? '[]');
     } catch {

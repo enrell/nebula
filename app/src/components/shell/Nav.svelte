@@ -9,6 +9,7 @@
   import { MODE_INFO, modeInfo } from '../../lib/modes';
   import type { Project, WorkMode } from '../../lib/types';
   import Icon from '../Icon.svelte';
+  import Resizer from './Resizer.svelte';
   
   let now = $state(Date.now());
   $effect(() => {
@@ -59,7 +60,9 @@
   const waitingWord = (a: (typeof app.agents)[number]) => (a.activity.permission ? 'Needs you' : a.activity.question ? 'Asked you' : 'Needs you');
 </script>
 
-<nav class="nav" aria-label="nebula">
+<nav class="nav" class:shut={!app.navOpen} aria-label="nebula">
+  <Resizer side="nav" label="Resize the navigation" />
+  <div class="first">
   <div class="modes" role="radiogroup" aria-label="Kind of work">
     {#each MODE_INFO as m, i (m.id)}
       {@const n = waitingIn(m.id)}
@@ -69,6 +72,8 @@
         {#if app.mode !== m.id && (n || workingIn(m.id))}<span class="mdot" class:needs={!!n}></span>{/if}
       </button>
     {/each}
+  </div>
+  <button class="tool" aria-label="Hide the navigation" title="Hide it (Ctrl+Shift+\)" onclick={() => app.toggleNav()}><Icon name="sidebar" size={15} /></button>
   </div>
   <button class="search" onclick={() => (app.palette = true)}>
     <Icon name="search" size={14} />
@@ -191,6 +196,8 @@
 
 <style>
   .nav {
+    position: relative;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     min-height: 0;
@@ -198,11 +205,27 @@
     background: var(--nav-bg);
     border-right: 1px solid var(--line);
   }
+  /* closed it keeps what was folded and scrolled */
+  .nav.shut {
+    visibility: hidden;
+    overflow: hidden;
+    padding: 0;
+    border: 0;
+  }
+  .first {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-bottom: 8px;
+  }
+  .first .modes {
+    flex: 1;
+    min-width: 0;
+  }
   /* the active kind says its name; the others are their icons */
   .modes {
     display: flex;
     gap: 2px;
-    margin-bottom: 8px;
     padding: 2px;
     border-radius: calc(var(--radius) + 2px);
     background: var(--raised);
@@ -214,7 +237,7 @@
     justify-content: center;
     flex: 1 1 0;
     height: 28px;
-    min-width: 0;
+    min-width: 24px;
     padding: 0 4px;
     border: 0;
     border-radius: var(--radius);
@@ -234,6 +257,9 @@
   }
   /* the narrow sidebar: the whole name of the longest one */
   @media (max-width: 1010px) {
+    .modes {
+      gap: 0;
+    }
     .modes button.on {
       flex-grow: 5.8;
     }
