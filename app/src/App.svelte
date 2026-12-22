@@ -29,7 +29,7 @@
     const mq = matchMedia('(prefers-color-scheme: dark)');
     const onTheme = () => app.applyTheme();
     mq.addEventListener('change', onTheme);
-    // as in this file's styles: under this the two do not fit
+    // under this the agent and the panel do not fit side by side
     const small = matchMedia('(max-width: 820px)');
     const onSmall = () => ((app.tight = small.matches), (app.panelOpen = small.matches ? false : app.panelOpen));
     onSmall();
@@ -153,7 +153,7 @@
 <!-- capture: the window's shortcuts work in the terminal too, as in an editor -->
 <svelte:window onkeydowncapture={keys} onpointerover={whole} />
 
-<div class="shell" class:with-panel={!!app.ws && !!app.agent && app.panelOpen && app.view === 'agents'} class:expanded={app.panel.expanded} inert={app.settingsPage}>
+<div class="shell" class:with-panel={!!app.ws && !!app.agent && app.panelOpen && app.view === 'agents'} class:tight={app.tight} class:expanded={app.panel.expanded} inert={app.settingsPage}>
   <Nav />
   <main class="stage">
     {#if app.loading && !app.snap}
@@ -201,13 +201,13 @@
       grid-template-columns: var(--nav) minmax(0, 1fr) minmax(0, 0.9fr);
     }
   }
-  @media (max-width: 820px) {
-    .shell.with-panel {
-      grid-template-columns: var(--nav) 0 minmax(0, 1fr);
-    }
-    .shell.with-panel .stage {
-      visibility: hidden;
-    }
+  /* by its mark, not by a width here: styles would hide the agent a moment before the panel closes, and take the focus
+     from who is writing to it */
+  .shell.with-panel.tight {
+    grid-template-columns: var(--nav) 0 minmax(0, 1fr);
+  }
+  .shell.with-panel.tight .stage {
+    visibility: hidden;
   }
   /* a tool that takes the whole window: the agent steps aside */
   .shell.with-panel.expanded {

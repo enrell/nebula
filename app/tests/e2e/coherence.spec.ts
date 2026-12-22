@@ -34,7 +34,7 @@ test('every screen holds together', async ({ page }) => {
         if (!more) continue;
       }
       // one at a time in a window this small, the agent first
-      if (width <= 820 && /^tool-/.test(name)) await page.getByRole('button', { name: 'Show the tools' }).click();
+      if (width <= 820 && /^(tool-|gallery)/.test(name)) await page.getByRole('button', { name: 'Show the tools' }).click();
       for (const theme of ['dark', 'light']) {
         await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
         await page.waitForTimeout(320);

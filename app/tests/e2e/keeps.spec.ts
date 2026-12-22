@@ -95,6 +95,17 @@ test('what was started stays', async ({ page }) => {
   await expect(page.locator('.session').getByRole('heading', { name: 'Keeper', level: 1 })).toBeVisible();
   await page.setViewportSize({ width: 1480, height: 920 });
   await expect(tools).toBeVisible();
+  // who is writing as the window shrinks goes on writing
+  await page.locator('textarea[data-composer]').first().fill('Half a tho');
+  await page.evaluate(() => ((window as never as { left: number }).left = 0, document.addEventListener('focusout', () => (window as never as { left: number }).left++)));
+  for (let i = 0; i < 8; i++) {
+    await page.setViewportSize({ width: i % 2 ? 940 : 760, height: 620 });
+    await page.waitForTimeout(200);
+  }
+  expect(await page.evaluate(() => (window as never as { left: number }).left)).toBe(0);
+  await expect(page.locator('textarea[data-composer]').first()).toBeFocused();
+  await page.locator('textarea[data-composer]').first().fill('');
+  await page.setViewportSize({ width: 1480, height: 920 });
 
   // nothing left for the specs after this one
   await go('Asker');
