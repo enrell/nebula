@@ -1,7 +1,7 @@
 //! The Claude engine's process: the bridge in app/claude, which drives the Claude Code installed on this machine
 //! through Anthropic's Agent SDK. nebula-core carries the bridge inside itself, writes it to its own folder and runs it
 //! with this machine's Node or Bun. Requests and answers are JSON lines on its stdin and stdout; its events have the
-//! shape of opencode's (see app/claude/src/translate.ts), so timelines and activities are the same for both engines.
+//! shape of opencode's (see app/claude/src/translate.ts), so timelines and activities are the same for every engine.
 //!
 //! nebula never signs in to Claude and never reads its credentials: Claude Code does, as the person already set it up.
 
@@ -20,12 +20,7 @@ use tokio::sync::{mpsc, oneshot};
 
 /// The provider nebula lists Claude Code's models under
 pub const PROVIDER: &str = "claude";
-/// How the sessions of Claude agents begin: this, then Claude Code's own session id
-const PREFIX: &str = "cc_";
 const BRIDGE: &str = include_str!(concat!(env!("OUT_DIR"), "/claude-bridge.mjs"));
-
-/// How Claude agents may work: `bypassPermissions` is not among them
-pub const MODES: &[&str] = &["default", "acceptEdits", "plan", "auto"];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -35,7 +30,7 @@ pub struct ClaudeSettings {
     pub command: String,
     /// how many Claude agents work at the same time; the others wait their turn
     pub agents: usize,
-    /// what a new agent may do without asking, one of MODES
+    /// what a new agent may do without asking, one of engine::MODES
     pub mode: String,
 }
 
@@ -43,34 +38,6 @@ impl Default for ClaudeSettings {
     fn default() -> Self {
         ClaudeSettings { enabled: true, command: "claude".into(), agents: 2, mode: "default".into() }
     }
-}
-
-/// Whether a session (an agent's, its side chat's, a subagent's) is Claude Code's
-pub fn is(session: &str) -> bool {
-    session.starts_with(PREFIX)
-}
-
-/// The session as Claude Code knows it, and the tool call that launched the subagent when it is one's
-pub fn parts(session: &str) -> (&str, Option<&str>) {
-    let s = session.strip_prefix(PREFIX).unwrap_or(session);
-    match s.split_once('.') {
-        Some((id, tool)) => (id, Some(tool)),
-        None => (s, None),
-    }
-}
-
-pub fn session_from(uuid: &str) -> String {
-    format!("{PREFIX}{uuid}")
-}
-
-pub fn new_session() -> String {
-    use rand::RngCore;
-    let mut b = [0u8; 16];
-    rand::rng().fill_bytes(&mut b);
-    b[6] = (b[6] & 0x0f) | 0x40;
-    b[8] = (b[8] & 0x3f) | 0x80;
-    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
-    session_from(&format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..]))
 }
 
 /// A program on PATH, else in the places installers use, which a desktop launch or an SSH command often lacks
@@ -115,7 +82,7 @@ pub struct Bridge {
 
 impl Bridge {
     /// Starts it. Its events go to `events`; when it ends, the last one is `claude.ended`, with what it said.
-    pub fn start(settings: &ClaudeSettings, events: mpsc::UnboundedSender<Value>) -> Result<Bridge> {
+    pub fn start(settings: &crate::engine::EngineSettings, events: mpsc::UnboundedSender<Value>) -> Result<Bridge> {
         if BRIDGE.is_empty() {
             bail!("this build of nebula has no Claude engine (app/claude was not bundled before building)");
         }
@@ -217,19 +184,8 @@ mod tests {
     }
 
     #[test]
-    fn sessions() {
-        let s = new_session();
-        assert!(is(&s) && !is("ses_1"));
-        let (id, sub) = parts(&s);
-        assert_eq!((id.len(), id.as_bytes()[14], sub), (36, b'4', None));
-        assert_eq!(parts("cc_abc.toolu_1"), ("abc", Some("toolu_1")));
-        assert_ne!(new_session(), s);
-    }
-
-    #[test]
     fn settings_default_to_asking() {
         let s: ClaudeSettings = serde_json::from_str("{}").unwrap();
         assert_eq!((s.agents, s.mode.as_str(), s.enabled), (2, "default", true));
-        assert!(!MODES.contains(&"bypassPermissions"));
     }
 }

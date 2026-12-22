@@ -21,7 +21,7 @@ const check = (what: string, ok: unknown, more?: unknown) => {
 };
 
 function start() {
-  const core = spawn(join(root, 'target/debug/nebula-core'), ['serve', '--attach', 'http://127.0.0.1:9', '--workspace', dir], {
+  const core = spawn(join(root, 'target/debug/nebula-core'), ['serve', '--attach', 'http://127.0.0.1:9', '--workspace', dir, '--no-antigravity'], {
     stdio: ['ignore', 'pipe', 'inherit'],
     env: { ...process.env, NEBULA_CONFIG_DIR: join(tmp, 'config'), NEBULA_LOG: process.env.NEBULA_LOG ?? 'nebula_core=warn' },
   });

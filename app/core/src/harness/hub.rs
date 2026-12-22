@@ -2,17 +2,16 @@
 //! about. One workspace is the one in view; the others keep working behind it.
 
 use super::*;
-use crate::claude::Bridge;
-use claude_agents::ClaudeState;
+use crate::engine::Bridge;
+use engines::EngineState;
 
 pub(super) struct Shared {
     pub settings: Mutex<Settings>,
     pub tx: broadcast::Sender<Value>,
     pub mcp_url: Mutex<String>,
     pub terms: crate::term::Terms,
-    /// the one process that runs every workspace's Claude agents, so that its limit counts them all
-    pub claude: tokio::sync::Mutex<Option<Arc<Bridge>>>,
-    pub claude_state: Mutex<ClaudeState>,
+    claude: Slot,
+    antigravity: Slot,
     /// workspaces whose opencode ended, to start it again (restart_loop)
     pub restart: Mutex<Vec<Project>>,
     pub restart_wake: tokio::sync::Notify,
@@ -24,6 +23,18 @@ pub(super) struct Shared {
     active: Mutex<Option<Project>>,
     /// one opens or closes at a time
     opening: tokio::sync::Mutex<()>,
+}
+
+/// An engine: the one bridge that runs every workspace's agents of it, so that its limit counts them all
+pub(super) struct Slot {
+    pub bridge: tokio::sync::Mutex<Option<Arc<Bridge>>>,
+    pub state: Mutex<EngineState>,
+}
+
+impl Slot {
+    fn new(e: Engine) -> Slot {
+        Slot { bridge: tokio::sync::Mutex::new(None), state: Mutex::new(EngineState::load(e)) }
+    }
 }
 
 #[derive(Clone)]
@@ -56,51 +67,62 @@ impl Shared {
     /// Everything the UI needs to draw itself: the workspace in view in full, the others by their agents
     pub fn snapshot(&self) -> Value {
         let settings = self.settings.lock().clone();
-        let (claude, claude_models) = {
-            let st = self.claude_state.lock();
-            (st.view(), st.model_views())
-        };
-        let ws = self.active().and_then(|p| p.view(claude_models));
+        let models = Engine::ALL.iter().flat_map(|e| self.slot(*e).state.lock().model_views()).collect();
+        let ws = self.active().and_then(|p| p.view(models));
+        let view = |e: Engine| self.slot(e).state.lock().view();
         let projects: Vec<Value> = self.projects().iter().filter_map(Project::brief).collect();
-        json!({"settings": settings, "workspace": ws, "projects": projects, "envRequests": self.asks.lock().iter().map(asks::Ask::view).collect::<Vec<_>>(), "claude": claude, "generalDir": modes::general_dir(), "version": env!("CARGO_PKG_VERSION"), "palette": PALETTE})
+        json!({"settings": settings, "workspace": ws, "projects": projects, "envRequests": self.asks.lock().iter().map(asks::Ask::view).collect::<Vec<_>>(), "claude": view(Engine::Claude), "antigravity": view(Engine::Antigravity), "generalDir": modes::general_dir(), "version": env!("CARGO_PKG_VERSION"), "palette": PALETTE})
     }
 
-    /// The bridge to Claude Code, started on first use and again when it ended
-    pub async fn claude(self: &Arc<Self>) -> Result<Arc<Bridge>> {
-        let mut g = self.claude.lock().await;
+    pub fn slot(&self, e: Engine) -> &Slot {
+        match e {
+            Engine::Claude => &self.claude,
+            Engine::Antigravity => &self.antigravity,
+        }
+    }
+
+    /// An engine's bridge when it runs now
+    pub async fn running(&self, e: Engine) -> Option<Arc<Bridge>> {
+        self.slot(e).bridge.lock().await.clone().filter(|b| b.alive())
+    }
+
+    /// An engine's bridge, started on first use and again when it ended
+    pub async fn bridge(self: &Arc<Self>, e: Engine) -> Result<Arc<Bridge>> {
+        let mut g = self.slot(e).bridge.lock().await;
         if let Some(b) = g.as_ref().filter(|b| b.alive()) {
             return Ok(b.clone());
         }
-        let settings = self.settings.lock().claude.clone();
+        let settings = self.settings.lock().engine(e);
         if !settings.enabled {
-            bail!("Claude is turned off in Settings");
+            bail!("{} is turned off in Settings", e.label());
         }
         let (tx, mut rx) = mpsc::unbounded_channel::<Value>();
-        let b = Arc::new(Bridge::start(&settings, tx)?);
+        let b = Arc::new(e.start(&settings, tx)?);
         *g = Some(b.clone());
         let sh = self.clone();
         tokio::spawn(async move {
             while let Some(ev) = rx.recv().await {
-                sh.claude_event(&ev);
+                sh.engine_event(e, &ev);
             }
         });
         Ok(b)
     }
 
-    fn claude_event(&self, ev: &Value) {
-        match ev["type"].as_str().unwrap_or_default() {
-            // about the machine's Claude Code, not about one agent
-            "claude.limits" | "claude.model" => {
+    fn engine_event(&self, e: Engine, ev: &Value) {
+        let ty = ev["type"].as_str().unwrap_or_default();
+        match ty.strip_prefix(e.id()).unwrap_or_default() {
+            // about the program on this machine, not about one agent
+            ".limits" | ".model" => {
                 if let Some(p) = self.projects().first() {
-                    p.claude_event(ev);
+                    p.engine_event(e, ev);
                 }
             }
-            "claude.ended" => self.projects().iter().for_each(|p| {
-                p.claude_event(ev);
+            ".ended" => self.projects().iter().for_each(|p| {
+                p.engine_event(e, ev);
             }),
             _ => {
                 if let Some(p) = sessions_of(ev).find_map(|s| self.owner(s)) {
-                    if !p.claude_event(ev) {
+                    if !p.engine_event(e, ev) {
                         p.on_event(ev);
                     }
                 }
@@ -108,9 +130,9 @@ impl Shared {
         }
     }
 
-    pub async fn stop_claude(&self) {
+    pub async fn stop_engine(&self, e: Engine) {
         // dropped, it is killed, and what it ran ends with it
-        self.claude.lock().await.take();
+        self.slot(e).bridge.lock().await.take();
     }
 }
 
@@ -122,8 +144,8 @@ impl Hub {
             tx,
             mcp_url: Mutex::new(String::new()),
             terms: crate::term::Terms::default(),
-            claude: tokio::sync::Mutex::new(None),
-            claude_state: Mutex::new(ClaudeState::load()),
+            claude: Slot::new(Engine::Claude),
+            antigravity: Slot::new(Engine::Antigravity),
             restart: Mutex::new(vec![]),
             restart_wake: tokio::sync::Notify::new(),
             asks: Mutex::new(vec![]),
@@ -206,7 +228,9 @@ impl Hub {
     /// Everything stops: nebula is closing
     pub async fn close(&self) {
         let _one = self.0.opening.lock().await;
-        self.0.stop_claude().await;
+        for e in Engine::ALL {
+            self.0.stop_engine(e).await;
+        }
         *self.0.active.lock() = None;
         let all: Vec<Project> = std::mem::take(&mut *self.0.projects.lock());
         futures_util::future::join_all(all.iter().map(Project::close)).await;
@@ -276,8 +300,8 @@ impl Hub {
         if !to.is_dir() {
             bail!("{} is not a folder", to.display());
         }
-        if claude::is(session) {
-            bail!("Claude Code keeps its conversations by folder, so this agent stays in this one: open the other folder and start an agent there");
+        if let Some(e) = Engine::of(session) {
+            bail!("{} keeps its conversations by folder, so this agent stays in this one: open the other folder and start an agent there", e.program());
         }
         let from = self.0.owner(session).ok_or_else(|| anyhow!("no agent {session}"))?;
         let agent = from.leaving(session)?;

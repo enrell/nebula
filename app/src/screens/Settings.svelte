@@ -9,9 +9,8 @@
   import { ago } from '../lib/format';
   import { copy } from '../lib/export';
   import { inTauri } from '../lib/api';
-  import type { SessionRow, Settings, ClaudeSettings } from '../lib/types';
-  import { engineName } from '../lib/engine';
-  import { MODES } from './agents/ModePicker.svelte';
+  import type { SessionRow, Settings, EngineSettings } from '../lib/types';
+  import { BRIDGED, engineName, engineOf, modesOf } from '../lib/engine';
   import { MODE_INFO } from '../lib/modes';
   import type { Look } from '../lib/look';
   import { setHomeImage } from '../lib/homeImage';
@@ -26,7 +25,7 @@
   type Section = 'general' | 'appearance' | 'models' | 'providers' | 'variables' | 'connectors' | 'machines' | 'history' | 'playbooks' | 'skills' | 'keyboard' | 'about';
   const SECTIONS: { group: string; items: { id: Section; label: string; icon: string; words: string }[] }[] = [
     { group: 'Personal', items: [
-      { id: 'general', label: 'General', icon: 'settings', words: 'opencode claude server command attach permission' },
+      { id: 'general', label: 'General', icon: 'settings', words: 'opencode claude antigravity gemini google server command attach permission' },
       { id: 'appearance', label: 'Appearance', icon: 'eye', words: 'theme dark light system color accent font size contrast density tool calls diff motion background zoom' },
       { id: 'history', label: 'Session history', icon: 'archive', words: 'sessions opencode archived agents restore resume' },
     ] },
@@ -87,9 +86,8 @@
     app.toast('ok', app.ws ? 'Saved: it applies the next time a workspace opens' : 'Saved');
   }
 
-  // Claude Code: what it runs, how many at once, and what a new agent may do
-  const claude = $derived(app.snap?.claude ?? null);
-  const saveClaude = (patch: Partial<ClaudeSettings>) => save({ claude: { ...$state.snapshot(s!.claude), ...patch } });
+  // Claude Code and Antigravity: what each runs, how many at once, and what a new agent may do
+  const saveEngine = (id: 'claude' | 'antigravity', patch: Partial<EngineSettings>) => save({ [id]: { ...$state.snapshot(s![id]), ...patch } });
 
   // Machines
   let newHost = $state('');
@@ -219,7 +217,7 @@
     <div class="page">
       {#if section === 'general'}
         <h1>General</h1>
-        <p class="lead">The two engines agents run on, and what nebula asks of each agent's model.</p>
+        <p class="lead">The engines agents run on, and what nebula asks of each agent's model.</p>
         <h2>opencode</h2>
         <div class="seg" role="radiogroup" aria-label="How nebula reaches opencode">
           <button role="radio" aria-checked={mode === 'spawn'} class:on={mode === 'spawn'} onclick={() => (mode = 'spawn')}>Start it in each workspace</button>
@@ -237,43 +235,49 @@
         {/if}
         <div class="actions"><Button variant="quiet" onclick={saveOpencode}>Save</Button></div>
 
-        <h2>Claude</h2>
-        <p class="note faint">The Claude Code installed on {app.remote ?? 'this machine'}, unmodified, with your own sign-in, settings, skills and hooks. nebula never sees the sign-in.</p>
-        <div class="rows">
-          <div class="row">
-            <div class="rl">
-              <div class="rn">Claude agents</div>
-              <div class="rd">
-                {#if claude?.status === 'ready'}Ready{claude.plan ? `, on ${claude.plan}` : ''}.{#if claude.note}<br /><span class="told">{claude.note}</span>{/if}
-                {:else if claude?.status === 'starting'}Starting…
-                {:else if claude?.status === 'signed-out'}Signed out. Run <span class="mono">claude auth login</span> in a terminal{app.remote ? ` on ${app.remote}` : ''}, then check again.
-                {:else if claude?.status === 'failed'}{claude.error || 'It did not start.'}
-                {:else}Off.{/if}
+        {#each BRIDGED as e (e.id)}
+          {@const st = app.snap?.[e.id]}
+          {@const own = s?.[e.id]}
+          <h2>{e.name}</h2>
+          <p class="note faint">
+            {#if e.id === 'claude'}The Claude Code installed on {app.remote ?? 'this machine'}, unmodified, with your own sign-in, settings, skills and hooks. nebula never sees the sign-in.
+            {:else}The Antigravity CLI installed on {app.remote ?? 'this machine'}, unmodified, through the interface Google made for other apps. nebula never sees the sign-in. Its agents write files without asking, so they do not plan or review the board's tasks. Google may use what is said to improve its products, unless you turned that off in Antigravity.{/if}
+          </p>
+          <div class="rows">
+            <div class="row">
+              <div class="rl">
+                <div class="rn">{e.name} agents</div>
+                <div class="rd">
+                  {#if st?.status === 'ready'}Ready{st.plan ? `, on ${st.plan}` : ''}.{#if st.note}<br /><span class="told">{st.note}</span>{/if}
+                  {:else if st?.status === 'starting'}Starting…
+                  {:else if st?.status === 'signed-out'}Signed out. Run <span class="mono">{e.signIn}</span> in a terminal{app.remote ? ` on ${app.remote}` : ''}{e.id === 'antigravity' ? ' and sign in' : ''}, then check again.
+                  {:else if st?.status === 'failed'}{st.error || 'It did not start.'}
+                  {:else}Off.{/if}
+                </div>
               </div>
+              {#if own?.enabled}<button class="mini" onclick={() => app.run('engine.refresh', { engine: e.id })} aria-label="Check {e.name} again" title="Check again"><Icon name="refresh" size={12} /></button>{/if}
+              <button class="switch" role="switch" aria-checked={!!own?.enabled} aria-label="{e.name} agents" onclick={() => saveEngine(e.id, { enabled: !own?.enabled })}><span></span></button>
             </div>
-            {#if s?.claude.enabled}<button class="mini" onclick={() => app.run('claude.refresh')} aria-label="Check Claude again" title="Check again"><Icon name="refresh" size={12} /></button>{/if}
-            <button class="switch" role="switch" aria-checked={!!s?.claude.enabled} aria-label="Claude agents" onclick={() => saveClaude({ enabled: !s?.claude.enabled })}><span></span></button>
+            {#if own?.enabled}
+              <div class="row">
+                <div class="rl"><div class="rn">Command</div><div class="rd">Found on PATH and where its installers put it, or a full path.</div></div>
+                <input class="mono" aria-label="{e.name} command" value={own.command} onchange={(ev) => saveEngine(e.id, { command: ev.currentTarget.value.trim() || e.command })} spellcheck="false" autocomplete="off" />
+              </div>
+              <div class="row">
+                <div class="rl"><div class="rn">At the same time</div><div class="rd">How many {e.name} agents work at once. The others wait their turn, which spares your plan's limits.</div></div>
+                <select aria-label="{e.name} agents at the same time" value={String(own.agents)} onchange={(ev) => saveEngine(e.id, { agents: Number(ev.currentTarget.value) })}>
+                  {#each [1, 2, 3, 4, 6, 8] as n (n)}<option value={String(n)}>{n}</option>{/each}
+                </select>
+              </div>
+              <div class="row">
+                <div class="rl"><div class="rn">New agents may</div><div class="rd">{(modesOf(e.id).find((m) => m.id === own.mode) ?? modesOf(e.id)[0]).what}. Each agent can change its own.</div></div>
+                <select aria-label="What new {e.name} agents may do" value={modesOf(e.id).some((m) => m.id === own.mode) ? own.mode : 'default'} onchange={(ev) => saveEngine(e.id, { mode: ev.currentTarget.value as EngineSettings['mode'] })}>
+                  {#each modesOf(e.id) as m (m.id)}<option value={m.id}>{m.label}</option>{/each}
+                </select>
+              </div>
+            {/if}
           </div>
-          {#if s?.claude.enabled}
-            <div class="row">
-              <div class="rl"><div class="rn">Command</div><div class="rd">Found on PATH and where its installers put it, or a full path.</div></div>
-              <input class="mono" aria-label="Claude command" value={s.claude.command} onchange={(e) => saveClaude({ command: e.currentTarget.value.trim() || 'claude' })} spellcheck="false" autocomplete="off" />
-            </div>
-            <div class="row">
-              <div class="rl"><div class="rn">At the same time</div><div class="rd">How many Claude agents work at once. The others wait their turn, which spares your plan's limits.</div></div>
-              <select aria-label="Claude agents at the same time" value={String(s.claude.agents)} onchange={(e) => saveClaude({ agents: Number(e.currentTarget.value) })}>
-                {#each [1, 2, 3, 4, 6, 8] as n (n)}<option value={String(n)}>{n}</option>{/each}
-              </select>
-            </div>
-            <div class="row">
-              <div class="rl"><div class="rn">New agents may</div><div class="rd">{MODES.find((m) => m.id === s?.claude.mode)?.what}. Each agent can change its own.</div></div>
-              <select aria-label="What new Claude agents may do" value={s.claude.mode} onchange={(e) => saveClaude({ mode: e.currentTarget.value as ClaudeSettings['mode'] })}>
-                {#each MODES as m (m.id)}<option value={m.id}>{m.label}</option>{/each}
-              </select>
-            </div>
-          {/if}
-        </div>
-
+        {/each}
       {:else if section === 'appearance'}
         <h1>Appearance</h1>
         <p class="lead">How nebula looks: the theme, colors, type, how much of each tool call shows, and how diffs read. <span class="mono">Ctrl +</span> and <span class="mono">Ctrl −</span> zoom the whole window ({Math.round(app.zoom * 100)}% now).</p>
@@ -447,7 +451,7 @@
         {/if}
       {:else if section === 'history'}
         <h1>Session history</h1>
-        <p class="lead">The sessions of opencode and Claude Code, the ones started in a terminal too. Resume one as an agent, or archive it.</p>
+        <p class="lead">The sessions of opencode, Claude Code and Antigravity, the ones started in a terminal too. Resume one as an agent, or archive it.</p>
         {#if !app.ws}
           <p class="faint">Open a workspace: its opencode lists the sessions.</p>
         {:else}
@@ -476,7 +480,7 @@
                   <span class="w-cat faint small">{r.updated ? ago(r.updated) : ''}</span>
                   <span class="w-act hmore">
                     {#if r.agent && !r.archived}<button class="mini" onclick={() => ((app.settingsPage = false), app.select(r.id))}>Open</button>
-                    {:else if histTab === 'active'}<button class="mini" onclick={() => resumeRow(r, r.engine === 'claude' && !r.here ? r.directory : undefined)}>{r.archived ? 'Restore' : r.here || r.engine === 'claude' ? 'Resume' : 'Move here'}</button>{/if}
+                    {:else if histTab === 'active'}<button class="mini" onclick={() => resumeRow(r, engineOf(r.engine) !== 'opencode' && !r.here ? r.directory : undefined)}>{r.archived ? 'Restore' : r.here || engineOf(r.engine) !== 'opencode' ? 'Resume' : 'Move here'}</button>{/if}
                     <button class="mini icon" aria-label="More for {r.title}" aria-expanded={histMenu === r.id} onclick={() => (histMenu = histMenu === r.id ? null : r.id)}><Icon name="more" size={13} /></button>
                     {#if histMenu === r.id}
                       <div class="hmenu" role="menu">
@@ -528,7 +532,7 @@
         {/each}
       {:else}
         <h1>About</h1>
-        <p class="lead">nebula {app.snap?.version}: a workspace for agents running on opencode and Claude Code. It is not made or endorsed by Anthropic.</p>
+        <p class="lead">nebula {app.snap?.version}: a workspace for agents running on opencode, Claude Code and Antigravity. It is not made or endorsed by Anthropic or Google.</p>
         <div class="table">
           <div class="tr"><span class="grow">Core</span><span class="mono small">{app.snap?.version}</span></div>
           <div class="tr"><span class="grow">opencode</span><span class="mono small">{app.ws?.server.version ?? '—'}</span></div>

@@ -480,7 +480,7 @@ impl Client {
         Ok(())
     }
 
-    /// How full the session's context is, in the shape the UI shows for both engines
+    /// How full the session's context is, in the shape the UI shows for every engine
     pub async fn context(&self, id: &str) -> Result<Value> {
         let v = Self::data(self.get(&format!("/api/experimental/session/{id}/context/usage")).await?);
         let total = v.get("estimatedTotal").and_then(Value::as_f64).unwrap_or(0.0);

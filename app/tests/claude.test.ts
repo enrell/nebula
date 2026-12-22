@@ -32,7 +32,7 @@ function line(p: ChildProcess, re: RegExp): Promise<string> {
 }
 
 async function startCore(port: string) {
-  core = spawn(join(root, 'target/debug/nebula-core'), ['serve', '--attach', port, '--workspace', dir, '--claude', join(root, 'tests/fake-claude.mjs')], {
+  core = spawn(join(root, 'target/debug/nebula-core'), ['serve', '--attach', port, '--workspace', dir, '--claude', join(root, 'tests/fake-claude.mjs'), '--no-antigravity'], {
     stdio: ['ignore', 'pipe', process.env.NEBULA_LOG ? 'inherit' : 'ignore'],
     env: { ...process.env, HOME: tmp, XDG_CONFIG_HOME: join(tmp, '.config'), CLAUDE_CONFIG_DIR: join(tmp, '.claude'), NEBULA_CONFIG_DIR: join(tmp, 'config'), FAKE_CLAUDE_LOG: join(tmp, 'claude.log'), ANTHROPIC_API_KEY: 'sk-never-used' },
   });

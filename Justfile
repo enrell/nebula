@@ -25,12 +25,12 @@ app-window: claude-bridge
 app-build: claude-bridge
     cd app && bun install --frozen-lockfile && bunx tauri build
 
-# The app's checks: the Claude bridge, core and UI unit tests, type check, then the core with both engines and the
-# whole UI end to end (fake opencode, fake Claude Code)
+# The app's checks: the Claude bridge, core and UI unit tests, type check, then the core with every engine and the
+# whole UI end to end (fake opencode, fake Claude Code, fake Antigravity)
 app-test: claude-bridge
     cd app && bun install --frozen-lockfile && cargo test -p nebula-core && bun run test && bun run check
     cd app/claude && bun run check && bun test
-    cd app && bun run build && cargo build -p nebula-core && bun test tests/claude.test.ts tests/board.test.ts --timeout 20000 && bunx playwright test app
+    cd app && bun run build && cargo build -p nebula-core && bun test tests/claude.test.ts tests/board.test.ts tests/antigravity.test.ts --timeout 20000 && bunx playwright test app
 
 # The Linux desktop app itself (WebKitGTK) end to end, on a headless sway: nothing opens on your screen
 app-desktop-test: claude-bridge
@@ -59,6 +59,11 @@ app-model-test OPENCODE MODEL:
 # The core against this machine's Claude Code, with your sign-in: a few short turns with Haiku (spends a little of your plan)
 app-claude-test: claude-bridge
     cd app && cargo build -p nebula-core && env -i HOME="$HOME" PATH="$PATH" bun tests/claude.live.ts
+
+# The core against this machine's Antigravity CLI, with your sign-in: a few short turns with its smallest model (spends a
+# little of your plan, and leaves a conversation in its history)
+app-antigravity-test: claude-bridge
+    cd app && cargo build -p nebula-core && env -i HOME="$HOME" PATH="$PATH" bun tests/antigravity.live.ts
 
 # A whole task of the board with real agents: a free opencode model plans and implements, Claude reviews (spends a little
 # of your plan): just app-board-test ~/.opencode/bin/opencode

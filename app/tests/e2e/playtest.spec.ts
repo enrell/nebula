@@ -57,7 +57,7 @@ test('made things and a game', async ({ page }) => {
         const u = new URL(location.href);
         const ws = new WebSocket(`ws://${u.host}/ui?token=${u.searchParams.get('token')}`);
         let n = 0;
-        ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: 'claude.refresh', params: {} }));
+        ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: 'engine.refresh', params: { engine: 'claude' } }));
         ws.onmessage = (e) => e.data.includes('"lists"') && n++;
         setTimeout(() => (ws.close(), ok(n)), 2500);
       }),

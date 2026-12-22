@@ -3,7 +3,9 @@
 //! the playbook it follows, and what the examiner already reviewed. And the app's settings, kept per user.
 
 use crate::catalog::write_atomic;
+use crate::antigravity::AntigravitySettings;
 use crate::claude::ClaudeSettings;
+use crate::engine::{Engine, EngineSettings};
 use crate::opencode::{Launch, ModelRef};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -54,7 +56,7 @@ pub struct Agent {
     pub model: Option<ModelRef>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub mode: String,
-    /// two or three sentences on what it is doing now, written by its own model
+    /// how its last answer opens, and when it gave it
     #[serde(default)]
     pub summary: String,
     #[serde(default)]
@@ -166,6 +168,8 @@ pub struct Settings {
     #[serde(default)]
     pub claude: ClaudeSettings,
     #[serde(default)]
+    pub antigravity: AntigravitySettings,
+    #[serde(default)]
     pub recent: Vec<String>,
     /// dark | light | system
     #[serde(default = "dark")]
@@ -185,7 +189,7 @@ pub struct Settings {
     /// models listed first, as provider/model
     #[serde(default)]
     pub favorites: Vec<String>,
-    /// MCP servers both engines get
+    /// MCP servers every engine gets
     #[serde(default)]
     pub connectors: Vec<crate::harness::Connector>,
     #[serde(default)]
@@ -199,9 +203,19 @@ fn dark() -> String {
     "dark".into()
 }
 
+impl Settings {
+    /// An engine's part of them
+    pub fn engine(&self, e: Engine) -> EngineSettings {
+        match e {
+            Engine::Claude => EngineSettings { enabled: self.claude.enabled, command: self.claude.command.clone(), agents: self.claude.agents, mode: self.claude.mode.clone() },
+            Engine::Antigravity => EngineSettings { enabled: self.antigravity.enabled, command: self.antigravity.command.clone(), agents: self.antigravity.agents, mode: self.antigravity.mode.clone() },
+        }
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
-        Settings { opencode: Launch::default(), claude: ClaudeSettings::default(), recent: vec![], theme: dark(), default_model: String::new(), default_variant: String::new(), modes: BTreeMap::new(), folder_modes: BTreeMap::new(), favorites: vec![], connectors: vec![], board: Default::default(), appearance: serde_json::Value::Null }
+        Settings { opencode: Launch::default(), claude: ClaudeSettings::default(), antigravity: AntigravitySettings::default(), recent: vec![], theme: dark(), default_model: String::new(), default_variant: String::new(), modes: BTreeMap::new(), folder_modes: BTreeMap::new(), favorites: vec![], connectors: vec![], board: Default::default(), appearance: serde_json::Value::Null }
     }
 }
 

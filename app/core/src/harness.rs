@@ -3,7 +3,7 @@
 //! tools (`mcp::Host`).
 
 mod asks;
-mod claude_agents;
+mod engines;
 mod hub;
 mod modes;
 mod providers;
@@ -16,6 +16,7 @@ use hub::Shared;
 use crate::board::Board;
 use crate::catalog::Catalog;
 use crate::claude;
+use crate::engine::{self, Engine};
 use crate::opencode::{Client, Launch, ModelRef, Server};
 use crate::playbooks::{self, Playbook};
 use crate::state::{Agent, PlaybookRun, Settings, Step, WorkspaceState};
@@ -217,6 +218,12 @@ struct Place {
 #[derive(Clone)]
 pub struct Project(Arc<Inner>);
 
+/// The agent a background job belongs to, and whether it runs on another engine than opencode: an Antigravity agent's side
+/// chat is opencode's
+fn engine_job(j: &Value) -> (String, bool) {
+    (j["root"].as_str().unwrap_or_default().to_string(), j["sessionID"].as_str().is_some_and(engine::bridged))
+}
+
 impl Project {
     fn new(sh: Arc<Shared>, dir: PathBuf) -> Project {
         Project(Arc::new(Inner {
@@ -267,7 +274,7 @@ impl Project {
         let mut v = serde_json::to_value(a).unwrap_or_default();
         v["activity"] = serde_json::to_value(ws.activity.get(&a.session).cloned().unwrap_or_else(Activity::idle)).unwrap_or_default();
         v["model"] = ws.sessions.get(&a.session).and_then(|s| s.get("model").cloned()).unwrap_or(Value::Null);
-        v["engine"] = json!(if claude::is(&a.session) { claude::PROVIDER } else { "opencode" });
+        v["engine"] = json!(Engine::of(&a.session).map(Engine::id).unwrap_or("opencode"));
         v["context"] = ws.contexts.get(&a.session).cloned().unwrap_or(Value::Null);
         v["subagents"] = Value::Array(ws.subagents_of(&a.session));
         let mut jobs: Vec<Value> = ws.jobs.values().filter(|j| j["root"] == json!(a.session)).cloned().collect();
@@ -309,7 +316,7 @@ impl Project {
     }
 
     /// All the UI shows of it
-    fn view(&self, claude_models: Vec<Value>) -> Option<Value> {
+    fn view(&self, others: Vec<Value>) -> Option<Value> {
         let g = self.0.ws.lock();
         g.as_ref().map(|ws| {
             let agents: Vec<Value> = ws.state.agents.iter().filter(|a| !a.archived).map(|a| Self::agent_view(ws, a)).collect();
@@ -336,7 +343,7 @@ impl Project {
                     // dollars per million tokens, at the price of a short prompt
                     "cost": m.pointer("/cost/0").map(|c| json!({"input": c.get("input"), "output": c.get("output"), "cacheRead": c.pointer("/cache/read")})),
                     "variants": m.get("variants").and_then(Value::as_array).map(|v| v.iter().filter_map(|x| x.get("id").cloned()).collect::<Vec<_>>()).unwrap_or_default(),
-                })).chain(claude_models).collect::<Vec<_>>(),
+                })).chain(others).collect::<Vec<_>>(),
                 "defaultModel": ws.default_model,
                 "board": self.board_view(),
             })
@@ -346,7 +353,7 @@ impl Project {
     /// One method the UI calls about this workspace, or about nebula itself
     pub async fn call(&self, method: &str, p: Value) -> Result<Value> {
         let s = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
-        if let Some(r) = self.claude_call(method, &p).await {
+        if let Some(r) = self.engine_call(method, &p).await {
             return r;
         }
         if let Some(r) = self.provider_call(method, &p).await {
@@ -357,8 +364,10 @@ impl Project {
             _ if method.starts_with("board.") => self.board_call(method, &p).await,
             "settings.set" => {
                 let next: Settings = serde_json::from_value(p.get("settings").cloned().unwrap_or_default()).context("settings")?;
-                if !claude::MODES.contains(&next.claude.mode.as_str()) {
-                    bail!("unknown mode {:?}", next.claude.mode);
+                for mode in Engine::ALL.map(|e| next.engine(e).mode) {
+                    if !engine::MODES.contains(&mode.as_str()) {
+                        bail!("unknown mode {mode:?}");
+                    }
                 }
                 for (i, c) in next.connectors.iter().enumerate() {
                     c.check()?;
@@ -368,14 +377,17 @@ impl Project {
                 }
                 next.save()?;
                 let was = std::mem::replace(&mut *self.0.sh.settings.lock(), next.clone());
-                if was.claude.enabled != next.claude.enabled || was.claude.command != next.claude.command {
-                    self.0.sh.stop_claude().await;
-                    for p in self.0.sh.projects() {
-                        tokio::spawn(async move { p.claude_lists().await });
-                    }
-                } else if was.claude.agents != next.claude.agents {
-                    if let Ok(b) = self.claude().await {
-                        let _ = b.call("limit", json!({"agents": next.claude.agents})).await;
+                for e in Engine::ALL {
+                    let (was, next) = (was.engine(e), next.engine(e));
+                    if was.enabled != next.enabled || was.command != next.command {
+                        self.0.sh.stop_engine(e).await;
+                        for p in self.0.sh.projects() {
+                            tokio::spawn(async move { p.engine_lists(e).await });
+                        }
+                    } else if was.agents != next.agents {
+                        if let Some(b) = self.0.sh.running(e).await {
+                            let _ = b.call("limit", json!({"agents": next.agents})).await;
+                        }
                     }
                 }
                 if was.board.parallel != next.board.parallel {
@@ -514,9 +526,9 @@ impl Project {
             "job.output" => {
                 let dir = self.ws_dir()?;
                 let shell = s("shell");
-                let root = self.with_ws(|ws| Ok(ws.jobs.values().find(|j| j["shellID"] == json!(shell)).and_then(|j| j["root"].as_str().map(str::to_string)).unwrap_or_default()))?;
-                if claude::is(&root) {
-                    return self.claude_output(&root, &shell, &p).await;
+                let (root, engine) = self.with_ws(|ws| Ok(ws.jobs.values().find(|j| j["shellID"] == json!(shell)).map(engine_job).unwrap_or_default()))?;
+                if engine {
+                    return self.engine_output(&root, &shell, &p).await;
                 }
                 let c = self.client()?;
                 let cursor = match p.get("cursor").and_then(Value::as_u64) {
@@ -549,8 +561,8 @@ impl Project {
                 self.client()?.compact(&s("session")).await?;
                 Ok(json!(true))
             }
-            "claude.refresh" => {
-                self.claude_lists().await;
+            "engine.refresh" => {
+                self.engine_lists(Engine::by_provider(&s("engine")).ok_or_else(|| anyhow!("which engine?"))?).await;
                 Ok(self.snapshot())
             }
             // opencode's sessions that are not agents here yet, to resume one: this folder's, or all of them
@@ -606,9 +618,9 @@ impl Project {
                     self.emit_agent(&session);
                     return Ok(json!(true));
                 }
-                if claude::is(&session) {
-                    let _ = self.claude_interrupt(&session).await;
-                    self.claude_close(&session).await;
+                if engine::bridged(&session) {
+                    let _ = self.engine_interrupt(&session).await;
+                    self.engine_close(&session).await;
                 } else {
                     let _ = self.client()?.interrupt(&session).await;
                 }
@@ -778,7 +790,7 @@ impl Project {
     async fn connectors_changed(&self, restart: bool) {
         // what asks first is in the configuration opencode starts with
         if restart && self.client().is_ok() && matches!(*self.0.sh.settings.lock(), Settings { opencode: Launch::Spawn { .. }, .. }) {
-            let busy = self.with_ws(|ws| Ok(ws.activity.iter().any(|(s, a)| !claude::is(s) && a.state != "idle") || ws.jobs.values().any(|j| j["status"] == "running"))).unwrap_or(false);
+            let busy = self.with_ws(|ws| Ok(ws.activity.iter().any(|(s, a)| !engine::bridged(s) && a.state != "idle") || ws.jobs.values().any(|j| j["status"] == "running"))).unwrap_or(false);
             if busy {
                 self.toast("warn", format!("{}: opencode has agents at work, so its connectors ask first only once it starts again", workspace_name(&self.0.dir)));
             } else if let Err(e) = self.revive().await {
@@ -786,7 +798,7 @@ impl Project {
             }
         }
         self.sync_connectors().await;
-        self.sync_claude_connectors().await;
+        self.sync_engine_connectors().await;
         self.emit("connectors", json!({}));
     }
 
@@ -823,9 +835,8 @@ impl Project {
             Err(e) => {
                 let why = format!("{e:#}");
                 self.emit("server", json!({"status": "failed", "error": why}));
-                // Claude's agents need no opencode: the workspace opens for them
-                let c = self.0.sh.settings.lock().claude.clone();
-                if !c.enabled || claude::find_program(&c.command).is_none() {
+                // Claude's agents and Antigravity's need no opencode: the workspace opens for them
+                if self.other_engine().is_none() {
                     return Err(e);
                 }
                 (None, Some(why))
@@ -837,7 +848,7 @@ impl Project {
         // agents whose session is gone (deleted in opencode) are archived
         let mut sessions = HashMap::new();
         for a in state.agents.iter_mut().filter(|a| !a.archived) {
-            if claude::is(&a.session) {
+            if engine::bridged(&a.session) {
                 sessions.insert(a.session.clone(), json!({"model": a.model}));
                 continue;
             }
@@ -947,11 +958,15 @@ impl Project {
             tokio::spawn(async move { hub.event_loop(client, generation).await });
         }
         let hub = self.clone();
-        tokio::spawn(async move { hub.claude_lists().await });
+        for e in Engine::ALL {
+            let hub = hub.clone();
+            tokio::spawn(async move { hub.engine_lists(e).await });
+        }
         Ok(())
     }
 
-    /// The opencode of this workspace started again, after it ended or never started. Claude's agents are not touched.
+    /// The opencode of this workspace started again, after it ended or never started. The other engines' agents are not
+    /// touched.
     async fn revive(&self) -> Result<()> {
         let dir = self.ws_dir()?;
         let generation = self.0.generation.fetch_add(1, Ordering::SeqCst) + 1;
@@ -972,9 +987,9 @@ impl Project {
         let agents: Vec<String> = self.with_ws(|ws| {
             ws.version = server.version.clone();
             ws.url = client.base().to_string();
-            ws.timelines.retain(|s, _| claude::is(s));
-            ws.activity.retain(|s, _| claude::is(s));
-            Ok(ws.state.agents.iter().filter(|a| !a.archived && !claude::is(&a.session)).map(|a| a.session.clone()).collect())
+            ws.timelines.retain(|s, _| engine::bridged(s));
+            ws.activity.retain(|s, _| engine::bridged(s));
+            Ok(ws.state.agents.iter().filter(|a| !a.archived && !engine::bridged(&a.session)).map(|a| a.session.clone()).collect())
         })?;
         *self.0.client.lock() = Some(client.clone());
         *self.0.server.lock().await = Some(server);
@@ -1009,12 +1024,12 @@ impl Project {
         for t in std::mem::take(&mut *self.0.terms.lock()) {
             self.0.sh.terms.close(&t);
         }
-        // the processes of its Claude agents; their conversations stay with Claude Code
-        let on_claude: Vec<String> = self
-            .with_ws(|ws| Ok(ws.state.agents.iter().flat_map(|a| [Some(a.session.clone()), a.side.clone()]).flatten().filter(|s| claude::is(s)).collect()))
+        // what runs its Claude and Antigravity agents; their conversations stay with those programs
+        let on_others: Vec<String> = self
+            .with_ws(|ws| Ok(ws.state.agents.iter().flat_map(|a| [Some(a.session.clone()), a.side.clone()]).flatten().filter(|s| engine::bridged(s)).collect()))
             .unwrap_or_default();
-        for s in on_claude {
-            self.claude_close(&s).await;
+        for s in on_others {
+            self.engine_close(&s).await;
         }
         if let Some(ws) = self.0.ws.lock().take() {
             Self::save_state(&ws);
@@ -1029,8 +1044,8 @@ impl Project {
         if self.with_ws(|ws| Ok(ws.timelines.contains_key(session)))? {
             return Ok(());
         }
-        if claude::is(session) {
-            return self.claude_timeline(session).await;
+        if engine::bridged(session) {
+            return self.engine_timeline(session).await;
         }
         let c = self.client()?;
         let msgs = c.messages(session).await?;
@@ -1055,9 +1070,9 @@ impl Project {
             }
             if !first {
                 // events were missed while the stream was down: the timelines start again from the stored messages
-                let sessions: Vec<String> = self.with_ws(|ws| Ok(ws.timelines.keys().filter(|s| !claude::is(s)).cloned().collect())).unwrap_or_default();
+                let sessions: Vec<String> = self.with_ws(|ws| Ok(ws.timelines.keys().filter(|s| !engine::bridged(s)).cloned().collect())).unwrap_or_default();
                 let _ = self.with_ws(|ws| {
-                    ws.timelines.retain(|s, _| claude::is(s));
+                    ws.timelines.retain(|s, _| engine::bridged(s));
                     Ok(())
                 });
                 for s in sessions {
@@ -1183,7 +1198,7 @@ impl Project {
                 return;
             }
             let mut changes = ws.timelines.get_mut(&session).map(|t| t.apply(ev)).unwrap_or_default();
-            if ty == "session.execution.started" && claude::is(&session) {
+            if ty == "session.execution.started" && engine::bridged(&session) {
                 changes.extend(ws.timelines.get_mut(&session).map(|t| t.deliver_all()).unwrap_or_default());
             }
             let mut act = ws.activity.entry(session.clone()).or_insert_with(Activity::idle).apply(ev);
@@ -1242,7 +1257,7 @@ impl Project {
         let st = |k: &str| info.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
         let sub = ws.children.entry(id.to_string()).or_insert_with(|| Sub::from_session(&json!({"id": id}), parent));
         sub.parent = parent.to_string();
-        if claude::is(id) {
+        if engine::bridged(id) {
             sub.task = info.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
         }
         for (field, key) in [(&mut sub.title, "title"), (&mut sub.agent, "agent"), (&mut sub.description, "description"), (&mut sub.status, "status")] {
@@ -1289,8 +1304,8 @@ impl Project {
         let generation = self.0.generation.load(Ordering::SeqCst);
         // what was running before asking: anything newer is not in the answers yet, and is left alone
         let Ok((dir, shown, subs)) = self.with_ws(|ws| {
-            let shown: HashMap<String, Value> = ws.jobs.iter().filter(|(_, j)| j["status"] == "running" && !j["root"].as_str().is_some_and(claude::is)).map(|(k, j)| (k.clone(), j.clone())).collect();
-            let subs: Vec<String> = ws.children.values().filter(|s| !s.side && s.status == "running" && !claude::is(&s.session)).map(|s| s.session.clone()).collect();
+            let shown: HashMap<String, Value> = ws.jobs.iter().filter(|(_, j)| j["status"] == "running" && !engine_job(j).1).map(|(k, j)| (k.clone(), j.clone())).collect();
+            let subs: Vec<String> = ws.children.values().filter(|s| !s.side && s.status == "running" && !engine::bridged(&s.session)).map(|s| s.session.clone()).collect();
             Ok((ws.dir.clone(), shown, subs))
         }) else {
             return;
@@ -1368,9 +1383,9 @@ impl Project {
     /// Stops a background job, and answers how it ended: `{status}`, "ended" when there was nothing left to stop.
     /// opencode answers a cancel the same whether it stopped something or not, so the job is looked at afterwards.
     async fn stop_job(&self, id: &str) -> Result<Value> {
-        let root = self.with_ws(|ws| Ok(ws.jobs.get(id).and_then(|j| j["root"].as_str().map(str::to_string)).unwrap_or_default()))?;
-        if claude::is(&root) {
-            return self.claude_stop_job(&root, id).await;
+        let (root, engine) = self.with_ws(|ws| Ok(ws.jobs.get(id).map(engine_job).unwrap_or_default()))?;
+        if engine {
+            return self.engine_stop_job(&root, id).await;
         }
         let c = self.client()?;
         let status = || self.with_ws(|ws| Ok(ws.jobs.get(id).cloned())).ok().flatten();
@@ -1476,8 +1491,14 @@ impl Project {
             let a = ws.state.agent(agent).ok_or_else(|| anyhow!("no agent {agent}"))?;
             Ok((ws.dir.clone(), a.side.clone(), a.letter.clone(), a.name.clone()))
         })?;
-        if claude::is(agent) {
-            let side = existing.unwrap_or_else(claude::new_session);
+        // Antigravity's own would write files: its agents' side chats run on opencode, or on Claude without one
+        let on_claude = match Engine::of(agent) {
+            Some(e) if e.can_only_read() => true,
+            Some(_) => existing.as_deref().is_some_and(engine::bridged) || (self.client().is_err() && self.0.sh.settings.lock().claude.enabled),
+            None => false,
+        };
+        if on_claude {
+            let side = existing.unwrap_or_else(|| Engine::Claude.new_session());
             self.with_ws(|ws| {
                 if let Some(a) = ws.state.agent_mut(agent) {
                     a.side = Some(side.clone());
@@ -1496,7 +1517,7 @@ impl Project {
             }
         }
         let model = self.with_ws(|ws| Ok(ws.sessions.get(agent).and_then(|s| s.get("model")).cloned()))?;
-        let model = model.and_then(|m| serde_json::from_value::<ModelRef>(m).ok());
+        let model = model.and_then(|m| serde_json::from_value::<ModelRef>(m).ok()).filter(|m| Engine::by_provider(&m.provider_id).is_none());
         let info = c.create_session(&dir, model.as_ref(), json!({"nebula": {"side": agent}}), Value::Null).await?;
         let side = info.get("id").and_then(Value::as_str).ok_or_else(|| anyhow!("opencode returned no session id"))?.to_string();
         let _ = c.rename(&side, &format!("{letter} · side chat")).await;
@@ -1601,12 +1622,16 @@ impl Project {
         // the one chosen in Settings: another command, or a server that runs already
         let launch = self.0.sh.settings.lock().opencode.clone();
         let (there, ok, detail) = if only.is_empty() || only == "opencode" { launch.found().await } else { Default::default() };
-        let claude = self.0.sh.claude_state.lock().view();
+        let engine = |e: Engine| {
+            let v = self.0.sh.slot(e).state.lock().view();
+            json!({"installed": v["status"] != "failed", "ok": v["status"] == "ready", "detail": v["error"].as_str().or(v["plan"].as_str()).unwrap_or_default()})
+        };
         let mut all = json!({
             "gh": gh,
             "glab": glab,
             "ssh": ssh,
-            "claude": {"installed": claude["status"] != "failed", "ok": claude["status"] == "ready", "detail": claude["error"].as_str().or(claude["plan"].as_str()).unwrap_or_default()},
+            "claude": engine(Engine::Claude),
+            "antigravity": engine(Engine::Antigravity),
             "opencode": {"installed": there, "ok": ok, "late": there && !ok, "detail": detail},
         });
         if let (false, Some(all)) = (only.is_empty(), all.as_object_mut()) {
@@ -1630,6 +1655,15 @@ impl Project {
             }
             Ok(())
         });
+    }
+
+    /// An engine that is here and turned on, for when there is no opencode
+    fn other_engine(&self) -> Option<Engine> {
+        let s = self.0.sh.settings.lock();
+        Engine::ALL.into_iter().find(|e| {
+            let c = s.engine(*e);
+            c.enabled && claude::find_program(&c.command).is_some()
+        })
     }
 
     async fn create_agent(&self, p: &Value) -> Result<Value> {
@@ -1668,23 +1702,30 @@ impl Project {
             Some(ModelRef { id: id.into(), provider_id: d.get("providerID").and_then(Value::as_str)?.into(), variant: None })
         });
         let model = match model {
-            // an effort is one of the model's own: Claude agents take theirs only when the examiner names it
-            Some(mut m) if m.variant.is_none() && m.provider_id != claude::PROVIDER => {
+            // an effort is one of the model's own: Claude and Antigravity agents take theirs only when the examiner names it
+            Some(mut m) if m.variant.is_none() && Engine::by_provider(&m.provider_id).is_none() => {
                 m.variant = (!default_variant.is_empty()).then(|| default_variant.clone());
                 Some(m)
             }
             m => m,
         };
-        // without an opencode here, an agent nobody chose a model for runs on Claude
-        let on_claude = model.as_ref().is_some_and(|m| m.provider_id == claude::PROVIDER) || (model.is_none() && self.client().is_err());
-        let mode = p.get("mode").and_then(Value::as_str).filter(|m| claude::MODES.contains(m)).map(str::to_string).unwrap_or_else(|| self.0.sh.settings.lock().claude.mode.clone());
-        let mode = place.as_ref().map(|at| at.mode.clone()).unwrap_or(mode);
-        if on_claude {
-            // refused here, not at its first message: Claude Code missing or turned off
-            self.claude().await?;
+        // without an opencode here, an agent nobody chose a model for runs on the engine there is
+        let on = match &model {
+            Some(m) => Engine::by_provider(&m.provider_id),
+            None if self.client().is_err() => self.other_engine(),
+            None => None,
+        };
+        if let (Some(e), Some("plan" | "review")) = (on.filter(|e| !e.can_only_read()), place.as_ref().map(|at| at.role.as_str())) {
+            bail!("{} writes files without asking, so it neither plans nor reviews", e.label());
         }
-        let info = if on_claude {
-            json!({"id": claude::new_session(), "model": model})
+        let mode = p.get("mode").and_then(Value::as_str).filter(|m| engine::MODES.contains(m)).map(str::to_string).unwrap_or_else(|| on.map(|e| self.0.sh.settings.lock().engine(e).mode).unwrap_or_default());
+        let mode = place.as_ref().map(|at| at.mode.clone()).unwrap_or(mode);
+        if let Some(e) = on {
+            // refused here, not at its first message: the program missing or turned off
+            self.0.sh.bridge(e).await?;
+        }
+        let info = if let Some(e) = on {
+            json!({"id": e.new_session(), "model": model})
         } else {
             if place.as_ref().is_some_and(|at| at.dir.is_some()) {
                 self.equip(&dir).await?;
@@ -1696,7 +1737,7 @@ impl Project {
         let auto_name = name.is_empty();
         let name = if auto_name { format!("Agent {letter}") } else { name };
         // nebula's instructions, then the examiner's goal: as session instructions where the server has them, else as context
-        // (a Claude agent is told all of it when its Claude Code starts)
+        // (another engine's agent is told all of it when its session opens)
         let mut how = vec![("nebula", instructions(&self.mode()))];
         if !goal.is_empty() {
             how.push(("nebula-goal", goal_instructions(&goal)));
@@ -1705,13 +1746,13 @@ impl Project {
         if !role.is_empty() {
             how.push(("nebula-role", Self::role_instructions(&role).to_string()));
         }
-        if !on_claude {
+        if on.is_none() {
             let _ = self.rename(&session, &format!("{letter} · {name}")).await;
             for (key, text) in &how {
                 let _ = self.instruct(&session, key, text, "nebula").await;
             }
         }
-        let (model, mode) = if on_claude { (model, mode) } else { (None, String::new()) };
+        let (model, mode) = if on.is_some() { (model, mode) } else { (None, String::new()) };
         let mut agent = Agent { session: session.clone(), letter, name, goal, color, auto_name, model, mode, created: now_ms(), ..Default::default() };
         agent.role = role;
         agent.told = patch_hash(&instructions(&self.mode()));
@@ -1741,16 +1782,16 @@ impl Project {
 
     /// A session's title, where its engine lists it
     async fn rename(&self, session: &str, title: &str) -> Result<()> {
-        if claude::is(session) {
-            return self.claude_rename(session, title).await;
+        if engine::bridged(session) {
+            return self.engine_rename(session, title).await;
         }
         self.client()?.rename(session, title).await
     }
 
     /// Something the agent knows from now on: an instruction of its session, or context where the server has none
     async fn instruct(&self, session: &str, key: &str, text: &str, what: &str) -> Result<()> {
-        if claude::is(session) {
-            return self.claude_instruct(session, key, text).await;
+        if engine::bridged(session) {
+            return self.engine_instruct(session, key, text).await;
         }
         let c = self.client()?;
         if c.set_instruction(session, key, text).await.is_err() {
@@ -1760,12 +1801,17 @@ impl Project {
     }
 
     async fn browse_sessions(&self, all: bool, query: &str, archived: bool, limit: usize) -> Result<Value> {
-        // both engines' sessions, newest first; one engine that cannot answer does not hide the other's
-        let on_claude = if self.0.sh.settings.lock().claude.enabled { self.claude_sessions(all, query, archived, limit.clamp(1, 500)).await.unwrap_or_default() } else { vec![] };
+        // every engine's sessions, newest first; one that cannot answer does not hide the others'
+        let on: Vec<Engine> = {
+            let s = self.0.sh.settings.lock();
+            Engine::ALL.into_iter().filter(|e| s.engine(*e).enabled).collect()
+        };
+        let lists = futures_util::future::join_all(on.into_iter().map(|e| self.engine_sessions(e, all, query, archived, limit.clamp(1, 500)))).await;
+        let others: Vec<Value> = lists.into_iter().flat_map(Result::unwrap_or_default).collect();
         let dir = self.ws_dir()?;
         let list = match self.client() {
             Ok(c) => c.root_sessions((!all).then_some(dir.as_path()), query, archived, limit.clamp(1, 500)).await?,
-            Err(e) if on_claude.is_empty() => return Err(e),
+            Err(e) if others.is_empty() => return Err(e),
             Err(_) => vec![],
         };
         let (agents, sides): (HashMap<String, (String, bool)>, std::collections::HashSet<String>) = self.with_ws(|ws| {
@@ -1796,7 +1842,7 @@ impl Project {
                 }))
             })
             .collect();
-        out.extend(on_claude);
+        out.extend(others);
         out.sort_by(|a, b| b["updated"].as_f64().unwrap_or(0.0).total_cmp(&a["updated"].as_f64().unwrap_or(0.0)));
         out.truncate(limit);
         Ok(json!(out))
@@ -1938,7 +1984,7 @@ impl Project {
             bail!("the message is empty");
         }
         self.may_prompt(&session)?;
-        let on_claude = claude::is(&session);
+        let bridged = engine::bridged(&session);
         let said = match &command {
             Some(name) => format!("/{name} {text}").trim().to_string(),
             None if text.trim().is_empty() => files.iter().filter_map(|f| f.get("name").and_then(Value::as_str)).collect::<Vec<_>>().join(", "),
@@ -1957,7 +2003,7 @@ impl Project {
             a.goal = goal_from(&said);
             // named after it at once; its session's title follows once it answers
             if a.auto_name && !a.goal.is_empty() {
-                a.name = claude_agents::short_name(&a.goal);
+                a.name = engines::short_name(&a.goal);
             }
             Self::save_state(ws);
             Ok(true)
@@ -1975,8 +2021,8 @@ impl Project {
                 continue;
             }
             let (ctx, desc) = self.context_of(from)?;
-            if on_claude {
-                self.claude_note(&session, &ctx, &desc).await?;
+            if bridged {
+                self.engine_note(&session, &ctx, &desc).await?;
                 continue;
             }
             let c = self.client()?;
@@ -1985,20 +2031,20 @@ impl Project {
         if p.get("catalog").and_then(Value::as_bool).unwrap_or(false) {
             let cat = self.with_ws(|ws| Ok(ws.catalog.as_text(None)))?;
             let cat = format!("The case catalog, shared by the examiner:\n{cat}");
-            if on_claude {
-                self.claude_note(&session, &cat, "the case catalog").await?;
+            if bridged {
+                self.engine_note(&session, &cat, "the case catalog").await?;
             } else {
                 added.push(self.client()?.synthetic(&session, &cat, "the case catalog").await?);
             }
         }
         let skills: Vec<String> = p.get("skills").and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
-        if on_claude {
+        if bridged {
             let text = match &command {
                 Some(_) => said.clone(),
                 None if skills.is_empty() => text,
                 None => format!("Use these skills for this: {}.\n\n{text}", skills.join(", ")),
             };
-            return self.claude_send(&session, &text, &files, &said).await;
+            return self.engine_send(&session, &text, &files, &said).await;
         }
         let how = instructions(&self.mode());
         let told = patch_hash(&how);

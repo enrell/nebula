@@ -1,7 +1,8 @@
 # The desktop app
 
 `app/` is nebula's window: a desktop app (Tauri 2) for running an investigation with several agents, on
-[opencode](https://opencode.ai) or on [Claude Code](#agents-on-claude). They do the agents' work. nebula starts or
+[opencode](https://opencode.ai), [Claude Code](#agents-on-claude) or [Antigravity](#agents-on-antigravity). They do the
+agents' work. nebula starts or
 attaches to an opencode server for each open workspace and adds the parts it lacks: what each agent is doing, the case's source of truth, the requests, the tests,
 playbooks, and a review of what changed. The forensic layer (`nebula-fx`, [forensics.md](forensics.md)) is a
 C++ engine. `nebula mcp`, `nebula fx ...` and the other forensic subcommands run it from the app's binary.
@@ -32,11 +33,11 @@ or a key: `Ctrl+Shift+\` the navigation, `Ctrl+\` the tools. The window remember
   word. The end of the conversation stays in view, unless you scroll up: then it stays where you read, and a button
   takes you back (**New activity** when something came meanwhile). Point at an answer to copy it as Markdown, and at a
   block of code to copy just that.
-- **Resume a session**: opencode's sessions that are not agents yet, the ones started in opencode's own window or
-  terminal included, are listed under the task box on the home screen and in **Resume a session** (command palette):
+- **Resume a session**: the sessions of opencode, Claude Code and Antigravity that are not agents yet, the ones started
+  in their own window or terminal included, are listed under the task box on the home screen and in **Resume a session** (command palette):
   this folder's, or every folder's, searched by title. Resumed, a session becomes an agent with its whole
-  conversation. One in another folder is moved here (**Move here**) or resumed in its own folder.
-- **Move to another folder** (the agent's menu): the agent's session moves to the folder you choose (opencode's
+  conversation. One in another folder is resumed there, or, for opencode's, moved here (**Move here**).
+- **Move to another folder** (the menu of an agent on opencode): the agent's session moves to the folder you choose (opencode's
   `move`), and that folder becomes the workspace, with the agent in it. From then on its files, tools and
   `AGENTS.md` are that folder's; other folders it reaches through the shell. The conversation shows the move. An
   agent that is working is moved once it stops; its subagents and side chat stay where they were.
@@ -67,8 +68,8 @@ or a key: `Ctrl+Shift+\` the navigation, `Ctrl+\` the tools. The window remember
   agent that has one running cannot move to another folder until it ends.
 - **Move to background**: when an agent waits for a command (or a subagent) for more than two seconds, the same place
   shows which one and for how long. **Move to background**, or `Ctrl+B`, lets it keep running among the background work
-  while the agent goes on with the rest; the agent is told when it ends. It works for both engines, and with several
-  at once all of them move. In a terminal, `Ctrl+B` stays with the shell.
+  while the agent goes on with the rest; the agent is told when it ends. It works for opencode and Claude, and with
+  several at once all of them move; Antigravity has no way to ask for it. In a terminal, `Ctrl+B` stays with the shell.
 - **Subagents**: when an agent launches subagents, each shows in the session as a row with its state and how long it
   took, and *Received result for …* when its answer comes back. A row opens the subagent's own conversation, with a
   path back to its agent and a menu to copy its session ID, directory or conversation, reload or stop it.
@@ -174,6 +175,29 @@ nebula is not made or endorsed by Anthropic. Using it with your own sign-in is o
 to other people on their Claude plans, or inside a product, ask Anthropic first
 ([legal and compliance](https://code.claude.com/docs/en/legal-and-compliance)).
 
+## Agents on Antigravity
+
+Google's Antigravity is the third engine: pick one of the models under **Antigravity**, Gemini's or the others it offers.
+
+- **What it runs**: the Antigravity CLI (`agy`) installed on the machine the workspace is on, unmodified, through
+  [`agy acp`](https://antigravity.google/docs/cli/acp), the Agent Client Protocol: the interface Google made for running
+  it in other apps' windows, which its [terms](https://antigravity.google/terms) allow. Your own settings, rules and
+  skills for it apply.
+- **Signing in** is its own: when it is signed out, Settings says to run `agy` in a terminal. nebula has no sign-in for
+  it, does not read its credentials and never uses them elsewhere, which the terms forbid.
+- **It writes files without asking**, in every mode; version 1.6 does not ask about them through this interface, whatever
+  the mode says. It asks before a command and before a connector's tool, and those show as any other permission;
+  **Always** lasts for the conversation. So it is not offered for planning or reviewing the board's tasks, and the side
+  chat of its agents runs on opencode, or on Claude.
+- **What it may do** is picked in the composer: *Ask first*, *Plan* or *Auto* (Antigravity decides which commands are
+  safe). A connector that asks before each use is left out of *Auto*, which would not ask.
+- **What it does not offer** through this interface: moving a command to the background, its subagents' conversations,
+  the plan's limits, and moving an agent to another folder.
+- At most two of its agents work at the same time (Settings → General); the others wait.
+- Google may use what is said to improve its products, unless you turned that off in Antigravity's own settings.
+
+nebula is not made or endorsed by Google.
+
 ## Tools
 
 The panel opens beside the agent (`Ctrl+\`), in tabs; **Open a tool** lists them all with the files, links and pull
@@ -190,7 +214,7 @@ requests the session touched. A tool can take the whole window and come back.
 | **Files** (`Ctrl+P`) | The workspace's files: go to a file by typing part of its path, browse the tree, read one, and add it to the message. Only files inside the workspace are read. |
 | **Terminal** (`` Ctrl+` ``) | A shell in the workspace, on the machine nebula runs on. It goes on while another tool, screen or workspace is in view, and ends with its tab or its workspace. |
 | **Browser** (`Ctrl+Shift+B`) | A page beside the agent. |
-| **Side chat** (`Ctrl+Alt+S`) | Another session, on the agent's engine, that is given the agent's context, to ask about its work without adding to its conversation. |
+| **Side chat** (`Ctrl+Alt+S`) | Another session, on the agent's engine (never Antigravity's, which could not be kept from writing), that is given the agent's context, to ask about its work without adding to its conversation. |
 | **Pull requests** | The repository's open pull requests (`gh`) or merge requests (`glab`), with their diff. |
 
 ## Pages
@@ -202,21 +226,20 @@ requests the session touched. A tool can take the whole window and come back.
 - **Code Review**: whether `gh` and `glab` are signed in, the pull requests waiting for your review, their diff, and
   **Review with an agent**, which opens an agent with the pull request as its task.
 - **Settings** (`Ctrl+,`):
-  - General: opencode (start one or attach to a server).
-  - Claude: on or off, its program, how many of its agents work at the same time, what new ones may do, its plan and
-    limits.
+  - General: opencode (start one or attach to a server); Claude and Antigravity: on or off, the program, how many of its
+    agents work at the same time, what new ones may do, and its plan.
   - Appearance: the theme; tool calls detailed or compact (a run of calls folded into one row); accent, background,
     text and message colors (dark theme); the UI, content and code fonts and their sizes, the terminal's size;
     contrast; motion as the system asks, less of it or all of it (with less, nothing slides and answers show as they
     come); diffs unified or side by side, wrapped or not, marked by color, symbols or both; the
     home screen's background (dots, grid, glow, none, or an image of yours).
-  - Models: every model of both engines with its context, longest answer, efforts, whether it reads images and its price,
+  - Models: every model of every engine with its context, longest answer, efforts, whether it reads images and its price,
     as its engine reports them; the ones you star come first in every list; the model and effort a new agent starts with.
   - Providers: opencode's providers, connected with a key or the provider's own sign-in. See *Models and keys*.
   - Variables: keys and other values in your environment. See *Models and keys*.
-  - Session history: opencode's sessions, this folder's or every folder's, searched by title; resume one as an
+  - Session history: the engines' sessions, this folder's or every folder's, searched by title; resume one as an
     agent, open it in its own folder, archive it in opencode or bring it back.
-  - Connectors: MCP servers for the agents of both engines (see *Connectors*), and whether opencode, Claude Code, GitHub,
+  - Connectors: MCP servers for the agents (see *Connectors*), and whether opencode, Claude Code, Antigravity, GitHub,
     GitLab and OpenSSH are ready, or what to run.
   - Machines, playbooks, skills, every key, and the version.
 - **New investigation** (the `+` beside *Investigations*): a template (Web app and API, Android app, Blocked scraper,
@@ -250,13 +273,13 @@ conversation, and so away from the model's provider, as long as nothing prints i
 
 ## Connectors
 
-An MCP server set up once reaches the agents of both engines, in the modes it is on for.
+An MCP server set up once reaches the agents of every engine, in the modes it is on for.
 
 - **Higgsfield** (images, video, audio) is `https://mcp.higgsfield.ai/mcp`. It needs a paid plan, and generating spends
   its credits. **Tripo** (3D) is an alpha that works through Blender with its add-on. Any other is added by its address
   or its command.
 - **Signing in** is each engine's: opencode's opens the service's page from Settings; Claude Code's is a command you run
-  in a terminal (`claude mcp add`, then `claude mcp login`), which Settings copies for you.
+  in a terminal (`claude mcp add`, then `claude mcp login`), which Settings copies for you. Antigravity's agents get the ones that need no sign-in of their own.
 - **Ask before each use** is on for a new one, since a use may spend money. Turning it on or off starts an opencode that has
   no agent at work again; with one at work, it applies the next time it starts.
 
@@ -299,7 +322,8 @@ navigation name the host; the command
 palette has **Disconnect** and the hosts you used before.
 
 - The other machine needs `nebula-core` on its PATH or in `~/.local/bin` (`just app-remote-install HOST`) and
-  opencode, Claude Code or both. Its nebula settings, opencode and Claude Code (with its sign-in) are its own.
+  at least one of opencode, Claude Code and Antigravity. Its nebula settings and those programs, with their sign-ins, are
+  its own.
 - nebula uses the system's `ssh` with your keys and no password prompt (`BatchMode`). It starts
   `nebula-core serve --lifeline` there and forwards a local port to it, so nothing listens beyond `127.0.0.1` on
   either machine.
@@ -314,7 +338,8 @@ with a random password. In the desktop app, the UI talks to the core through Tau
 tool reads only inside the workspace (no links out of it, at most 1 MiB a file). The Terminal runs your shell as you,
 in the workspace, on the machine nebula runs on. Code Review and Pull requests run `gh` and `glab` with your sign-in;
 nebula never signs in for you. Claude's agents run in a helper process that nebula-core writes to its settings folder
-(`engines/`) and starts with `node` or `bun`; they talk over its standard input and output, and nothing listens. The
+(`engines/`) and starts with `node` or `bun`; Antigravity's in `agy acp`. Both talk over standard input and output, and
+nothing listens. The
 Browser shows a page in a sandboxed frame on its own origin, with no referrer. `nebula-core serve` (development and
 tests) also serves the UI and a WebSocket bridge on the same port, with the window's token.
 
@@ -333,9 +358,11 @@ just app-test
 - `just app-build`: release build and bundles in `app/target/release/bundle`.
 - `just app-windows [IMAGE]`: the Windows `nebula.exe` cross-compiled in a container with `cargo-xwin`.
 - `just app-test`: core unit tests, UI unit tests, type check, and the whole UI end to end against a fake opencode
-  (`app/tests/fake-opencode.ts`) and a fake Claude Code (`app/tests/fake-claude.mjs`) in Chrome.
+  (`app/tests/fake-opencode.ts`), a fake Claude Code (`app/tests/fake-claude.mjs`) and a fake Antigravity CLI
+  (`app/tests/fake-agy.mjs`) in Chrome.
 - `just app-claude-test`: the core against the Claude Code of this machine, a few short turns with Haiku in a
   throw-away folder. Spends a little of your plan, so it is never run by CI.
+- `just app-antigravity-test`: the same for the Antigravity CLI of this machine.
 - `NEBULA_TEST_OPENCODE=<opencode> bun app/tests/opencode.live.ts`: providers, connectors and a request for a key against
   a real opencode in a throw-away home, with a script for a model. Spends nothing.
 - `just app-board-test OPENCODE`: a whole task of the board with real agents (a free opencode model plans and implements,

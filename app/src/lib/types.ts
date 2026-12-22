@@ -52,7 +52,10 @@ export interface ContextUse {
   categories: { name: string; tokens: number; kind: string }[];
 }
 
-/** what a Claude agent may do without asking */
+/** the engine an agent runs on */
+export type EngineId = 'opencode' | 'claude' | 'antigravity';
+
+/** what an agent of Claude or Antigravity may do without asking */
 export type Mode = 'default' | 'acceptEdits' | 'plan' | 'auto';
 
 export interface Limit {
@@ -61,8 +64,8 @@ export interface Limit {
   status?: string;
 }
 
-/** the Claude Code of this machine */
-export interface Claude {
+/** the Claude Code, or the Antigravity, of this machine */
+export interface EngineState {
   status: 'off' | 'starting' | 'ready' | 'signed-out' | 'failed';
   error?: string | null;
   plan?: string | null;
@@ -109,8 +112,8 @@ export interface Agent {
   archived: boolean;
   activity: Activity;
   model: ModelRef | null;
-  engine: 'opencode' | 'claude';
-  /** a Claude agent's: what it may do without asking */
+  engine: EngineId;
+  /** a Claude or Antigravity agent's: what it may do without asking */
   mode?: Mode;
   context?: ContextUse | null;
   /** the subagents it launched (opencode's child sessions), at any depth, oldest first */
@@ -397,7 +400,7 @@ export interface Launch {
   password?: string;
 }
 
-export interface ClaudeSettings {
+export interface EngineSettings {
   enabled: boolean;
   command: string;
   agents: number;
@@ -406,7 +409,8 @@ export interface ClaudeSettings {
 
 export interface Settings {
   opencode: Launch;
-  claude: ClaudeSettings;
+  claude: EngineSettings;
+  antigravity: EngineSettings;
   recent: string[];
   theme: 'dark' | 'light' | 'system';
   defaultModel: string;
@@ -418,7 +422,7 @@ export interface Settings {
   folderModes?: Record<string, WorkMode>;
   /** models listed first, as provider/model */
   favorites: string[];
-  /** MCP servers both engines get */
+  /** MCP servers every engine gets */
   connectors: Connector[];
   board: BoardSettings;
   /** how the window looks (see lib/look.ts) */
@@ -428,7 +432,7 @@ export interface Settings {
 /** what a workspace is for */
 export type WorkMode = 'code' | 'investigation' | 'general' | 'games';
 
-/** an MCP server the agents get, on both engines, in the modes it is on for */
+/** an MCP server the agents get, on every engine, in the modes it is on for */
 export interface Connector {
   id: string;
   name: string;
@@ -489,7 +493,8 @@ export interface Snapshot {
   workspace: Workspace | null;
   /** every open workspace, the one in view included, in the order they were opened */
   projects: Project[];
-  claude: Claude;
+  claude: EngineState;
+  antigravity: EngineState;
   envRequests: EnvRequest[];
   /** the folder of the conversations that are about no folder */
   generalDir: string;
@@ -518,7 +523,7 @@ export type CoreEvent = { dir?: string } & (
   | { type: 'workspace'; snapshot: Snapshot }
   | { type: 'lists'; snapshot: Snapshot }
   | { type: 'context'; session: string; context: ContextUse }
-  | { type: 'claude'; claude: Claude }
+  | { type: 'engine'; engine: 'claude' | 'antigravity'; state: EngineState }
   | { type: 'review'; session: string }
   | { type: 'toast'; level: 'info' | 'ok' | 'warn' | 'error'; text: string }
   | { type: 'resync'; missed: number }

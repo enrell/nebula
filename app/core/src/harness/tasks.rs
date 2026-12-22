@@ -330,18 +330,37 @@ impl Project {
     /// An agent for a role of a task: its model, its folder and what it may do
     async fn hire(&self, t: &Task, role: &str, name: &str) -> Result<String> {
         let who = self.role(t, role);
+        let chosen = self.default_model().0;
         let dir = if role == "plan" || t.worktree.is_empty() { None } else { Some(Self::task_dir(t)) };
         let mode = match role {
             "plan" => "default".to_string(),
-            "review" => claude_agents::SIDE_MODE.to_string(),
-            _ if claude::MODES.contains(&who.mode.as_str()) => who.mode.clone(),
-            // nobody watches it work: Claude Code judges each step, and asks when it is not sure
+            "review" => engines::SIDE_MODE.to_string(),
+            _ if engine::MODES.contains(&who.mode.as_str()) => who.mode.clone(),
+            // nobody watches it work: its engine judges each step, and asks when it is not sure
             _ => "auto".to_string(),
         };
         let place = Place { dir, task: t.number, role: role.into(), mode, rules: opencode_rules(role) };
-        let model = parse_model(&who.model).map(|m| ModelRef { variant: (!who.variant.is_empty()).then(|| who.variant.clone()), ..m });
+        let mut model = parse_model(&who.model).map(|m| ModelRef { variant: (!who.variant.is_empty()).then(|| who.variant.clone()), ..m });
+        // who only reads is not an agent of an engine that cannot be kept from writing: another does it
+        let writes = |m: &str| parse_model(m).and_then(|m| Engine::by_provider(&m.provider_id)).filter(|e| !e.can_only_read());
+        if let (true, Some(e)) = (matches!(role, "plan" | "review"), writes(if model.is_some() { &who.model } else { &chosen })) {
+            model = self.reader(e)?;
+        }
         let made = self.create_agent_at(&json!({"name": name, "goal": t.goal, "model": model}), Some(place)).await?;
         Ok(made["session"].as_str().unwrap_or_default().to_string())
+    }
+
+    /// The model of who plans or reviews when the one chosen is of an engine that writes: opencode's own, else Claude's
+    fn reader(&self, not: Engine) -> Result<Option<ModelRef>> {
+        let own = self.with_ws(|ws| Ok(ws.default_model.clone())).unwrap_or_default();
+        let id = own.get("id").or_else(|| own.get("modelID")).and_then(Value::as_str);
+        if let (Ok(_), Some(id), Some(p)) = (self.client(), id, own["providerID"].as_str()) {
+            return Ok(Some(ModelRef { id: id.into(), provider_id: p.into(), variant: None }));
+        }
+        if self.0.sh.settings.lock().claude.enabled {
+            return Ok(Some(ModelRef { id: "default".into(), provider_id: claude::PROVIDER.into(), variant: None }));
+        }
+        bail!("{} writes files without asking, so it neither plans nor reviews: choose who does in Settings, Board", not.label())
     }
 
     /// Who does a role: this task's own choice, the one for this kind of work, the one for all, else the default model
@@ -560,7 +579,7 @@ impl Project {
     /// opencode started again, or its events were not heard for a while: a task whose agent is no longer at work does
     /// not wait for a turn that already ended. `ended`: opencode itself did, and everything in it.
     pub(super) async fn task_recover(&self, ended: bool) {
-        let at_work: Vec<(u32, String)> = self.0.board.lock().tasks.iter().filter(|t| matches!(t.stage, Stage::Implementing | Stage::Review) && !t.paused).map(|t| (t.number, if t.stage == Stage::Review { t.reviewer.clone() } else { t.implementer.clone() })).filter(|(_, s)| !s.is_empty() && !claude::is(s)).collect();
+        let at_work: Vec<(u32, String)> = self.0.board.lock().tasks.iter().filter(|t| matches!(t.stage, Stage::Implementing | Stage::Review) && !t.paused).map(|t| (t.number, if t.stage == Stage::Review { t.reviewer.clone() } else { t.implementer.clone() })).filter(|(_, s)| !s.is_empty() && !engine::bridged(s)).collect();
         if at_work.is_empty() {
             return;
         }
@@ -638,7 +657,7 @@ impl Project {
 
     /// Whether an agent's model takes images
     fn sees(&self, session: &str) -> bool {
-        if claude::is(session) {
+        if engine::bridged(session) {
             return true;
         }
         self.with_ws(|ws| {

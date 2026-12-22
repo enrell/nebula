@@ -569,8 +569,8 @@ class AppState {
         if (a) a.context = ev.context;
         break;
       }
-      case 'claude':
-        if (this.snap) this.snap.claude = ev.claude;
+      case 'engine':
+        if (this.snap) this.snap[ev.engine] = ev.state;
         break;
       case 'review':
         void this.loadDiff(ev.session);

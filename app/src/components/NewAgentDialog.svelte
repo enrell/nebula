@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
-  import { modelGroups } from '../lib/engine';
+  import { engineOf, fromText, modelGroups, programName } from '../lib/engine';
   import Dialog from './Dialog.svelte';
   import Button from './Button.svelte';
 
@@ -56,6 +56,7 @@
       void create();
     }
   }
+  const program = $derived(programName(engineOf(model.split('/')[0])));
 </script>
 
 <Dialog bind:open={app.newAgent} title="New agent with options" width={560}>
@@ -77,7 +78,7 @@
           <option value="">opencode's default{app.ws?.defaultModel?.name ? ` (${app.ws.defaultModel.name})` : ''}</option>
           {#each groups as g (g.name)}
             <optgroup label={g.name}>
-              {#each g.models as m (m.providerID + '/' + m.id)}<option value="{m.providerID}/{m.id}">{m.name}{m.free ? ' · free' : ''}{m.providerID === 'claude' ? '' : ` — ${m.providerID}`}</option>{/each}
+              {#each g.models as m (m.providerID + '/' + m.id)}<option value="{m.providerID}/{m.id}">{m.name}{m.free ? ' · free' : ''}{fromText(m)}</option>{/each}
             </optgroup>
           {/each}
         </select>
@@ -106,7 +107,7 @@
     </div>
   </form>
   {#snippet footer()}
-    <span class="where faint ellipsis">{model.startsWith('claude/') ? 'A Claude Code' : 'An opencode'} session in {app.ws?.name}</span>
+    <span class="where faint ellipsis">{program === 'Claude Code' ? 'A' : 'An'} {program} session in {app.ws?.name}</span>
     <Button variant="ghost" onclick={() => (app.newAgent = false)}>Cancel</Button>
     <Button variant="primary" kbd="Ctrl ⏎" disabled={busy} onclick={create}>{busy ? 'Creating…' : 'Create agent'}</Button>
   {/snippet}

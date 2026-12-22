@@ -1,5 +1,5 @@
 <script lang="ts">
-  // MCP servers set up once for both engines, on in the modes chosen; and the commands of this machine nebula uses
+  // MCP servers set up once for every engine, on in the modes chosen; and the commands of this machine nebula uses
   import { app } from '../../lib/app.svelte';
   import type { ConnectMethod, Connector, Settings, WorkMode } from '../../lib/types';
   import { claudeSignIn, KNOWN, WORK_MODES } from '../../lib/connect';
@@ -76,6 +76,7 @@
   const TOOLS = [
     { id: 'opencode', name: 'opencode', icon: 'sparkle', what: 'Runs the agents. Found on PATH or where its installers put it.', how: '', cat: 'Agents' },
     { id: 'claude', name: 'Claude Code', icon: 'sparkle', what: 'Runs the Claude agents, with the sign-in you made in a terminal.', how: 'claude auth login', cat: 'Agents' },
+    { id: 'antigravity', name: 'Antigravity', icon: 'sparkle', what: 'Runs the Antigravity agents, with the sign-in you made in a terminal.', how: 'agy', cat: 'Agents' },
     { id: 'gh', name: 'GitHub', icon: 'github', what: 'Pull requests, reviews and repositories, through the gh command.', how: 'gh auth login', cat: 'Source control' },
     { id: 'glab', name: 'GitLab', icon: 'gitlab', what: 'Merge requests and projects, through the glab command.', how: 'glab auth login', cat: 'Source control' },
     { id: 'ssh', name: 'OpenSSH', icon: 'terminal', what: 'Workspaces on other machines, with your keys.', how: '', cat: 'Machines' },
@@ -84,7 +85,7 @@
 </script>
 
 <h1>Connectors</h1>
-<p class="lead">Services your agents can use, through their MCP servers. Set up once, they work in both engines, in the modes you turn them on for.</p>
+<p class="lead">Services your agents can use, through their MCP servers. Set up once, they work in every engine, in the modes you turn them on for.</p>
 
 {#each list as c (c.id)}
   {@const oc = states?.opencode[c.id]}
@@ -118,6 +119,12 @@
         {#if cc}<span class="st {tone(cc.status)}" title={cc.error ?? ''}>{WORDS[cc.status ?? ''] ?? cc.status}</span>{:else}<span class="faint small">ready for the next Claude agent{c.url ? ', once you signed in' : ''}</span>{/if}
         {#if c.url && cc?.status !== 'connected'}<button class="mini wide" title="Claude Code signs in by itself, in a terminal: {claudeSignIn(c)}" onclick={() => copied(claudeSignIn(c))}>Copy its sign-in command</button>{/if}
       </div>
+      {#if app.snap && app.snap.antigravity.status !== 'off'}
+        <div class="line eng">
+          <span class="lab faint">Antigravity</span>
+          <span class="faint small">its next agents get it{c.ask ? ', except the ones in Auto, which would not ask' : ''}</span>
+        </div>
+      {/if}
     {:else if app.ws && states}
       <div class="line eng faint small">Off in this workspace's mode.</div>
     {/if}

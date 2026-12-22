@@ -149,7 +149,7 @@
           <button role="menuitem" onclick={() => ((menu = false), (goal = agent.goal), (editingGoal = true))}><Icon name="target" size={14} /> {agent.goal ? 'Edit goal' : 'Set a goal'}</button>
           <button role="menuitem" onclick={() => ((menu = false), (name = agent.name), (editingName = true))}><Icon name="pencil" size={14} /> Rename</button>
           <button role="menuitem" onclick={() => ((menu = false), app.loadTimeline(agent.session, true))}><Icon name="refresh" size={14} /> Reload conversation</button>
-          {#if agent.engine !== 'claude'}<button role="menuitem" onclick={() => ((menu = false), (app.moving = agent.session))}><Icon name="folder" size={14} /> Move to another folder…</button>{/if}
+          {#if agent.engine === 'opencode'}<button role="menuitem" onclick={() => ((menu = false), (app.moving = agent.session))}><Icon name="folder" size={14} /> Move to another folder…</button>{/if}
           <div class="sep" role="separator"></div>
           <button role="menuitem" onclick={() => copyIt('Session ID', agent.session)}><Icon name="copy" size={14} /> Copy session ID</button>
           <button role="menuitem" onclick={() => copyIt('Working directory', agent.dir || (app.ws?.dir ?? ''))}><Icon name="folder" size={14} /> Copy working directory</button>

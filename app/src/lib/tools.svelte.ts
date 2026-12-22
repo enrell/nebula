@@ -9,6 +9,7 @@ export type ToolStatus = { installed: boolean; ok: boolean; late?: boolean; deta
 export const TOOL_PAGE: Record<string, string> = {
   opencode: 'https://opencode.ai',
   claude: 'https://code.claude.com/docs/en/setup',
+  antigravity: 'https://antigravity.google/docs/cli',
   gh: 'https://cli.github.com',
   glab: 'https://gitlab.com/gitlab-org/cli',
   ssh: 'https://www.openssh.com/portable.html',

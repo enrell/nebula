@@ -3,7 +3,7 @@
   // moved here, or resumed in its own folder.
   import { untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
-  import { engineName } from '../lib/engine';
+  import { engineName, engineOf } from '../lib/engine';
   import { ago } from '../lib/format';
   import type { SessionRow } from '../lib/types';
   import Dialog from './Dialog.svelte';
@@ -62,7 +62,7 @@
       <button role="radio" aria-checked={all} class:on={all} onclick={() => ((all = true), load())}>Every folder</button>
     </div>
   </div>
-  <p class="lead faint">The sessions of opencode and Claude Code: the ones you started in a terminal too. A session resumed here becomes an agent, with its whole conversation.</p>
+  <p class="lead faint">The sessions of opencode, Claude Code and Antigravity: the ones you started in a terminal too. A session resumed here becomes an agent, with its whole conversation.</p>
   <ul class="rows scroll" aria-label="Sessions">
     {#if rows === null}
       <li class="none faint">Asking for the sessions…</li>
@@ -80,7 +80,7 @@
             <button class="act primary" disabled={!!busy} onclick={() => go(r)}>{busy === r.id ? 'Resuming…' : r.archived ? 'Restore' : 'Resume'}</button>
           {:else}
             <button class="act" disabled={!!busy || app.ws?.dir === r.directory} onclick={() => go(r, r.directory)} title="Open {r.directory} and resume it there">In {name(r.directory)}</button>
-            {#if r.engine !== 'claude'}<button class="act primary" disabled={!!busy} onclick={() => go(r)} title="Move it to {app.ws?.dir}: its tools work here from now on">{busy === r.id ? 'Moving…' : 'Move here'}</button>{/if}
+            {#if engineOf(r.engine) === 'opencode'}<button class="act primary" disabled={!!busy} onclick={() => go(r)} title="Move it to {app.ws?.dir}: its tools work here from now on">{busy === r.id ? 'Moving…' : 'Move here'}</button>{/if}
           {/if}
         </li>
       {:else}

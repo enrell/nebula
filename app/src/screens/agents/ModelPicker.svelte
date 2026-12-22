@@ -3,7 +3,7 @@
   import { fly } from '../../lib/motion';
   import { app } from '../../lib/app.svelte';
   import type { Agent, Model } from '../../lib/types';
-  import { engineName, modelGroups } from '../../lib/engine';
+  import { BRIDGED, engineName, engineNote, engineOf, modelGroups } from '../../lib/engine';
   import { tokens } from '../../lib/format';
   import Icon from '../../components/Icon.svelte';
 
@@ -11,25 +11,21 @@
   let { agent, bare = false }: { agent?: Agent; bare?: boolean } = $props();
   let open = $state(false);
   let q = $state('');
-  const claude = $derived(app.snap?.claude ?? null);
+  // an engine without models says why
+  const notes = $derived(Object.fromEntries(BRIDGED.map((e) => [e.id, engineNote(e.id, app.snap?.[e.id])])));
+  const planOf = (id: string) => (id === 'claude' || id === 'antigravity' ? app.snap?.[id].plan : null);
   // an agent stays on the engine its conversation is in, so it chooses among that engine's models
   const groups = $derived.by(() => {
     const all = (app.ws?.models ?? []).filter((m) => !q || `${m.name} ${m.providerID}/${m.id}`.toLowerCase().includes(q.toLowerCase()));
     const found = modelGroups(all);
     // the starred ones first, on their own
     const fav = new Set(app.settings?.favorites ?? []);
-    const starred = all.filter((m) => fav.has(`${m.providerID}/${m.id}`) && (!agent || (m.providerID === 'claude') === (agent.engine === 'claude')));
+    const starred = all.filter((m) => fav.has(`${m.providerID}/${m.id}`) && (!agent || engineOf(m.providerID) === agent.engine));
     const first = starred.length ? [{ id: 'starred' as const, name: 'Starred', models: starred }] : [];
     if (agent) return [...first, found.find((g) => g.id === agent.engine) ?? { id: agent.engine, name: engineName(agent.engine), models: [] }];
-    // Claude Code without models says why
-    return [...first, ...(!q && claudeNote && !found.some((g) => g.id === 'claude') ? [{ id: 'claude' as const, name: 'Claude', models: [] }] : []), ...found];
+    const silent = q ? [] : BRIDGED.filter((e) => notes[e.id] && !found.some((g) => g.id === e.id)).map((e) => ({ id: e.id, name: e.name, models: [] }));
+    return [...first, ...silent, ...found];
   });
-  const claudeNote = $derived(
-    claude?.status === 'starting' ? 'Asking Claude Code for its models…'
-    : claude?.status === 'signed-out' ? 'Signed out: run “claude auth login” in a terminal'
-    : claude?.status === 'failed' ? `Not available: ${claude.error ?? 'it did not start'}`
-    : '',
-  );
   const chosen = $derived.by(() => {
     const [providerID, ...rest] = (app.settings?.modes?.[app.mode]?.model || app.settings?.defaultModel || '').split('/');
     return providerID && rest.length ? { providerID, id: rest.join('/') } : null;
@@ -60,17 +56,17 @@
       <input placeholder="Search models" bind:value={q} use:focusHere aria-label="Search models" onkeydown={(e) => e.key === 'Escape' && (open = false)} />
       <ul class="scroll">
         {#each groups as g (g.id)}
-          {#if !agent || groups.length > 1}<li class="group faint">{g.name}{#if g.id === 'claude' && claude?.plan}<span class="plan">{claude.plan}</span>{/if}</li>{/if}
+          {#if !agent || groups.length > 1}<li class="group faint">{g.name}{#if planOf(g.id)}<span class="plan">{planOf(g.id)}</span>{/if}</li>{/if}
           {#each g.models as m (m.providerID + '/' + m.id)}
             <li>
               <button class:on={current?.id === m.id && current?.providerID === m.providerID} class:older={m.older} onclick={() => pick(m)} title={m.description ?? ''}>
                 <span class="ellipsis">{m.name}</span>
                 {#if m.free}<span class="free">free</span>{/if}
-                <span class="prov faint mono">{m.context ? tokens(m.context) : ''}{m.providerID === 'claude' ? '' : `${m.context ? ' · ' : ''}${m.providerID}`}</span>
+                <span class="prov faint mono">{m.context ? tokens(m.context) : ''}{engineOf(m.providerID) !== 'opencode' ? (g.id === 'starred' ? `${m.context ? ' · ' : ''}${engineName(m.providerID)}` : '') : `${m.context ? ' · ' : ''}${m.providerID}`}</span>
               </button>
             </li>
           {:else}
-            {#if g.id === 'claude' && claudeNote}<li class="faint none">{claudeNote}</li>{:else}<li class="faint none">No model matches</li>{/if}
+            <li class="faint none">{notes[g.id] || 'No model matches'}</li>
           {/each}
         {:else}
           <li class="faint none">No model matches</li>

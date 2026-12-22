@@ -328,7 +328,7 @@
           <h2>Who</h2>
           {#each ROLES as [id, name, session] (id)}
             {#if editable && id !== 'plan'}
-              <div class="whoset"><span>{name}</span><RolePicker label="{name.toLowerCase()} task {n}" value={task.roles[id]} fallback="As in the board" onchange={(r) => role(id, r)} /></div>
+              <div class="whoset"><span>{name}</span><RolePicker label="{name.toLowerCase()} task {n}" value={task.roles[id]} fallback="As in the board" reads={id === 'plan' || id === 'review'} onchange={(r) => role(id, r)} /></div>
             {:else if !editable || task.planner}
               {@const a = agents.find((x) => x.session === session())}
               <button class="agent" disabled={!session()} onclick={() => app.openTaskAgent(n, id === 'plan' || id === 'review' ? id : 'implement')} title={session() ? 'Open its conversation' : 'Not started yet'}>

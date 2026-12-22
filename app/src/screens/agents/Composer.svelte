@@ -19,10 +19,10 @@
   // the Session around this composer is keyed by the agent: this runs once per agent
   // svelte-ignore state_referenced_locally
   app.ensureComposer(agent.session);
-  // the engine's own commands: Claude Code's come once it was asked what it offers here
+  // the engine's own commands: Claude Code's and Antigravity's come once they were asked what they offer here
   $effect(() => {
     void app.commandsRev;
-    if (agent.engine !== 'claude' || app.snap?.claude.status === 'ready') untrack(() => void app.loadCommands(agent));
+    if (agent.engine === 'opencode' || app.snap?.[agent.engine].status === 'ready') untrack(() => void app.loadCommands(agent));
   });
   const c = $derived(app.composer(agent.session));
   const isImage = (f: Attachment) => !!f.data && !!f.mime?.startsWith('image/');

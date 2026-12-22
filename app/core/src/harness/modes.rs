@@ -119,7 +119,7 @@ impl Project {
             let _ = self.instruct(&s, "nebula", &instructions(mode), "nebula").await;
         }
         self.sync_connectors().await;
-        self.sync_claude_connectors().await;
+        self.sync_engine_connectors().await;
         Ok(())
     }
 

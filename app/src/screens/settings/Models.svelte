@@ -1,9 +1,9 @@
 <script lang="ts">
-  // Every model of both engines: what it takes and gives, what it costs, the ones to list first, the one new agents get
+  // Every model of every engine: what it takes and gives, what it costs, the ones to list first, the one new agents get
   import { app } from '../../lib/app.svelte';
   import { MODE_INFO } from '../../lib/modes';
-  import type { Model, Settings, WorkMode } from '../../lib/types';
-  import { modelGroups } from '../../lib/engine';
+  import type { EngineId, Model, Settings, WorkMode } from '../../lib/types';
+  import { engineName, engineOf, fromText, modelGroups, programName } from '../../lib/engine';
   import { price } from '../../lib/connect';
   import { tokens } from '../../lib/format';
   import Icon from '../../components/Icon.svelte';
@@ -26,14 +26,16 @@
   const setMode = (m: WorkMode, model: string, variant = '') => save({ modes: { ...$state.snapshot(s!).modes, [m]: { model, variant } } });
 
   let q = $state('');
-  let only = $state<'all' | 'favorites' | 'claude' | 'opencode'>('all');
+  let only = $state<'all' | 'favorites' | EngineId>('all');
+  // the ones that have models here
+  const engines = $derived(modelGroups(all).map((g) => g.id));
   let sort = $state<'name' | 'context' | 'cost'>('name');
   const fav = $derived(new Set(s?.favorites ?? []));
   const shown = $derived.by(() => {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
     const list = modelGroups(all)
       .flatMap((g) => g.models)
-      .filter((m) => (only === 'favorites' ? fav.has(ref(m)) : only === 'all' || (m.providerID === 'claude') === (only === 'claude')))
+      .filter((m) => (only === 'favorites' ? fav.has(ref(m)) : only === 'all' || engineOf(m.providerID) === only))
       .filter((m) => words.every((w) => `${m.name} ${ref(m)}`.toLowerCase().includes(w)));
     if (sort === 'context') return list.sort((a, b) => (b.context ?? 0) - (a.context ?? 0));
     // what nobody says the price of goes last
@@ -51,8 +53,8 @@
   // the ends of the scale say it; the whole list is in the title
   const efforts = (v?: string[]) => (!v?.length ? '—' : v.length < 3 ? v.join(', ') : `${v[0]} to ${v[v.length - 1]}`);
 
-  // Claude Code says a model's limits with its answers, not in its list
-  const unsaid = (m: Model, n?: number | null) => (n ? undefined : m.providerID === 'claude' ? 'Claude Code says it once an agent has used this model' : 'Its provider does not say');
+  // Claude Code and Antigravity say a model's limits with its answers, not in their lists
+  const unsaid = (m: Model, n?: number | null) => (n ? undefined : engineOf(m.providerID) !== 'opencode' ? `${programName(m.providerID)} says it once an agent has used this model` : 'Its provider does not say');
 
   function star(m: Model) {
     const r = ref(m);
@@ -68,7 +70,7 @@
     <select aria-label="Default model" value={s?.defaultModel ?? ''} onchange={(e) => save({ defaultModel: e.currentTarget.value, defaultVariant: '' })} disabled={!app.ws}>
       <option value="">opencode's default{app.ws?.defaultModel?.name ? ` (${app.ws.defaultModel.name})` : ''}</option>
       {#each modelGroups(all) as g (g.id)}
-        <optgroup label={g.name}>{#each g.models as m (ref(m))}<option value={ref(m)}>{m.name}{m.free ? ' · free' : ''}{g.id === 'claude' ? '' : ` — ${m.providerID}`}</option>{/each}</optgroup>
+        <optgroup label={g.name}>{#each g.models as m (ref(m))}<option value={ref(m)}>{m.name}{m.free ? ' · free' : ''}{fromText(m)}</option>{/each}</optgroup>
       {/each}
     </select>
   </div>
@@ -90,7 +92,7 @@
         <option value="">The default model</option>
         {#if own(m.id) && !all.some((x) => ref(x) === own(m.id))}<option value={own(m.id)}>{own(m.id)}</option>{/if}
         {#each modelGroups(all) as g (g.id)}
-          <optgroup label={g.name}>{#each g.models as x (ref(x))}<option value={ref(x)}>{x.name}{g.id === 'claude' ? '' : ` — ${x.providerID}`}</option>{/each}</optgroup>
+          <optgroup label={g.name}>{#each g.models as x (ref(x))}<option value={ref(x)}>{x.name}{fromText(x)}</option>{/each}</optgroup>
         {/each}
       </select>
       {#if variantsOf(m.id).length}
@@ -107,7 +109,7 @@
   <div class="mbar">
     <label class="finder"><Icon name="search" size={13} /><span class="visually-hidden">Search models</span><input bind:value={q} placeholder="Search {all.length} models" spellcheck="false" /></label>
     <div class="seg" role="radiogroup" aria-label="Which models">
-      {#each [['all', 'All'], ['favorites', 'Starred'], ['claude', 'Claude'], ['opencode', 'opencode']] as [id, label] (id)}
+      {#each [['all', 'All'], ['favorites', 'Starred'], ...engines.map((id) => [id, engineName(id)])] as [id, label] (id)}
         <button role="radio" aria-checked={only === id} class:on={only === id} onclick={() => (only = id as typeof only)}>{label}</button>
       {/each}
     </div>
@@ -128,7 +130,7 @@
         <span class="n mono" title={unsaid(m, m.output)}>{m.output ? tokens(m.output) : '—'}</span>
         <span class="eff faint" title={m.variants?.join(', ')}>{efforts(m.variants)}</span>
         <span class="r faint">{m.image ? 'text, images' : 'text'}</span>
-        <span class="c mono">{#if m.providerID === 'claude'}<span class="faint">your plan</span>{:else if m.cost && (m.cost.input || m.cost.output)}{price(m.cost.input)} / {price(m.cost.output)}{:else if m.free}0{:else}—{/if}</span>
+        <span class="c mono">{#if engineOf(m.providerID) !== 'opencode'}<span class="faint">your plan</span>{:else if m.cost && (m.cost.input || m.cost.output)}{price(m.cost.input)} / {price(m.cost.output)}{:else if m.free}0{:else}—{/if}</span>
       </div>
     {:else}
       <div class="tr faint small">{only === 'favorites' && !q ? 'No starred models yet.' : 'No model matches.'}</div>

@@ -28,6 +28,12 @@ async fn main() -> anyhow::Result<()> {
             if args.iter().any(|a| a == "--no-claude") {
                 settings.claude.enabled = false;
             }
+            if let Some(cmd) = flag("--antigravity") {
+                settings.antigravity.command = cmd;
+            }
+            if args.iter().any(|a| a == "--no-antigravity") {
+                settings.antigravity.enabled = false;
+            }
             let hub = Hub::new(settings);
             {
                 let h = hub.clone();
@@ -73,7 +79,7 @@ async fn main() -> anyhow::Result<()> {
             Ok(())
         }
         _ => {
-            eprintln!("usage: nebula-core serve [--port N] [--ui DIR] [--workspace DIR] [--opencode CMD | --attach URL] [--claude PROGRAM | --no-claude] [--lifeline]");
+            eprintln!("usage: nebula-core serve [--port N] [--ui DIR] [--workspace DIR] [--opencode CMD | --attach URL] [--claude PROGRAM | --no-claude] [--antigravity PROGRAM | --no-antigravity] [--lifeline]");
             std::process::exit(2);
         }
     }

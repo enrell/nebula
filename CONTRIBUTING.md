@@ -12,7 +12,7 @@ C++ forensic engine it runs. [`just`](https://github.com/casey/just) wraps the u
 |---|---|
 | `just app-dev <folder>` / `just app-window` | the UI in your browser against a throw-away core / the desktop window, reloading from Vite |
 | `just app-build` / `just app-windows` | the release build and bundles / the Windows app, cross-compiled in a container |
-| `just app-test` | the app's unit tests, type check and end-to-end tests (a fake opencode and a fake Claude Code, no model) |
+| `just app-test` | the app's unit tests, type check and end-to-end tests (a fake opencode, Claude Code and Antigravity, no model) |
 | `just app-desktop-test` | the Linux desktop app itself (WebKitGTK) on a headless sway |
 | `just app-shots <folder>` | screenshots of every screen |
 | `just fx-build` / `just fx-test` | `nebula-fx` in `build-core/` / its unit tests |

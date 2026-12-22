@@ -44,7 +44,7 @@ async function call(method: string, params: Json = {}): Promise<any> {
   return m.result;
 }
 async function start() {
-  core = spawn(join(root, 'target/debug/nebula-core'), ['serve', '--attach', port, '--workspace', dir, '--claude', join(root, 'tests/fake-claude.mjs')], {
+  core = spawn(join(root, 'target/debug/nebula-core'), ['serve', '--attach', port, '--workspace', dir, '--claude', join(root, 'tests/fake-claude.mjs'), '--no-antigravity'], {
     stdio: ['ignore', 'pipe', process.env.NEBULA_LOG ? 'inherit' : 'ignore'],
     env: { ...process.env, HOME: tmp, XDG_CONFIG_HOME: join(tmp, '.config'), CLAUDE_CONFIG_DIR: join(tmp, '.claude'), FAKE_CLAUDE_LOG: join(tmp, 'claude.log'), NEBULA_CONFIG_DIR: join(tmp, 'config') },
   });

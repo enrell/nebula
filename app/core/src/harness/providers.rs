@@ -1,6 +1,6 @@
 //! opencode's providers, set up from nebula: a key or a sign-in opencode stores itself (for every program that uses
 //! this opencode, not only nebula), and custom ones, written into the person's own global configuration after they saw
-//! what changes, with a copy of the file kept. And the connectors: MCP servers set up once for both engines.
+//! what changes, with a copy of the file kept. And the connectors: MCP servers set up once for every engine.
 
 use crate::catalog::write_atomic_as;
 use super::*;
@@ -58,7 +58,7 @@ impl Connector {
         }
     }
 
-    pub(super) fn for_claude(&self, vars: &std::collections::BTreeMap<String, String>) -> Value {
+    pub(super) fn for_engines(&self, vars: &std::collections::BTreeMap<String, String>) -> Value {
         if self.url.is_empty() {
             json!({"type": "stdio", "command": self.command[0], "args": self.command[1..], "env": self.environment(vars)})
         } else {
@@ -103,7 +103,7 @@ struct CustomModel {
 impl Custom {
     fn config(&self) -> Result<Value> {
         let id_ok = !self.id.is_empty() && self.id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_' | b'.'));
-        if !id_ok || self.id == claude::PROVIDER {
+        if !id_ok || Engine::by_provider(&self.id).is_some() {
             bail!("the id has lowercase letters, digits and -");
         }
         if !self.base_url.starts_with("http://") && !self.base_url.starts_with("https://") {
@@ -364,8 +364,8 @@ impl Project {
             }
         }
         let mut claude = Value::Null;
-        if let Some(b) = self.0.sh.claude.lock().await.clone().filter(|b| b.alive()) {
-            let sessions: Vec<String> = self.with_ws(|ws| Ok(ws.state.agents.iter().filter(|a| claude::is(&a.session)).map(|a| a.session.clone()).collect()))?;
+        if let Some(b) = self.0.sh.running(Engine::Claude).await {
+            let sessions: Vec<String> = self.with_ws(|ws| Ok(ws.state.agents.iter().filter(|a| Engine::of(&a.session) == Some(Engine::Claude)).map(|a| a.session.clone()).collect()))?;
             claude = b.call("mcp.status", json!({"sessions": sessions})).await.unwrap_or_default();
         }
         Ok(json!({"claude": claude, "opencode": out, "on": on.iter().map(|x| &x.id).collect::<Vec<_>>()}))
@@ -410,7 +410,7 @@ mod tests {
         }
         let vars = std::collections::BTreeMap::from([("K".to_string(), "v".to_string())]);
         let local = c(json!({"id": "tripo", "command": ["uvx", "tripo-mcp"], "env": ["K", "NOT_SET_ANYWHERE"]}));
-        assert_eq!(local.for_claude(&vars), json!({"type": "stdio", "command": "uvx", "args": ["tripo-mcp"], "env": {"K": "v"}}));
+        assert_eq!(local.for_engines(&vars), json!({"type": "stdio", "command": "uvx", "args": ["tripo-mcp"], "env": {"K": "v"}}));
         assert_eq!(local.for_opencode(&vars)["environment"], json!({"K": "v"}));
     }
 }

@@ -4,6 +4,7 @@
   import { app } from '../../lib/app.svelte';
   import { tokens, until } from '../../lib/format';
   import type { Agent, Limit } from '../../lib/types';
+  import { engineName } from '../../lib/engine';
   import { watch } from '../../lib/watch.svelte';
 
   let { agent }: { agent: Agent } = $props();
@@ -24,8 +25,8 @@
   });
 
   const windows = $derived.by(() => {
-    if (agent.engine !== 'claude') return [];
-    const w = app.snap?.claude.limits?.unifiedWindows ?? {};
+    if (agent.engine === 'opencode') return [];
+    const w = app.snap?.[agent.engine].limits?.unifiedWindows ?? {};
     const names: Record<string, string> = { five_hour: '5 hours', seven_day: 'Week' };
     return Object.entries(w)
       .filter(([k, v]) => names[k] && typeof (v as Limit).utilization === 'number')
@@ -65,7 +66,7 @@
           {/if}
         {/if}
         {#if windows.length}
-          <div class="top lim"><span class="t">Claude plan</span><span class="faint">{app.snap?.claude.plan ?? ''}</span></div>
+          <div class="top lim"><span class="t">{engineName(agent.engine)} plan</span><span class="faint">{(agent.engine !== 'opencode' && app.snap?.[agent.engine].plan) || ''}</span></div>
           <ul>
             {#each windows as w (w.name)}
               <li title={w.resets ? `Starts again ${until(w.resets * 1000)}` : ''}><span>{w.name}</span><span class="bar" class:hot={w.pct >= 85}><span style="width: {Math.min(100, w.pct)}%"></span></span><span class="mono faint">{w.pct}%</span></li>

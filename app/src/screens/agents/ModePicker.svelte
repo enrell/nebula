@@ -1,22 +1,14 @@
-<script lang="ts" module>
-  import type { Mode } from '../../lib/types';
-  export const MODES: { id: Mode; label: string; what: string }[] = [
-    { id: 'default', label: 'Ask first', what: 'It asks before it changes a file or runs a command' },
-    { id: 'acceptEdits', label: 'Edit files', what: 'It changes files in this folder freely, and asks before the rest' },
-    { id: 'plan', label: 'Plan', what: 'It reads and thinks, and shows a plan before it changes anything' },
-    { id: 'auto', label: 'Auto', what: 'A classifier of Claude Code lets safe actions through and stops the rest' },
-  ];
-</script>
-
 <script lang="ts">
-  // What a Claude agent may do without asking (Claude Code's permission modes)
+  // What an agent of Claude Code or Antigravity may do without asking (their own permission modes)
   import { fly } from '../../lib/motion';
   import { app } from '../../lib/app.svelte';
-  import type { Agent } from '../../lib/types';
+  import type { Agent, Mode } from '../../lib/types';
+  import { modesOf } from '../../lib/engine';
   import Icon from '../../components/Icon.svelte';
 
   let { agent }: { agent: Agent } = $props();
   let open = $state(false);
+  const MODES = $derived(modesOf(agent.engine));
   const current = $derived(MODES.find((m) => m.id === agent.mode) ?? MODES[0]);
 
   async function pick(mode: Mode) {
@@ -25,7 +17,7 @@
   }
 </script>
 
-{#if agent.engine === 'claude'}
+{#if current}
   <div class="mode">
     <button class="trigger" class:plan={current.id === 'plan'} onclick={() => (open = !open)} aria-expanded={open} aria-label="What it may do: {current.label}" title={current.what}>
       <Icon name="shield" size={12} /><span>{current.label}</span><Icon name="chevron-down" size={11} />

@@ -116,11 +116,13 @@ impl Hub {
         Ok(())
     }
 
-    /// Claude agents started from now on have the change; opencode's programs have the environment it started with
+    /// Claude and Antigravity agents started from now on have the change; opencode's programs have the environment it started with
     async fn env_changed(&self, name: &str) {
         let value = crate::env::get(name).ok().flatten();
-        if let Some(b) = self.shared().claude.lock().await.as_ref().filter(|b| b.alive()) {
-            let _ = b.call("env", json!({"name": name, "value": value})).await;
+        for e in Engine::ALL {
+            if let Some(b) = self.shared().running(e).await {
+                let _ = b.call("env", json!({"name": name, "value": value})).await;
+            }
         }
         if self.shared().settings.lock().connectors.iter().any(|c| c.env.iter().any(|n| n == name)) {
             for p in self.shared().projects() {

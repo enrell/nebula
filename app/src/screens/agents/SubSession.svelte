@@ -7,6 +7,7 @@
   import { elsewhere } from '../../lib/keys';
   import { duration, tokens } from '../../lib/format';
   import { copy, timelineMarkdown } from '../../lib/export';
+  import { programName } from '../../lib/engine';
   import type { Agent, Sub } from '../../lib/types';
   import AgentBadge from '../../components/AgentBadge.svelte';
   import Icon from '../../components/Icon.svelte';
@@ -85,8 +86,8 @@
     </div>
   </div>
 
-  {#if agent.engine === 'claude'}
-    <p class="faint only">Claude Code runs its subagents by itself: write to <button onclick={() => (app.sub = null)}>{agent.name}</button> to steer it.</p>
+  {#if agent.engine !== 'opencode'}
+    <p class="faint only">{programName(agent.engine)} runs its subagents by itself: write to <button onclick={() => (app.sub = null)}>{agent.name}</button> to steer it.</p>
   {:else}
   <form class="box" data-act onsubmit={(e) => (e.preventDefault(), send())}>
     <label class="visually-hidden" for="sub-msg">Message to the subagent</label>

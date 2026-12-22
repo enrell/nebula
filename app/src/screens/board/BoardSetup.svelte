@@ -93,7 +93,7 @@
     {#each ROLES as [id, name, what, fallback] (id)}
       <div class="who">
         <div><div class="rname">{name}</div><div class="faint">{what}</div></div>
-        <RolePicker label={name.toLowerCase()} {fallback} value={b.roles[id]} onchange={(r) => role(id, r)} />
+        <RolePicker label={name.toLowerCase()} {fallback} reads={id === 'plan' || id === 'review'} value={b.roles[id]} onchange={(r) => role(id, r)} />
       </div>
     {/each}
     <div class="who">

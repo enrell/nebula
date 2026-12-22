@@ -41,6 +41,13 @@ and is not a vulnerability follows from that:
   removes `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and
   `ANTHROPIC_BASE_URL` from its environment. Its own permission rules decide
   what asks; nebula never starts it with permissions bypassed.
+- **Antigravity**, for the agents that run on it, is the `agy` installed on
+  the machine, unmodified, run as `agy acp`, the interface its maker offers
+  other apps, over standard input and output. nebula never reads its
+  credentials, has no sign-in for it and never starts it with permissions
+  skipped. It writes files without asking, outside the folder too, in every
+  mode: nebula says so and gives it no role that must only read. A way to
+  have it run a command nebula was told to refuse is a vulnerability.
 - **Keys**: a provider's key goes to opencode's own store and a variable to
   your environment, in a file only you can read. The core does not log
   either, send it to an agent or put it in the state it sends the window,
