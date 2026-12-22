@@ -1,7 +1,8 @@
 <script lang="ts">
   import { fade, scale } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
-  import { app, TOOLS } from '../lib/app.svelte';
+  import { app } from '../lib/app.svelte';
+  import { MODE_INFO, modeInfo } from '../lib/modes';
   import { inTauri } from '../lib/api';
   import Icon from './Icon.svelte';
   import AgentBadge from './AgentBadge.svelte';
@@ -24,16 +25,17 @@
   const commands = $derived.by((): Cmd[] => {
     const out: Cmd[] = [];
     const ws = app.ws;
+    MODE_INFO.forEach((m, i) => m.id !== app.mode && out.push({ id: `mode:${m.id}`, group: 'Go to', label: m.label, hint: `your ${m.many.toLowerCase()}`, icon: m.icon, kbd: `Ctrl Shift ${i + 1}`, run: () => app.setMode(m.id) }));
     if (ws) {
       app.agents.forEach((a, i) =>
         out.push({ id: `agent:${a.session}`, group: 'Agents', label: `${a.letter} · ${a.name}`, hint: a.summary || a.goal, letter: { l: a.letter, c: a.color }, kbd: `${/Mac/.test(navigator.platform) ? '⌥' : 'Alt '}${i + 1}`, run: () => app.select(a.session) }),
       );
-      out.push({ id: 'new-agent', group: 'Agents', label: 'New agent', hint: 'its first message is its task', icon: 'plus', kbd: 'Ctrl N', run: () => app.quickAgent() });
+      out.push({ id: 'new-agent', group: 'Agents', label: `New ${app.info.agent}`, hint: 'its first message is its task', icon: 'plus', kbd: 'Ctrl N', run: () => app.quickAgent() });
       out.push({ id: 'new-agent-options', group: 'Agents', label: 'New agent with options…', hint: 'name, goal, model, skills', icon: 'plus', kbd: 'Ctrl Shift N', run: () => (app.newAgent = true) });
       out.push({ id: 'view:agents', group: 'Go to', label: 'Agents', icon: 'arrow', kbd: 'Ctrl 1', run: () => (app.view = 'agents') });
       out.push({ id: 'view:automations', group: 'Go to', label: 'Automations', icon: 'arrow', run: () => (app.view = 'automations') });
-      out.push({ id: 'view:codereview', group: 'Go to', label: 'Code Review', icon: 'arrow', run: () => (app.view = 'codereview') });
-      TOOLS.forEach((t) => out.push({ id: `tool:${t.id}`, group: 'Tools', label: t.label, hint: t.hint, icon: t.icon, kbd: t.key, run: () => ((app.view = 'agents'), app.openTool(t.id)) }));
+      if (app.info.codeReview) out.push({ id: 'view:codereview', group: 'Go to', label: 'Code Review', icon: 'arrow', run: () => (app.view = 'codereview') });
+      app.tools.forEach((t) => out.push({ id: `tool:${t.id}`, group: 'Tools', label: t.label, hint: t.hint, icon: t.icon, kbd: app.keyOf(t.id), run: () => ((app.view = 'agents'), app.openTool(t.id)) }));
       const a = app.agent;
       if (a) {
         for (const p of ws.playbooks) out.push({ id: `pb:${p.id}`, group: `Playbooks for ${a.letter}`, label: `Playbook “${p.name}” for ${a.letter}`, hint: p.description, icon: 'book', run: () => (app.select(a.session), app.openTool('live'), (app.playbookPreview = p.id)) });
@@ -41,18 +43,19 @@
         out.push({ id: 'summarize', group: `${a.letter} · ${a.name}`, label: 'Summarize now', icon: 'refresh', run: () => app.run('agent.summarize', { session: a.session }) });
         out.push({ id: 'interrupt', group: `${a.letter} · ${a.name}`, label: 'Stop the agent', icon: 'stop', kbd: 'Ctrl .', run: () => app.run('agent.interrupt', { session: a.session }) });
       }
-      out.push({ id: 'seen', group: 'Case', label: 'Mark the catalog as seen', icon: 'check', run: () => app.run('catalog.seen') });
+      if (ws.mode === 'investigation') out.push({ id: 'seen', group: 'Case', label: 'Mark the catalog as seen', icon: 'check', run: () => app.run('catalog.seen') });
       out.push({ id: 'skills', group: 'Workspace', label: 'Reload skills and models', icon: 'refresh', run: () => app.run('skills.refresh').then(() => app.refresh()) });
     }
     for (const dir of app.settings?.recent ?? []) {
       if (dir === ws?.dir) continue;
-      out.push({ id: `open:${dir}`, group: 'Open workspace', label: dir.split(/[\\/]/).filter(Boolean).pop() ?? dir, hint: dir, icon: 'folder', run: () => app.openWorkspace(dir) });
+      out.push({ id: `open:${dir}`, group: 'Open workspace', label: dir.split(/[\\/]/).filter(Boolean).pop() ?? dir, hint: `${modeInfo(app.modeOf(dir) ?? app.mode).label} · ${dir}`, icon: 'folder', run: () => app.openWorkspace(dir) });
     }
     if (app.remote) out.push({ id: 'disconnect', group: 'Workspace', label: `Disconnect from ${app.remote}`, hint: 'Back to this machine; nebula-core and opencode end there', icon: 'x', run: () => app.disconnectRemote() });
     else if (inTauri()) for (const h of app.remoteHosts) out.push({ id: `ssh:${h}`, group: 'Open workspace', label: `Connect to ${h} over SSH`, icon: 'link', run: () => app.connectRemote(h) });
-    out.push({ id: 'new-investigation', group: 'Workspace', label: 'New investigation…', hint: 'a template, a folder, its agents', icon: 'plus', run: () => app.newInvestigation() });
+    if (app.mode === 'investigation') out.push({ id: 'new-investigation', group: 'Workspace', label: 'New investigation…', hint: 'a template, a folder, its agents', icon: 'plus', run: () => app.newInvestigation() });
     if (app.ws) out.push({ id: 'resume', group: 'Workspace', label: 'Resume a session…', hint: "carry on with one of opencode's sessions as an agent", icon: 'refresh', run: () => (app.resumeOpen = true) });
     if (app.ws && app.selected && !app.sub) out.push({ id: 'move', group: 'Workspace', label: 'Move this agent to another folder…', hint: 'that folder becomes its workspace', icon: 'folder', run: () => (app.moving = app.selected) });
+    if (ws && ws.dir !== app.snap?.generalDir) for (const m of MODE_INFO) if (m.id !== ws.mode) out.push({ id: `use:${m.id}`, group: 'Workspace', label: `Use ${ws.name} for ${m.label}`, hint: 'its instructions, tools, connectors and default model', icon: m.icon, run: () => app.useFor(ws.dir, m.id) });
     if (ws) out.push({ id: 'close', group: 'Workspace', label: `Close ${ws.name}`, hint: 'its agents stop, their conversations stay', icon: 'x', run: () => app.closeWorkspace(ws.dir) });
     out.push({ id: 'settings', group: 'nebula', label: 'Settings', icon: 'settings', kbd: 'Ctrl ,', run: () => (app.openSettings()) });
     out.push({

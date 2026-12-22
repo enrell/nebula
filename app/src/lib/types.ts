@@ -254,6 +254,7 @@ export interface Skill {
 export interface Workspace {
   dir: string;
   name: string;
+  mode: WorkMode;
   server: { version: string; url: string; status: string; error?: string | null };
   agents: Agent[];
   catalog: Entry[];
@@ -289,6 +290,10 @@ export interface Settings {
   defaultModel: string;
   /** the effort a new agent starts with ('' = its model's default) */
   defaultVariant?: string;
+  /** the modes' own model and effort, when they differ */
+  modes?: Partial<Record<WorkMode, { model: string; variant: string }>>;
+  /** the mode of each recent folder (none: an investigation, from before there were modes) */
+  folderModes?: Record<string, WorkMode>;
   /** models listed first, as provider/model */
   favorites: string[];
   /** MCP servers both engines get */
@@ -349,6 +354,7 @@ export interface EnvRequest {
 export interface Project {
   dir: string;
   name: string;
+  mode: WorkMode;
   server: { version: string; status: string; error?: string | null };
   agents: Agent[];
 }
@@ -361,6 +367,8 @@ export interface Snapshot {
   projects: Project[];
   claude: Claude;
   envRequests: EnvRequest[];
+  /** the folder of the conversations that are about no folder */
+  generalDir: string;
   version: string;
   palette: number;
 }

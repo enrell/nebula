@@ -40,12 +40,22 @@
   }
 
   // the editor
-  const TEMPLATES: { name: string; prompt: string; schedule: Schedule; hint: string }[] = [
+  const INVESTIGATION: { name: string; prompt: string; schedule: Schedule; hint: string }[] = [
     { name: 'Morning recap', hint: 'What changed in the case overnight, and what is still open', prompt: 'Read the case catalog and the other agents (nebula_catalog, nebula_agents). Write a short recap for the examiner: what changed since yesterday, which hypotheses are still open, which requests no one analyzed, and the next three things worth doing. Record the recap as a note in the catalog (key "recap").', schedule: { kind: 'weekdays', time: '09:00' } },
     { name: 'Nightly load test', hint: 'Run the load test again and record its measurement', prompt: 'Run the load test the case describes (see the measurements in the catalog for the command and the target), through the proxy, against the staging API only. Record the success rate and latency as a measurement (kind measurement), and tell the examiner on the live panel if the success rate dropped below the last run.', schedule: { kind: 'daily', time: '02:00' } },
     { name: 'New app version', hint: 'Check whether the app under investigation shipped a new version', prompt: "Check whether the app under investigation has a new version (the package name and the store or source are in the case catalog). If it does, download it to the workspace, compare its version, permissions and native libraries with the last one, and record what changed as a note (key \"app-version\").", schedule: { kind: 'daily', time: '08:00' } },
     { name: 'Watch a route', hint: 'Call a route and record when its answer changes', prompt: "Call the route the examiner named in the catalog as watched (kind route, field watch: true) with the session in the catalog, and compare the status and the shape of the answer with the last time. Record a request entry for each call, and a note on the live panel when something changed.", schedule: { kind: 'interval', minutes: 60 } },
   ];
+  const WORK: typeof INVESTIGATION = [
+    { name: 'Morning recap', hint: 'What changed since yesterday, and what is left', prompt: "Read the repository's log since yesterday, its open branches and the other agents (nebula_agents). Write a short recap: what changed, what is unfinished, and the next three things worth doing. Change nothing.", schedule: { kind: 'weekdays', time: '09:00' } },
+    { name: 'Nightly checks', hint: 'Build, lint and test, and report only what broke', prompt: "Run this project's own checks (build, lint, types, tests). If everything passes, say so in one line. If something fails, find the change that broke it and explain the cause and the smallest fix. Change nothing.", schedule: { kind: 'daily', time: '02:00' } },
+    { name: 'Dependencies', hint: 'Which ones are behind, and which updates matter', prompt: 'List the outdated dependencies of this project. For the ones with a security fix or a breaking change, say what it means here, with links to the release notes. Change nothing.', schedule: { kind: 'weekdays', time: '08:00' } },
+  ];
+  const GENERAL: typeof INVESTIGATION = [
+    { name: 'Daily brief', hint: 'The news on a subject, with sources', prompt: 'Research what happened since yesterday about <subject>. Write five short items at most, each with its source linked, and say what you could not confirm.', schedule: { kind: 'daily', time: '08:00' } },
+    { name: 'Study session', hint: 'Ten minutes on what you are learning', prompt: "Prepare a ten-minute study session on <subject>: three questions on what came before, one new idea with an example, one exercise. Keep the progress in this conversation's folder.", schedule: { kind: 'weekdays', time: '19:00' } },
+  ];
+  const TEMPLATES = $derived(app.mode === 'investigation' ? INVESTIGATION : app.mode === 'general' ? GENERAL : WORK);
   let editing = $state<Automation | null>(null);
   let pickTemplate = $state(false);
   let kind = $state<Schedule['kind']>('daily');
@@ -79,7 +89,7 @@
     await app.run('automations.run', { id: a.id });
   }
   function withAgent() {
-    void app.quickAgent(undefined, 'Help me set up an automation for this investigation: ask me what it should do and how often, then set it up with the nebula_automation tool and tell me when it first runs.');
+    void app.quickAgent(undefined, `Help me set up an automation for this ${app.info.one}: ask me what it should do and how often, then set it up with the nebula_automation tool and tell me when it first runs.`);
     app.view = 'agents';
   }
 </script>
@@ -100,7 +110,7 @@
     </div>
 
     <nav class="tabs" aria-label="Which automations">
-      <button class:on={tab === 'here'} onclick={() => (tab = 'here')}>This investigation <span class="n mono">{here.length}</span></button>
+      <button class:on={tab === 'here'} onclick={() => (tab = 'here')}><span>{app.mode === 'general' ? 'These conversations' : `This ${app.info.one}`}</span> <span class="n mono">{here.length}</span></button>
       <button class:on={tab === 'all'} onclick={() => (tab = 'all')}>All <span class="n mono">{all.length}</span></button>
     </nav>
 

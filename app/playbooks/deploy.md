@@ -1,6 +1,7 @@
 ---
 name: Deploy
 description: Ship a fix that was investigated here, and watch production after it
+modes: investigation, code
 danger: true
 ---
 Work in this order and do not skip a step. Before each step, say on the live panel (nebula_live) what you are about

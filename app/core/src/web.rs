@@ -69,12 +69,13 @@ async fn mcp(State(c): State<Ctx>, UrlPath(token): UrlPath<String>, Query(q): Qu
     };
     let hub = c.hub.clone();
     let caller = q.get("session").cloned().unwrap_or_default();
+    let mode = q.get("mode").cloned().unwrap_or_default();
     let reply = tokio::task::spawn_blocking(move || match &msg {
         Value::Array(batch) => {
-            let out: Vec<Value> = batch.iter().filter_map(|m| crate::mcp::handle(&hub, m, &caller)).collect();
+            let out: Vec<Value> = batch.iter().filter_map(|m| crate::mcp::handle(&hub, m, &caller, &mode)).collect();
             (!out.is_empty()).then_some(Value::Array(out))
         }
-        m => crate::mcp::handle(&hub, m, &caller),
+        m => crate::mcp::handle(&hub, m, &caller, &mode),
     })
     .await
     .unwrap_or(None);

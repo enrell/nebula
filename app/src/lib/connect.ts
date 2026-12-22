@@ -1,12 +1,8 @@
 // Connectors nebula knows by name, and what the forms of providers and connectors share
+import { MODE_INFO } from './modes';
 import type { ConnectMethod, Connector, WorkMode } from './types';
 
-export const WORK_MODES: { id: WorkMode; label: string }[] = [
-  { id: 'code', label: 'Code' },
-  { id: 'investigation', label: 'Investigation' },
-  { id: 'general', label: 'General' },
-  { id: 'games', label: 'Games' },
-];
+export const WORK_MODES: { id: WorkMode; label: string }[] = MODE_INFO.map(({ id, label }) => ({ id, label }));
 
 export const KNOWN: { connector: Connector; what: string }[] = [
   {

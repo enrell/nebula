@@ -5,8 +5,10 @@
 mod asks;
 mod claude_agents;
 mod hub;
+mod modes;
 mod providers;
 pub use providers::Connector;
+use modes::{instructions, max_agents};
 pub use hub::Hub;
 use hub::Shared;
 
@@ -14,7 +16,7 @@ use crate::catalog::Catalog;
 use crate::claude;
 use crate::opencode::{Client, Launch, ModelRef, Server};
 use crate::playbooks::{self, Playbook};
-use crate::state::{Agent, Live, PlaybookRun, Settings, Step, WorkspaceState, MAX_AGENTS};
+use crate::state::{Agent, Live, PlaybookRun, Settings, Step, WorkspaceState};
 use crate::summary;
 use crate::timeline::{session_of, Activity, Timeline};
 use anyhow::{anyhow, bail, Context, Result};
@@ -35,7 +37,8 @@ pub const PALETTE: usize = 8;
 /// A summary at most this often per agent while it works
 const SUMMARY_EVERY_MS: f64 = 50_000.0;
 
-pub const AGENT_INSTRUCTIONS: &str = "You are one of the agents of nebula, the examiner's workspace; several agents may work in it at once, each on its own goal. Keep the examiner informed without being asked: call nebula_live when you start an attempt (state trying) and when it ends (ok, failed or blocked), one short concrete line each. Record what stays true for the case with nebula_catalog_put: credentials and cookies the tests use, tokens, protections, cryptography, routes in the app's order, requests worth keeping, hypotheses and their state, measurements. Before you start on something, read nebula_catalog and nebula_agents so you do not repeat another agent's work.";
+/// How long opencode lets a call to nebula's tools take: a request for a key waits for the person
+const MCP_TIMEOUT: u64 = 180_000;
 
 fn goal_instructions(goal: &str) -> String {
     format!("Your goal in this workspace, set by the examiner: {goal}")
@@ -180,6 +183,8 @@ struct Inner {
     server: tokio::sync::Mutex<Option<Server>>,
     generation: AtomicU64,
     summaries: Mutex<(HashSet<String>, HashMap<String, f64>)>,
+    /// one of state::MODES: what it is for
+    mode: Mutex<String>,
     /// the terminals opened in it, which end with it
     terms: Mutex<Vec<String>>,
     /// the connectors its opencode was given, by id
@@ -202,6 +207,7 @@ impl Project {
             server: tokio::sync::Mutex::new(None),
             generation: AtomicU64::new(0),
             summaries: Mutex::new((HashSet::new(), HashMap::new())),
+            mode: Mutex::new("investigation".into()),
             terms: Mutex::new(vec![]),
             connected: Mutex::new(HashMap::new()),
             relisting: Default::default(),
@@ -276,7 +282,7 @@ impl Project {
         let g = self.0.ws.lock();
         let ws = g.as_ref()?;
         let agents: Vec<Value> = ws.state.agents.iter().filter(|a| !a.archived).map(|a| Self::agent_view(ws, a)).collect();
-        Some(json!({"dir": ws.dir, "name": workspace_name(&ws.dir), "server": {"version": ws.version, "status": ws.status, "error": ws.error}, "agents": agents}))
+        Some(json!({"dir": ws.dir, "name": workspace_name(&ws.dir), "mode": ws.state.mode(), "server": {"version": ws.version, "status": ws.status, "error": ws.error}, "agents": agents}))
     }
 
     /// All the UI shows of it
@@ -287,12 +293,13 @@ impl Project {
             json!({
                 "dir": ws.dir,
                 "name": workspace_name(&ws.dir),
+                "mode": ws.state.mode(),
                 "server": {"version": ws.version, "url": ws.url, "status": ws.status, "error": ws.error},
                 "agents": agents,
                 "catalog": ws.catalog.entries,
                 "seen": ws.state.seen,
                 "kinds": crate::catalog::KINDS.iter().map(|(k, h)| json!({"kind": k, "help": h})).collect::<Vec<_>>(),
-                "playbooks": ws.playbooks,
+                "playbooks": ws.playbooks.iter().filter(|p| p.modes.is_empty() || p.modes.iter().any(|m| m == ws.state.mode())).collect::<Vec<_>>(),
                 "skills": ws.skills.iter().map(|s| json!({"id": s.get("id"), "name": s.get("name"), "description": s.get("description")})).collect::<Vec<_>>(),
                 "models": ws.models.iter().filter(|m| m.get("enabled").and_then(Value::as_bool).unwrap_or(true)).map(|m| json!({
                     "id": m.get("modelID").or_else(|| m.get("id")), "providerID": m.get("providerID"), "name": m.get("name"),
@@ -549,8 +556,9 @@ impl Project {
                 // archived=false brings an archived agent back (the UI's Undo)
                 let archive = p.get("archived").and_then(Value::as_bool).unwrap_or(true);
                 self.with_ws(|ws| {
-                    if !archive && ws.state.open_agents() >= MAX_AGENTS {
-                        bail!("{MAX_AGENTS} agents are open: archive one first");
+                    let most = max_agents(ws.state.mode());
+                    if !archive && ws.state.open_agents() >= most {
+                        bail!("{most} agents are open: archive one first");
                     }
                     let a = ws.state.agent_mut(&session).ok_or_else(|| anyhow!("no agent {session}"))?;
                     a.archived = archive;
@@ -749,9 +757,9 @@ impl Project {
     /// Starts (or attaches to) the opencode of this workspace
     async fn start_server(&self) -> Result<Server> {
         let launch = self.0.sh.settings.lock().opencode.clone();
-        let mcp = self.0.sh.mcp_url.lock().clone();
+        let mcp = self.mcp_url();
         let ask = asks_first(&self.0.sh.settings.lock().connectors);
-        let mut config = if mcp.is_empty() { json!({}) } else { json!({"mcp": {"servers": {"nebula": {"type": "remote", "url": mcp, "timeout": {"execution": 180_000}}}}}) };
+        let mut config = if mcp.is_empty() { json!({}) } else { json!({"mcp": {"servers": {"nebula": {"type": "remote", "url": mcp, "timeout": {"execution": MCP_TIMEOUT}}}}}) };
         if !ask.is_empty() {
             config["permissions"] = json!(ask.iter().map(|id| json!({"action": format!("{id}_*"), "resource": "*", "effect": "ask"})).collect::<Vec<_>>());
         }
@@ -765,8 +773,12 @@ impl Project {
         Ok(server)
     }
 
-    async fn open(&self) -> Result<()> {
+    /// `from`: the mode the person is in, for a folder that never had one
+    async fn open(&self, from: &str) -> Result<()> {
         let dir = self.0.dir.clone();
+        let mut state = WorkspaceState::load(&dir);
+        let catalog = Catalog::load(&dir);
+        self.settle_mode(&mut state, !catalog.entries.is_empty(), from);
         let generation = self.0.generation.fetch_add(1, Ordering::SeqCst) + 1;
         self.emit("server", json!({"status": "starting"}));
         let (server, error) = match self.start_server().await {
@@ -783,8 +795,6 @@ impl Project {
             }
         };
         let client = server.as_ref().map(|s| s.client.clone());
-        let mut state = WorkspaceState::load(&dir);
-        let catalog = Catalog::load(&dir);
         let user_playbooks = crate::state::config_dir().join("playbooks");
         let playbooks = playbooks::all(Some(&user_playbooks), &dir);
         // agents whose session is gone (deleted in opencode) are archived
@@ -843,7 +853,7 @@ impl Project {
         }
         {
             let mut s = self.0.sh.settings.lock();
-            s.remember(&dir);
+            s.remember(&dir, &self.mode());
             let _ = s.save();
         }
         *self.0.ws.lock() = Some(Ws {
@@ -1625,19 +1635,22 @@ impl Project {
         let goal = p.get("goal").and_then(Value::as_str).unwrap_or_default().trim().to_string();
         // no name: "Agent C" until its model names it from the work
         let (dir, letter, color) = self.with_ws(|ws| {
-            if ws.state.open_agents() >= MAX_AGENTS {
-                bail!("{MAX_AGENTS} agents are open: archive one first");
+            let most = max_agents(ws.state.mode());
+            if ws.state.open_agents() >= most {
+                bail!("{most} agents are open: archive one first");
             }
             Ok((ws.dir.clone(), ws.state.next_letter(), ws.state.next_color(PALETTE)))
         })?;
+        let (default_model, default_variant) = self.default_model();
         let model = match p.get("model").filter(|m| m.is_object()) {
             Some(m) => Some(serde_json::from_value::<ModelRef>(m.clone()).context("model")?),
-            None => parse_model(&self.0.sh.settings.lock().default_model),
+            // the default effort was chosen among this model's own, on either engine
+            None => parse_model(&default_model).map(|m| ModelRef { variant: (!default_variant.is_empty()).then(|| default_variant.clone()), ..m }),
         };
         // the default effort, when the examiner chose one (opencode's variant of the model): with opencode's default
         // model, that model named
         let model = model.or_else(|| {
-            if self.0.sh.settings.lock().default_variant.is_empty() {
+            if default_variant.is_empty() {
                 return None;
             }
             let d = self.with_ws(|ws| Ok(ws.default_model.clone())).ok()?;
@@ -1647,8 +1660,7 @@ impl Project {
         let model = match model {
             // an effort is one of the model's own: Claude agents take theirs only when the examiner names it
             Some(mut m) if m.variant.is_none() && m.provider_id != claude::PROVIDER => {
-                let v = self.0.sh.settings.lock().default_variant.clone();
-                m.variant = (!v.is_empty()).then_some(v);
+                m.variant = (!default_variant.is_empty()).then(|| default_variant.clone());
                 Some(m)
             }
             m => m,
@@ -1670,7 +1682,7 @@ impl Project {
         let name = if auto_name { format!("Agent {letter}") } else { name };
         // nebula's instructions, then the examiner's goal: as session instructions where the server has them, else as context
         // (a Claude agent is told all of it when its Claude Code starts)
-        let mut how = vec![("nebula", AGENT_INSTRUCTIONS.to_string())];
+        let mut how = vec![("nebula", instructions(&self.mode()))];
         if !goal.is_empty() {
             how.push(("nebula-goal", goal_instructions(&goal)));
         }
@@ -1778,8 +1790,9 @@ impl Project {
             return Ok(json!({"session": session}));
         }
         let (dir, letter, color) = self.with_ws(|ws| {
-            if ws.state.open_agents() >= MAX_AGENTS {
-                bail!("{MAX_AGENTS} agents are open: archive one first");
+            let most = max_agents(ws.state.mode());
+            if ws.state.open_agents() >= most {
+                bail!("{most} agents are open: archive one first");
             }
             Ok((ws.dir.clone(), ws.state.next_letter(), ws.state.next_color(PALETTE)))
         })?;
@@ -1802,8 +1815,9 @@ impl Project {
         let auto_name = name.is_empty();
         let name = if auto_name { format!("Agent {letter}") } else { name.chars().take(60).collect() };
         let _ = c.rename(session, &format!("{letter} · {name}")).await;
-        if c.set_instruction(session, "nebula", AGENT_INSTRUCTIONS).await.is_err() {
-            let _ = c.synthetic(session, AGENT_INSTRUCTIONS, "nebula").await;
+        let how = instructions(&self.mode());
+        if c.set_instruction(session, "nebula", &how).await.is_err() {
+            let _ = c.synthetic(session, &how, "nebula").await;
         }
         let agent = Agent { session: session.to_string(), letter, name, color, auto_name, created: now_ms(), ..Default::default() };
         self.with_ws(|ws| {
@@ -1836,8 +1850,9 @@ impl Project {
     async fn receive(&self, agent: Agent) -> Result<()> {
         let session = agent.session.clone();
         let (letter, color) = self.with_ws(|ws| {
-            if ws.state.open_agents() >= MAX_AGENTS {
-                bail!("{MAX_AGENTS} agents are open in {}: archive one first", workspace_name(&ws.dir));
+            let most = max_agents(ws.state.mode());
+            if ws.state.open_agents() >= most {
+                bail!("{most} agents are open in {}: archive one first", workspace_name(&ws.dir));
             }
             Ok((ws.state.next_letter(), ws.state.next_color(PALETTE)))
         })?;

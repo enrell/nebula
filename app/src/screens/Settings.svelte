@@ -4,7 +4,7 @@
   // except the opencode command, which has its own Save.
   import { fly } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
-  import { app } from '../lib/app.svelte';
+  import { app, TOOLS } from '../lib/app.svelte';
   import { ago } from '../lib/format';
   import { copy } from '../lib/export';
   import { inTauri } from '../lib/api';
@@ -152,14 +152,15 @@
     void loadHistory();
   }
 
-  const KEYS: [string, string][] = [
+  const KEYS: [string, string][] = $derived([
     ['Ctrl K', 'Search and run anything'],
     ['Ctrl N', 'New agent: type its task on the start screen'],
     ['Ctrl Shift N', 'New agent with a name, goal, model and skills'],
     ['Alt 1 … 8', 'An agent by its place'],
     ['Ctrl J', 'The next agent waiting for you'],
     ['Ctrl 1', 'The agent in view'],
-    ['Ctrl 2 … 5', 'Case, Requests, Tests, Review in the panel'],
+    ['Ctrl 2 … 5', `In ${app.info.label}: ${app.info.keys.slice(1).map((k) => TOOLS.find((t) => t.id === k)?.label).join(', ')}`],
+    ['Ctrl Shift 1 … 4', 'Code, Investigation, General, Games'],
     ['Ctrl \\', 'Show or hide the panel'],
     ['Ctrl P', 'Go to a file of the workspace'],
     ['Ctrl `', 'A terminal in the workspace'],
@@ -174,7 +175,7 @@
     ['Ctrl 0', 'Zoom back to 100%'],
     ['@ in a message', 'A file of the workspace, or another agent'],
     ['/ in a message', "One of its engine's commands, at the start of it"],
-  ];
+  ]);
 </script>
 
 <div class="settings" in:fly={{ y: 6, duration: 200, easing: cubicOut }}>

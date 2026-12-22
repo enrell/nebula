@@ -1,6 +1,7 @@
 ---
 name: Load test
 description: Measure a fix locally, through the proxy, before it reaches production
+modes: investigation
 ---
 Record the run in the case catalog (kind measurement) with its summary and the points of each series, so the Tests
 screen can draw it. Keep the parameters of the previous run unless the examiner says otherwise.

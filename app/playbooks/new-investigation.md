@@ -1,6 +1,7 @@
 ---
 name: New investigation
 description: Start on an app: capture its flow and catalog what it relies on
+modes: investigation
 ---
 Catalog as you go (nebula_catalog_put): the catalog is what every agent of this workspace reads, and what the
 examiner looks at first.

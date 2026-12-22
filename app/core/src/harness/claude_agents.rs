@@ -174,7 +174,7 @@ impl Project {
         if b.opened.lock().contains(session) {
             return Ok(b);
         }
-        let mcp = self.0.sh.mcp_url.lock().clone();
+        let mcp = self.mcp_url();
         let connectors = self.claude_connectors();
         let (setup, how) = self.with_ws(|ws| {
             let side = ws.children.get(session).filter(|s| s.side).map(|s| s.parent.clone());
@@ -184,7 +184,7 @@ impl Project {
             if side.is_some() {
                 how.push(("nebula-side", side_instructions(&a.letter, &a.name)));
             } else {
-                how.push(("nebula", AGENT_INSTRUCTIONS.to_string()));
+                how.push(("nebula", instructions(ws.state.mode())));
                 if !a.goal.is_empty() {
                     how.push(("nebula-goal", goal_instructions(&a.goal)));
                 }
@@ -198,7 +198,7 @@ impl Project {
                     "model": model_id(a.model.as_ref()), "effort": effort(a.model.as_ref()),
                     "mode": if side.is_some() { SIDE_MODE } else { a.mode.as_str() },
                     // the address tells nebula which agent calls its tools
-                    "mcp": if side.is_some() || mcp.is_empty() { String::new() } else { format!("{mcp}?session={session}") },
+                    "mcp": if side.is_some() || mcp.is_empty() { String::new() } else { format!("{mcp}&session={session}") },
                     "connectors": if side.is_some() { Value::Null } else { connectors.clone() },
                     "title": if side.is_some() { format!("{} · side chat", a.letter) } else { format!("{} · {}", a.letter, a.name) },
                 }),
@@ -227,10 +227,11 @@ impl Project {
 
     pub(super) async fn sync_claude_connectors(&self) {
         let connectors = self.claude_connectors();
+        let mcp = self.mcp_url();
         let sessions: Vec<String> = self.with_ws(|ws| Ok(ws.state.agents.iter().filter(|a| claude::is(&a.session)).map(|a| a.session.clone()).collect())).unwrap_or_default();
         for s in sessions {
             if let Some(b) = self.claude_open(&s).await {
-                let _ = b.call("session.configure", json!({"session": s, "connectors": connectors})).await;
+                let _ = b.call("session.configure", json!({"session": s, "connectors": connectors, "mcp": if mcp.is_empty() { mcp.clone() } else { format!("{mcp}&session={s}") }})).await;
             }
         }
     }
@@ -570,8 +571,9 @@ impl Project {
             _ => title,
         };
         self.with_ws(|ws| {
-            if ws.state.open_agents() >= MAX_AGENTS {
-                bail!("{MAX_AGENTS} agents are open: archive one first");
+            let most = max_agents(ws.state.mode());
+            if ws.state.open_agents() >= most {
+                bail!("{most} agents are open: archive one first");
             }
             let letter = ws.state.next_letter();
             let color = ws.state.next_color(PALETTE);

@@ -62,7 +62,7 @@ impl Shared {
         };
         let ws = self.active().and_then(|p| p.view(claude_models));
         let projects: Vec<Value> = self.projects().iter().filter_map(Project::brief).collect();
-        json!({"settings": settings, "workspace": ws, "projects": projects, "envRequests": self.asks.lock().iter().map(asks::Ask::view).collect::<Vec<_>>(), "claude": claude, "version": env!("CARGO_PKG_VERSION"), "palette": PALETTE})
+        json!({"settings": settings, "workspace": ws, "projects": projects, "envRequests": self.asks.lock().iter().map(asks::Ask::view).collect::<Vec<_>>(), "claude": claude, "generalDir": modes::general_dir(), "version": env!("CARGO_PKG_VERSION"), "palette": PALETTE})
     }
 
     /// The bridge to Claude Code, started on first use and again when it ended
@@ -156,10 +156,11 @@ impl Hub {
 
     /// Brings a folder's workspace into view, opening it when it is not open yet
     pub async fn open(&self, dir: &Path) -> Result<()> {
-        self.bring(dir).await.map(|_| ())
+        self.bring(dir, "").await.map(|_| ())
     }
 
-    async fn bring(&self, dir: &Path) -> Result<Project> {
+    /// `from`: the mode the person is in, which a folder that never had one takes
+    async fn bring(&self, dir: &Path, from: &str) -> Result<Project> {
         let dir = crate::opencode::workspace_dir(dir);
         if !dir.is_dir() {
             bail!("{} is not a folder", dir.display());
@@ -170,14 +171,14 @@ impl Hub {
             Some(p) => p,
             None => {
                 let p = Project::new(self.0.clone(), dir.clone());
-                p.open().await?;
+                p.open(from).await?;
                 self.0.projects.lock().push(p.clone());
                 p
             }
         };
         {
             let mut s = self.0.settings.lock();
-            s.remember(&dir);
+            s.remember(&dir, &p.mode());
             let _ = s.save();
         }
         self.show(Some(p.clone()));
@@ -218,7 +219,31 @@ impl Hub {
         match method {
             "app.snapshot" => Ok(self.0.snapshot()),
             "workspace.open" => {
-                self.open(&crate::fs::expand(s("dir"))).await?;
+                self.bring(&crate::fs::expand(s("dir")), s("mode")).await?;
+                Ok(self.0.snapshot())
+            }
+            // the conversations that are about no folder
+            "workspace.general" => {
+                let dir = modes::general_dir();
+                std::fs::create_dir_all(&dir)?;
+                self.bring(&dir, "general").await?;
+                Ok(self.0.snapshot())
+            }
+            // no workspace in view; the open ones go on
+            "workspace.leave" => {
+                self.show(None);
+                Ok(self.0.snapshot())
+            }
+            "workspace.mode" => {
+                let dir = s("dir");
+                let p = self.0.projects().into_iter().find(|p| p.is_at(Path::new(dir))).ok_or_else(|| anyhow!("{dir} is not open"))?;
+                p.set_mode(s("mode")).await?;
+                {
+                    let mut st = self.0.settings.lock();
+                    st.remember(&p.0.dir, &p.mode());
+                    let _ = st.save();
+                }
+                self.0.emit(json!({"snapshot": self.0.snapshot()}), "workspace");
                 Ok(self.0.snapshot())
             }
             "workspace.close" => {
@@ -259,7 +284,7 @@ impl Hub {
         if from.is_at(&to) {
             bail!("{} is already in {}", agent.name, to.display());
         }
-        let there = self.bring(&to).await?;
+        let there = self.bring(&to, &from.mode()).await?;
         if let Err(e) = there.receive(agent).await {
             self.show(Some(from));
             return Err(e);

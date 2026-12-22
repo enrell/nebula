@@ -354,3 +354,42 @@ test('connectors: both engines get them, in the modes they are on for', async ()
   expect(init().mcp).toEqual(['nebula']);
   expect(log().filter((l) => l.start).at(-1)!.start.args.join(' ')).toContain('mcp__higgsfield');
 });
+
+test('a folder’s kind of work: its agents’ instructions, tools and default model', async () => {
+  const other = join(tmp, 'parser');
+  mkdirSync(other);
+  const settings = (await call('app.snapshot')).settings;
+  await call('settings.set', { settings: { ...settings, modes: { code: { model: 'claude/haiku', variant: '' } } } });
+  let snap = await call('workspace.open', { dir: other, mode: 'code' });
+  expect(snap.workspace.mode).toBe('code');
+  expect(snap.workspace.playbooks.map((p: Json) => p.id)).not.toContain('new-investigation');
+  // no model named: the mode's own, so it runs on Claude
+  const s = (await call('agent.create', { name: 'Parser', prompt: 'hello' })).session;
+  expect(s).toMatch(/^cc_/);
+  const init = () => log().filter((l) => l.initialize).at(-1)!.initialize;
+  await settled(s);
+  expect(init().append).toContain('coding agents of nebula');
+  expect(init().append).not.toContain('nebula_catalog');
+  const u = new URL(url);
+  const tools = async (mode: string) => {
+    const r = await fetch(`http://${u.host}/mcp/${u.searchParams.get('token')}?mode=${mode}`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
+    return (await r.json()).result.tools.map((t: Json) => t.name);
+  };
+  expect(await tools('code')).not.toContain('nebula_catalog_put');
+  expect(await tools('investigation')).toContain('nebula_catalog_put');
+
+  // for something else: the same agent, told so
+  snap = await call('workspace.mode', { dir: other, mode: 'games' });
+  expect([snap.workspace.mode, snap.workspace.agents.length, snap.settings.folderModes[other]]).toEqual(['games', 1, 'games']);
+  await call('agent.prompt', { session: s, text: 'again' });
+  await until('told', async () => init().append.includes('making a game') || (await items(s)).some((i) => String(i.text).includes('making a game')) || log().some((l) => String(l.prompt?.said).includes('making a game')));
+  // it stays so, whatever it is opened from
+  await call('workspace.close', { dir: other });
+  expect((await call('workspace.open', { dir: other, mode: 'code' })).workspace.mode).toBe('games');
+  // the conversations about no folder have one of nebula's own
+  snap = await call('workspace.general');
+  expect([snap.workspace.dir, snap.workspace.mode]).toEqual([snap.generalDir, 'general']);
+  expect(snap.generalDir.startsWith(join(tmp, 'config'))).toBe(true);
+  expect((await call('workspace.leave')).workspace).toBeNull();
+  await call('workspace.open', { dir });
+});

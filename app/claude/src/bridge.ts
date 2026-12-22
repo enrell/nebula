@@ -334,7 +334,7 @@ class Session {
     const was = { ...this.setup };
     Object.assign(this.setup, p);
     if (!this.q) return;
-    if (JSON.stringify(this.setup.connectors) !== JSON.stringify(was.connectors)) {
+    if (JSON.stringify([this.setup.connectors, this.setup.mcp]) !== JSON.stringify([was.connectors, was.mcp])) {
       // its process has the servers it started with: it ends, and the next message starts one that goes on from there
       this.stale = true;
       this.renew();
@@ -477,6 +477,7 @@ const methods: Record<string, (p: Json) => unknown> = {
     if ('effort' in p) next.effort = p.effort || undefined;
     if ('mode' in p) next.mode = p.mode || undefined;
     if ('connectors' in p) next.connectors = p.connectors || undefined;
+    if ('mcp' in p) next.mcp = p.mcp || undefined;
     await session(p).configure(next);
     return true;
   },

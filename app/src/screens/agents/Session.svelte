@@ -171,7 +171,7 @@
         <div class="first" in:fade={{ duration: 200 }}>
           <AgentBadge letter={agent.letter} color={agent.color} size={34} />
           <h2>{agent.name}</h2>
-          <p class="muted">{agent.goal || 'No goal yet.'} Send the first message below. The agent keeps you posted on the live panel and records what stays true in the case catalog.</p>
+          <p class="muted">{#if app.mode === 'general'}{agent.goal} Ask anything below. What it makes is kept in this conversation's folder.{:else}{agent.goal || 'No goal yet.'} Send the first message below. The agent keeps you posted on the live panel{app.mode === 'investigation' ? ' and records what stays true in the case catalog' : ''}.{/if}</p>
         </div>
       {:else}
         {#if items.length > shown.length}

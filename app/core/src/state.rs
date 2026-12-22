@@ -163,6 +163,14 @@ impl Agent {
     }
 }
 
+/// What a mode's new agents start with ("": what every mode's do)
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ModeDefaults {
+    pub model: String,
+    pub variant: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
@@ -184,6 +192,12 @@ pub struct Settings {
     /// the effort a new agent starts with, one of its model's variants ("" = the model's default)
     #[serde(default)]
     pub default_variant: String,
+    /// the modes' own, when they differ
+    #[serde(default)]
+    pub modes: BTreeMap<String, ModeDefaults>,
+    /// the mode of each recent folder
+    #[serde(default)]
+    pub folder_modes: BTreeMap<String, String>,
     /// models listed first, as provider/model
     #[serde(default)]
     pub favorites: Vec<String>,
@@ -204,7 +218,7 @@ fn dark() -> String {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { opencode: Launch::default(), claude: ClaudeSettings::default(), summaries: true, recent: vec![], theme: dark(), default_model: String::new(), default_variant: String::new(), favorites: vec![], connectors: vec![], appearance: serde_json::Value::Null }
+        Settings { opencode: Launch::default(), claude: ClaudeSettings::default(), summaries: true, recent: vec![], theme: dark(), default_model: String::new(), default_variant: String::new(), modes: BTreeMap::new(), folder_modes: BTreeMap::new(), favorites: vec![], connectors: vec![], appearance: serde_json::Value::Null }
     }
 }
 
@@ -239,11 +253,13 @@ impl Settings {
         write_atomic(&Self::path(), &serde_json::to_vec_pretty(self)?)
     }
 
-    pub fn remember(&mut self, dir: &Path) {
+    pub fn remember(&mut self, dir: &Path, mode: &str) {
         let d = dir.to_string_lossy().to_string();
+        self.folder_modes.insert(d.clone(), mode.to_string());
         self.recent.retain(|x| x != &d);
         self.recent.insert(0, d);
-        self.recent.truncate(12);
+        self.recent.truncate(24);
+        self.folder_modes.retain(|d, _| self.recent.contains(d));
     }
 }
 
@@ -296,11 +312,13 @@ mod tests {
         let mut st: Settings = serde_json::from_str("{}").unwrap();
         assert!(st.summaries);
         assert_eq!(st.opencode, Launch::default());
-        for i in 0..15 {
-            st.remember(Path::new(&format!("/w{i}")));
+        for i in 0..30 {
+            st.remember(Path::new(&format!("/w{i}")), "code");
         }
-        st.remember(Path::new("/w3"));
-        assert_eq!(st.recent.len(), 12);
+        st.remember(Path::new("/w3"), "investigation");
+        assert_eq!(st.recent.len(), 24);
         assert_eq!(st.recent[0], "/w3");
+        assert_eq!(st.folder_modes["/w3"], "investigation");
+        assert_eq!(st.folder_modes.len(), 24, "a folder out of the list keeps its mode in itself");
     }
 }

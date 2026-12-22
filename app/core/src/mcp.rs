@@ -126,7 +126,17 @@ fn call(host: &dyn Host, name: &str, args: &Value, session: &str) -> Value {
 
 /// Answers one JSON-RPC message; None for a notification (no id). `caller`: the session the address names, for an engine
 /// that does not say in each call which session makes it (Claude Code)
-pub fn handle(host: &dyn Host, msg: &Value, caller: &str) -> Option<Value> {
+/// Which of the tools a mode's agents get ("": all of them)
+fn tools_of(mode: &str) -> Value {
+    let mut all = tools();
+    if !matches!(mode, "" | "investigation") {
+        // the Case is an investigation's
+        all.as_array_mut().unwrap().retain(|t| !matches!(t["name"].as_str(), Some("nebula_catalog" | "nebula_catalog_put")));
+    }
+    all
+}
+
+pub fn handle(host: &dyn Host, msg: &Value, caller: &str, mode: &str) -> Option<Value> {
     let id = msg.get("id").cloned()?;
     let method = msg.get("method").and_then(Value::as_str).unwrap_or_default();
     let params = msg.get("params").cloned().unwrap_or_default();
@@ -138,7 +148,7 @@ pub fn handle(host: &dyn Host, msg: &Value, caller: &str) -> Option<Value> {
             "instructions": "nebula is the examiner's workspace. Keep the examiner informed with nebula_live, record what stays true in the case catalog with nebula_catalog_put, and read the catalog and the other agents before duplicating their work."
         })),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({"tools": tools()})),
+        "tools/list" => Ok(json!({"tools": tools_of(mode)})),
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
@@ -200,18 +210,20 @@ mod tests {
         if let Some(s) = session {
             p["_meta"] = json!({SESSION_META: s});
         }
-        handle(h, &json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": p}), "").unwrap()["result"].clone()
+        handle(h, &json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": p}), "", "").unwrap()["result"].clone()
     }
 
     #[test]
     fn protocol() {
         let h = Fake::default();
-        let init = handle(&h, &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}}), "").unwrap();
+        let init = handle(&h, &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}}), "", "").unwrap();
         assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
-        assert!(handle(&h, &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}), "").is_none());
-        let list = handle(&h, &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}), "").unwrap();
+        assert!(handle(&h, &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}), "", "").is_none());
+        let list = handle(&h, &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}), "", "").unwrap();
         assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 7, "live, catalog put, catalog, playbook step, automation, env request, agents");
-        let bad = handle(&h, &json!({"jsonrpc": "2.0", "id": 3, "method": "nope"}), "").unwrap();
+        let code = handle(&h, &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}), "", "code").unwrap();
+        assert!(!code.to_string().contains("nebula_catalog") && code.to_string().contains("nebula_live"));
+        let bad = handle(&h, &json!({"jsonrpc": "2.0", "id": 3, "method": "nope"}), "", "").unwrap();
         assert_eq!(bad["error"]["code"], -32601);
     }
 
@@ -219,8 +231,8 @@ mod tests {
     fn the_address_names_the_caller() {
         let h = Fake::default();
         let msg = |meta: Value| json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "nebula_live", "arguments": {"text": "t", "state": "ok"}, "_meta": meta}});
-        handle(&h, &msg(json!({})), "cc_1");
-        handle(&h, &msg(json!({SESSION_META: "ses_2"})), "cc_1");
+        handle(&h, &msg(json!({})), "cc_1", "");
+        handle(&h, &msg(json!({SESSION_META: "ses_2"})), "cc_1", "");
         assert_eq!(*h.calls.lock(), ["live cc_1 t ok", "live ses_2 t ok"]);
     }
 

@@ -30,7 +30,7 @@
     : '',
   );
   const chosen = $derived.by(() => {
-    const [providerID, ...rest] = (app.settings?.defaultModel ?? '').split('/');
+    const [providerID, ...rest] = (app.settings?.modes?.[app.mode]?.model || app.settings?.defaultModel || '').split('/');
     return providerID && rest.length ? { providerID, id: rest.join('/') } : null;
   });
   const current = $derived((agent ? agent.model : chosen) ?? app.ws?.defaultModel ?? null);
@@ -44,12 +44,12 @@
     open = false;
     q = '';
     if (agent) await app.run('agent.model', { session: agent.session, model: { id: m.id, providerID: m.providerID } });
-    else if (app.settings) await app.saveSettings({ ...$state.snapshot(app.settings), defaultModel: `${m.providerID}/${m.id}` });
+    else if (app.settings) await app.saveSettings({ ...$state.snapshot(app.settings), modes: { ...$state.snapshot(app.settings).modes, [app.mode]: { model: `${m.providerID}/${m.id}`, variant: '' } } });
   }
 </script>
 
 <div class="picker" class:bare>
-  <button class="trigger" onclick={() => (open = !open)} aria-expanded={open} title={agent ? 'The model this agent uses' : 'The model new agents start with'} disabled={!app.ws}>
+  <button class="trigger" onclick={() => (open = !open)} aria-expanded={open} title={agent ? 'The model this agent uses' : `The model a new ${app.info.agent} starts with in ${app.info.label}`} disabled={!app.ws}>
     {#if !bare}<Icon name="sparkle" size={13} />{/if}
     <span class="ellipsis">{label}</span>
     <Icon name="chevron-down" size={12} />

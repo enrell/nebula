@@ -10,7 +10,8 @@ C++ engine. `nebula mcp`, `nebula fx ...` and the other forensic subcommands run
 
 Three columns: the navigation on the left, the agent in the middle, and a panel of tools on the right.
 
-- **Navigation**: search (`Ctrl+K`), **New agent**, **Automations**, **Code Review**, then the investigations: the
+- **Navigation**: the [kind of work](#kinds-of-work), search (`Ctrl+K`), **New agent**, **Automations**, **Code
+  Review**, then the folders of that kind: the
   open ones with their agents (each with its state on the right: *now*, how long ago, *Needs you*, *Asked you*; hover
   for its summary, its playbook's progress and its `Alt` key), and the ones you opened before. At the bottom, the
   opencode server (with **Try again** when it did not start), settings and the palette.
@@ -54,6 +55,24 @@ Three columns: the navigation on the left, the agent in the middle, and a panel 
 - **Subagents**: when an agent launches subagents, each shows in the session as a row with its state and how long it
   took, and *Received result for …* when its answer comes back. A row opens the subagent's own conversation, with a
   path back to its agent and a menu to copy its session ID, directory or conversation, reload or stop it.
+
+## Kinds of work
+
+The switch at the top of the navigation (`Ctrl+Shift+1` to `4`) sets what the window is for. Each open folder belongs to
+one kind, and keeps it; the agents of the others go on, and a dot on a kind's icon says that one works there or waits
+for you.
+
+| | Lists | Its agents | Its tools |
+|---|---|---|---|
+| **Code** | Projects | Follow the project's own instructions and run its checks before saying something works | Live working, Review, Files, Terminal, Browser, Subagents, Side chat, Pull requests |
+| **Investigation** | Investigations | Keep the Case: credentials, protections, routes, requests, hypotheses, measurements | Those, and Case, Requests, Tests |
+| **General** | Conversations | Study, research with sources, write and make things; no folder to choose: they share one of nebula's own (`~/.local/share/nebula/general`, `%LOCALAPPDATA%\nebula\general` on Windows) | Files, Browser, Side chat, Subagents, Terminal |
+| **Games** | Games | Keep the game running at every step, and ask before generating anything paid | Code's |
+
+A folder takes the kind it is first opened in. One opened before there were kinds, or that keeps a Case, is an
+investigation. **Use it for something else** (`…` beside its name, or `Ctrl+K`) moves it with its agents, who are told.
+The default model of each kind is in Settings > Models, and a connector says which kinds it is on for. A playbook with
+`modes: code, games` in its front matter shows only there.
 
 ## Agents on Claude
 

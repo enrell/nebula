@@ -315,7 +315,7 @@ impl Project {
 
     /// The connectors that are on in this workspace's mode
     pub(super) fn mcp_on(&self) -> Vec<Connector> {
-        let mode = self.with_ws(|ws| Ok(ws.state.mode().to_string())).unwrap_or_default();
+        let mode = self.mode();
         self.0.sh.settings.lock().connectors.iter().filter(|c| c.modes.contains(&mode)).cloned().collect()
     }
 

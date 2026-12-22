@@ -1,11 +1,14 @@
 <script lang="ts">
-  // The left side of the window: search, a new agent, the pages, then the open investigations with their agents (each
-  // with its state; they work whether in view or not) and the recent ones, and at the bottom the connection and settings.
+  // The left side of the window: the kind of work, search, a new agent, the pages, then that work's open workspaces with
+  // their agents (each with its state; they work whether in view or not) and the recent ones, and at the bottom the
+  // connection and settings.
   import { flip } from 'svelte/animate';
   import { fly, slide } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import { app } from '../../lib/app.svelte';
   import { ago } from '../../lib/format';
+  import { MODE_INFO } from '../../lib/modes';
+  import type { Project, WorkMode } from '../../lib/types';
   import Icon from '../Icon.svelte';
   
   let now = $state(Date.now());
@@ -30,7 +33,23 @@
   }
   const name = (dir: string) => dir.split(/[\\/]/).filter(Boolean).pop() ?? dir;
   // the recent folders that are not open
-  const others = $derived((app.settings?.recent ?? []).filter((d) => !app.projects.some((p) => p.dir === d)).slice(0, 8));
+  const others = $derived((app.settings?.recent ?? []).filter((d) => d !== app.snap?.generalDir && app.modeOf(d) === app.mode && !app.projects.some((p) => p.dir === d)).slice(0, 8));
+  const home = $derived(app.snap?.generalDir);
+  // the conversations about no folder come first, on their own
+  const shown = $derived(app.projects.filter((p) => p.mode === app.mode).sort((a, b) => Number(b.dir === home) - Number(a.dir === home)));
+  const waitingIn = (m: WorkMode) => app.projects.filter((p) => p.mode === m).flatMap((p) => p.agents).filter((a) => a.activity.state === 'waiting').length;
+  const workingIn = (m: WorkMode) => app.projects.some((p) => p.mode === m && p.agents.some((a) => a.activity.state === 'working'));
+  const ordered = (p: Project) => [...p.agents].sort((x, y) => (p.dir === home ? y.created - x.created : x.letter.localeCompare(y.letter)));
+  /** the folder whose "use it for" row is open */
+  let using = $state<string | null>(null);
+  function another() {
+    if (app.mode === 'investigation') app.newInvestigation();
+    else if (app.mode === 'general') app.showHome();
+    else {
+      app.showHome();
+      app.pickFolder = true;
+    }
+  }
   /** the open ones whose agents are folded away */
   let shut = $state<Record<string, boolean>>({});
   let othersOpen = $state(true);
@@ -38,6 +57,16 @@
 </script>
 
 <nav class="nav" aria-label="nebula">
+  <div class="modes" role="radiogroup" aria-label="Kind of work">
+    {#each MODE_INFO as m, i (m.id)}
+      {@const n = waitingIn(m.id)}
+      <button role="radio" aria-checked={app.mode === m.id} class:on={app.mode === m.id} aria-label={m.label + (n ? `, ${n} waiting for you` : '')} title="{m.label} (Ctrl+Shift+{i + 1}){n ? ` · ${n} waiting for you` : ''}" onclick={() => app.setMode(m.id)}>
+        <Icon name={m.icon} size={14} />
+        <span class="mlabel"><span>{m.label}</span></span>
+        {#if app.mode !== m.id && (n || workingIn(m.id))}<span class="mdot" class:needs={!!n}></span>{/if}
+      </button>
+    {/each}
+  </div>
   <button class="search" onclick={() => (app.palette = true)}>
     <Icon name="search" size={14} />
     <span>Search or jump to</span>
@@ -46,27 +75,30 @@
 
   <div class="items">
     <button class="item" onclick={() => app.showHome()} title="Type its task and it starts (Ctrl+N); with options: Ctrl+Shift+N">
-      <Icon name="plus" size={13} /> New agent
+      <Icon name="plus" size={13} /> New {app.info.agent}
     </button>
     <button class="item" class:on={app.view === 'automations'} onclick={() => (app.view = 'automations')}>
       <Icon name="refresh" size={13} /> Automations
     </button>
-    <button class="item" class:on={app.view === 'codereview'} onclick={() => (app.view = 'codereview')}>
-      <Icon name="diff" size={13} /> Code Review
-    </button>
+    {#if app.info.codeReview}
+      <button class="item" class:on={app.view === 'codereview'} onclick={() => (app.view = 'codereview')}>
+        <Icon name="diff" size={13} /> Code Review
+      </button>
+    {/if}
   </div>
 
   <div class="section scroll">
     <div class="shead">
-      <span>Investigations</span>
-      <button class="tool" title="New investigation" aria-label="New investigation" onclick={() => app.newInvestigation()}><Icon name="plus" size={14} /></button>
+      <span>{app.info.many}</span>
+      <button class="tool" title="New {app.info.one}" aria-label="New {app.info.one}" onclick={another}><Icon name="plus" size={14} /></button>
     </div>
 
-    {#each app.projects as p (p.dir)}
+    {#each shown as p (p.dir)}
       {@const inView = p.dir === app.ws?.dir}
       {@const folded = shut[p.dir] && !inView}
+      {@const flat = p.dir === home}
       <div class="ws" class:away={!inView} in:slide={{ duration: 180, easing: cubicOut }} out:slide={{ duration: 140 }}>
-        <div class="phead">
+        {#if !flat}<div class="phead">
           <button class="folder open" onclick={() => (inView ? (app.view = 'agents') : app.openWorkspace(p.dir))} aria-current={inView ? 'true' : undefined} title={app.remote ? `${p.dir} on ${app.remote}` : p.dir}>
             <Icon name="folder" size={13} />
             <span class="ellipsis">{p.name}</span>
@@ -76,11 +108,20 @@
           {#if !inView && p.agents.length}
             <button class="tool" aria-label="{folded ? 'Show' : 'Hide'} the agents of {p.name}" aria-expanded={!folded} onclick={() => (shut[p.dir] = !folded)}><Icon name={folded ? 'chevron-right' : 'chevron-down'} size={12} /></button>
           {/if}
+          <button class="tool" aria-label="Use {p.name} for something else" title="Use it for something else" aria-expanded={using === p.dir} onclick={() => (using = using === p.dir ? null : p.dir)}><Icon name="more" size={12} /></button>
           <button class="tool close" aria-label="Close {p.name}" title="Close it: its agents stop, their conversations stay" onclick={() => app.closeWorkspace(p.dir)}><Icon name="x" size={12} /></button>
-        </div>
+        </div>{/if}
+        {#if using === p.dir}
+          <div class="use" transition:slide={{ duration: 140 }}>
+            <span class="faint">Use it for</span>
+            {#each MODE_INFO.filter((m) => m.id !== p.mode) as m (m.id)}
+              <button onclick={() => ((using = null), app.useFor(p.dir, m.id))} title="Its agents get {m.label}'s instructions, tools, connectors and default model"><Icon name={m.icon} size={12} /> {m.label}</button>
+            {/each}
+          </div>
+        {/if}
         {#if !folded}
           <ul class="agents">
-            {#each [...p.agents].sort((x, y) => x.letter.localeCompare(y.letter)) as a, i (a.session)}
+            {#each ordered(p) as a (a.session)}
               {@const on = app.selected === a.session && app.view === 'agents'}
               {@const st = a.activity.state}
               <li animate:flip={{ duration: 200 }} in:fly={{ y: 4, duration: 200, easing: cubicOut }}>
@@ -90,7 +131,7 @@
                   style="--c: var(--agent-{a.color % 8})"
                   onclick={() => app.select(a.session)}
                   aria-current={on ? 'true' : undefined}
-                  title="{a.letter} · {a.name}{a.summary || a.goal ? `\n${a.summary || a.goal}` : ''}{a.playbook ? `\n${a.playbook.name}: ${a.playbook.steps.filter((s) => s.state === 'done').length} of ${a.playbook.steps.length} steps` : ''}{inView ? `\nAlt+${i + 1}` : ''}"
+                  title="{a.letter} · {a.name}{a.summary || a.goal ? `\n${a.summary || a.goal}` : ''}{a.playbook ? `\n${a.playbook.name}: ${a.playbook.steps.filter((s) => s.state === 'done').length} of ${a.playbook.steps.length} steps` : ''}{inView ? `\nAlt+${app.agents.indexOf(a) + 1}` : ''}"
                 >
                   <span class="dot-c" class:pulse={st === 'working'} aria-hidden="true"></span>
                   <span class="name ellipsis">{a.name}</span>
@@ -105,13 +146,16 @@
         {/if}
       </div>
     {/each}
+    {#if !shown.some((p) => p.agents.length) && !shown.some((p) => p.dir !== home) && !app.opening}
+      <p class="nothing">{app.mode === 'general' ? 'Nothing here yet. Ask something and it starts.' : `No ${app.info.one} open.`}</p>
+    {/if}
     {#if app.opening}
       <div class="folder opening" transition:slide={{ duration: 160 }}><span class="spin"></span><span class="ellipsis">{name(app.opening)}</span></div>
     {/if}
 
     {#if others.length}
       <button class="more-head" onclick={() => (othersOpen = !othersOpen)} aria-expanded={othersOpen}>
-        <Icon name={othersOpen ? 'chevron-down' : 'chevron-right'} size={12} /> Recent investigations
+        <Icon name={othersOpen ? 'chevron-down' : 'chevron-right'} size={12} /> Recent {app.info.many.toLowerCase()}
       </button>
       {#if othersOpen}
         <ul class="others" transition:slide={{ duration: 160 }}>
@@ -142,6 +186,102 @@
     padding: 10px 8px 8px;
     background: var(--nav-bg);
     border-right: 1px solid var(--line);
+  }
+  /* the active kind says its name; the others are their icons */
+  .modes {
+    display: flex;
+    gap: 2px;
+    margin-bottom: 8px;
+    padding: 2px;
+    border-radius: calc(var(--radius) + 2px);
+    background: var(--raised);
+  }
+  .modes button {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: 1 1 0;
+    height: 28px;
+    min-width: 0;
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--radius);
+    background: transparent;
+    color: var(--text-3);
+    font-size: var(--text-sm);
+    font-weight: 500;
+    transition: flex-grow var(--dur-3) var(--ease), background var(--dur-2) var(--ease), color var(--dur-2) var(--ease);
+  }
+  .modes button:hover {
+    color: var(--text);
+  }
+  .modes button.on {
+    flex-grow: 3.2;
+    background: var(--bg-4);
+    color: var(--text);
+  }
+  .mlabel {
+    display: grid;
+    grid-template-columns: 0fr;
+    transition: grid-template-columns var(--dur-3) var(--ease);
+  }
+  .mlabel span {
+    overflow: hidden;
+    white-space: nowrap;
+    padding-left: 0;
+    transition: padding var(--dur-3) var(--ease);
+  }
+  .on .mlabel {
+    grid-template-columns: 1fr;
+  }
+  .on .mlabel span {
+    padding-left: 7px;
+  }
+  .mdot {
+    position: absolute;
+    top: 5px;
+    right: calc(50% - 12px);
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--text-3);
+    box-shadow: 0 0 0 2px var(--raised);
+  }
+  .mdot.needs {
+    background: var(--needs);
+  }
+  .use {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 9px 8px 12px;
+    font-size: var(--text-sm);
+  }
+  .use .faint {
+    width: 100%;
+  }
+  .use button {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    padding: 0 8px;
+    border: 1px solid var(--line-2);
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-2);
+    font-size: var(--text-xs);
+  }
+  .use button:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+  .nothing {
+    margin: 4px 9px 10px;
+    color: var(--text-3);
+    font-size: var(--text-sm);
   }
   .search {
     display: flex;

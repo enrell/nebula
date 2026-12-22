@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { fade } from 'svelte/transition';
-  import { app, KEYS } from './lib/app.svelte';
+  import { MODE_INFO } from './lib/modes';
+  import { app } from './lib/app.svelte';
   import Nav from './components/shell/Nav.svelte';
   import Panel from './components/shell/Panel.svelte';
   import EnvRequest from './components/EnvRequest.svelte';
@@ -96,10 +97,16 @@
       app.panel.open = !app.panel.open;
       return;
     }
+    // the kinds of work, by the digit's place: Shift changes what the key types
+    if (mod && e.shiftKey && !e.altKey && /^Digit[1-4]$/.test(e.code)) {
+      e.preventDefault();
+      void app.setMode(MODE_INFO[Number(e.code.slice(5)) - 1].id);
+      return;
+    }
     if (!app.ws) return;
     if (mod && !e.shiftKey && !e.altKey && /^[1-5]$/.test(e.key)) {
       e.preventDefault();
-      const k = KEYS[Number(e.key) - 1];
+      const k = app.info.keys[Number(e.key) - 1];
       if (k === 'agents') app.view = 'agents';
       else app.toggleTool(k);
       return;

@@ -8,7 +8,7 @@
   import ModelPicker from './agents/ModelPicker.svelte';
   import { engineName } from '../lib/engine';
   import { ago } from '../lib/format';
-  import type { SessionRow } from '../lib/types';
+  import type { SessionRow, WorkMode } from '../lib/types';
   import Icon from '../components/Icon.svelte';
   import Dither from '../components/Dither.svelte';
   import { reducedMotion } from '../lib/look';
@@ -22,7 +22,7 @@
   let busy = $state(false);
   const name = (dir: string) => dir.split(/[\\/]/).filter(Boolean).pop() ?? dir;
   const machine = $derived(app.remote ?? 'Local');
-  const recent = $derived((app.settings?.recent ?? []).slice(0, 6));
+  const recent = $derived((app.settings?.recent ?? []).filter((d) => app.modeOf(d) === app.mode && d !== app.snap?.generalDir).slice(0, 6));
   // by the click's path as it began: what the click replaced still counts as inside
   const inside = (e: Event, cls: string) => e.composedPath().some((n) => n instanceof HTMLElement && n.classList.contains(cls));
 
@@ -33,10 +33,18 @@
     }
   });
 
+  $effect(() => {
+    if (app.pickFolder) {
+      app.pickFolder = false;
+      // after the click that asked for it, which would close the menu again
+      setTimeout(() => (menu = 'folder'));
+    }
+  });
+
   async function start() {
     const t = task.trim();
     if (!t || busy) return;
-    if (!app.ws) {
+    if (!app.ws && app.mode !== 'general') {
       menu = 'folder';
       app.toast('info', 'Choose the folder to work in first');
       return;
@@ -50,7 +58,7 @@
     menu = null;
     const { open } = await import('@tauri-apps/plugin-dialog');
     const dir = await open({ directory: true, title: 'Open a workspace' });
-    if (typeof dir === 'string') await app.openWorkspace(dir);
+    if (typeof dir === 'string') await app.openWorkspace(dir, app.mode);
   }
   // Appearance > Home background: an image of the examiner's own, kept in this window's storage
   const homeImage = $derived(app.look.home === 'image' ? storedImage() : null);
@@ -68,9 +76,9 @@
     });
     return () => (live = false);
   });
-  async function openDir(dir: string) {
+  async function openDir(dir: string, mode?: WorkMode) {
     menu = null;
-    await app.openWorkspace(dir);
+    await app.openWorkspace(dir, mode);
     area?.focus();
   }
 </script>
@@ -86,12 +94,12 @@
       <circle cx="12" cy="12" r="4.2" fill="currentColor" />
       <g class="orbit"><circle cx="19" cy="6.5" r="1.4" fill="var(--accent)" /></g>
     </svg>
-    <h1>What should we work on?</h1>
+    {#key app.mode}<h1 in:fly={{ y: 6, duration: 260, easing: cubicOut }}>{app.info.heading}</h1>{/key}
 
     <form class="box" onsubmit={(e) => (e.preventDefault(), start())}>
       <label class="visually-hidden" for="home-task">The task</label>
       <!-- svelte-ignore a11y_autofocus -->
-      <textarea id="home-task" bind:this={area} bind:value={task} rows="2" placeholder="Describe a task or ask a question" autofocus onkeydown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), start())}></textarea>
+      <textarea id="home-task" bind:this={area} bind:value={task} rows="2" placeholder={app.info.placeholder} autofocus onkeydown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), start())}></textarea>
       <div class="row">
         <button type="button" class="opt" title="With a name, goal, model and skills (Ctrl+Shift+N)" onclick={() => (app.newAgent = true)} disabled={!app.ws}><Icon name="plus" size={14} /></button>
         <span class="grow"></span>
@@ -120,7 +128,7 @@
           {/if}
         </div>
       {/if}
-      <div class="pick">
+      {#if app.mode !== 'general'}<div class="pick">
         <button class="pbtn" onclick={() => (menu = menu === 'folder' ? null : 'folder')} aria-expanded={menu === 'folder'} disabled={!!app.connecting}>
           <Icon name="folder" size={13} /> {app.connecting ? `Connecting to ${app.connecting}…` : (app.ws?.name ?? 'Choose a folder')} <Icon name="chevron-down" size={11} />
         </button>
@@ -135,11 +143,11 @@
             {#if inTauri() && !app.remote}
               <button onclick={pickLocal}><Icon name="search" size={13} /> Browse…</button>
             {:else}
-              <div class="browse"><FolderBrowser onopen={(d) => openDir(d)} /></div>
+              <div class="browse"><FolderBrowser onopen={(d) => openDir(d, app.mode)} /></div>
             {/if}
           </div>
         {/if}
-      </div>
+      </div>{/if}
     </div>
 
     {#if app.ws}

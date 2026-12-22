@@ -4,7 +4,8 @@
 import { api, inTauri, useRemote } from './api';
 import { notify, notifyWaiting, setTitle } from './attention';
 import { applyLook, lookOf, type Look } from './look';
-import type { Agent, Attachment, Change, Command, CoreEvent, DiffFile, Entry, Item, Settings, Snapshot, Sub, Workspace, Project } from './types';
+import { MODE_INFO, modeInfo, type ModeInfo } from './modes';
+import type { Agent, Attachment, Change, Command, CoreEvent, DiffFile, Entry, Item, Settings, Snapshot, Sub, Workspace, Project, WorkMode } from './types';
 
 /** what the middle of the window shows */
 export type View = 'agents' | 'automations' | 'codereview';
@@ -14,10 +15,10 @@ export type Tool = 'live' | 'subagents' | 'case' | 'requests' | 'tests' | 'revie
 
 export const TOOLS: { id: Tool; label: string; icon: string; key?: string; hint: string }[] = [
   { id: 'live', label: 'Live working', icon: 'activity', key: 'Ctrl \\', hint: 'what the agent tries, and its playbook' },
-  { id: 'case', label: 'Case', icon: 'database', key: 'Ctrl 2', hint: 'the source of truth the agents keep' },
-  { id: 'requests', label: 'Requests', icon: 'request', key: 'Ctrl 3', hint: 'the flow and every request recorded' },
-  { id: 'tests', label: 'Tests', icon: 'beaker', key: 'Ctrl 4', hint: 'hypotheses and measurements' },
-  { id: 'review', label: 'Review', icon: 'diff', key: 'Ctrl 5', hint: 'what the agents changed' },
+  { id: 'case', label: 'Case', icon: 'database', hint: 'the source of truth the agents keep' },
+  { id: 'requests', label: 'Requests', icon: 'request', hint: 'the flow and every request recorded' },
+  { id: 'tests', label: 'Tests', icon: 'beaker', hint: 'hypotheses and measurements' },
+  { id: 'review', label: 'Review', icon: 'diff', hint: 'what the agents changed' },
   { id: 'subagents', label: 'Subagents', icon: 'sparkle', hint: 'what the agent launched' },
   { id: 'files', label: 'Files', icon: 'file', key: 'Ctrl P', hint: "the workspace's files" },
   { id: 'terminal', label: 'Terminal', icon: 'terminal', key: 'Ctrl `', hint: 'a shell in the workspace' },
@@ -26,8 +27,13 @@ export const TOOLS: { id: Tool; label: string; icon: string; key?: string; hint:
   { id: 'prs', label: 'Pull requests', icon: 'diff', hint: "the repository's open pull and merge requests" },
 ];
 
-/** Ctrl+1..5: the agent, then the tools that were screens */
-export const KEYS: (Tool | 'agents')[] = ['agents', 'case', 'requests', 'tests', 'review'];
+
+export interface Panel {
+  open: boolean;
+  tabs: Tool[];
+  active: Tool | 'launcher';
+  expanded: boolean;
+}
 
 export interface Toast {
   id: number;
@@ -84,7 +90,75 @@ class AppState {
   /** hosts connected to before, most recent first (kept in this window's storage) */
   remoteHosts = $state<string[]>([]);
   /** the right panel: its tabs, the one in front ('launcher' for the Tools page), and whether it covers the middle */
-  panel = $state<{ open: boolean; tabs: Tool[]; active: Tool | 'launcher'; expanded: boolean }>({ open: true, tabs: ['live'], active: 'live', expanded: false });
+  private panels = $state(Object.fromEntries(MODE_INFO.map((m) => [m.id, { open: m.panel.open, tabs: [m.panel.tab], active: m.panel.tab, expanded: false }])) as unknown as Record<WorkMode, Panel>);
+
+  get panel(): Panel {
+    return this.panels[this.mode];
+  }
+
+  /** the kind of work the window is set to: the workspace in view's, else the one chosen last */
+  mode = $state<WorkMode>('investigation');
+  /** the workspace last in view in each mode */
+  private lastDir: Partial<Record<WorkMode, string>> = {};
+
+  get info(): ModeInfo {
+    return modeInfo(this.mode);
+  }
+
+  /** this mode's tools */
+  get tools() {
+    return TOOLS.filter((t) => this.info.tools.includes(t.id));
+  }
+
+  /** a tool's shortcut in this mode */
+  keyOf(t: Tool): string | undefined {
+    const i = this.info.keys.indexOf(t);
+    return TOOLS.find((x) => x.id === t)?.key ?? (i > 0 ? `Ctrl ${i + 1}` : undefined);
+  }
+
+  /** what a folder is for: open, remembered, or listed since before there were modes */
+  modeOf(dir: string): WorkMode | undefined {
+    const s = this.settings;
+    return this.projects.find((p) => p.dir === dir)?.mode ?? s?.folderModes?.[dir] ?? (s?.recent.includes(dir) ? 'investigation' : undefined);
+  }
+
+  private keepMode(m: WorkMode) {
+    this.mode = m;
+    localStorage.setItem('nebula.mode', m);
+  }
+
+  /** another kind of work: its last workspace comes into view, the others go on */
+  async setMode(m: WorkMode) {
+    this.settingsPage = false;
+    this.view = 'agents';
+    if (m === this.mode) return;
+    this.keepMode(m);
+    const there = this.projects.filter((p) => p.mode === m);
+    const dir = (there.find((p) => p.dir === this.lastDir[m]) ?? there[0])?.dir;
+    if (dir) await this.openWorkspace(dir);
+    else if (m === 'general') await this.openGeneral();
+    else {
+      const snap = await this.run<Snapshot>('workspace.leave');
+      if (snap && this.mode === m) this.applySnapshot(snap);
+    }
+  }
+
+  /** the workspace of the conversations that are about no folder */
+  async openGeneral() {
+    if (this.ws?.dir === this.snap?.generalDir) return;
+    this.loading = true;
+    const snap = await this.run<Snapshot>('workspace.general');
+    if (snap) this.applySnapshot(snap);
+    this.loading = false;
+  }
+
+  /** a folder is for something else from now on */
+  async useFor(dir: string, m: WorkMode) {
+    const snap = await this.run<Snapshot>('workspace.mode', { dir, mode: m });
+    if (!snap) return;
+    this.applySnapshot(snap);
+    this.toast('ok', `${dir.split(/[\\/]/).filter(Boolean).pop()} is now in ${modeInfo(m).label}`);
+  }
   /** the full-window settings page */
   settingsPage = $state(false);
   /** the New investigation dialog */
@@ -161,6 +235,8 @@ class AppState {
   termListeners = new Map<string, (data: string | null, exit: boolean) => void>();
   /** the start screen's task box takes the focus */
   focusHome = $state(false);
+  /** the start screen opens its list of folders */
+  pickFolder = $state(false);
   /** the agent whose message box takes the focus when it shows (a new agent: type its task) */
   focusComposer = $state<string | null>(null);
   /** a playbook to show in the right panel's preview (from the command palette), before it starts */
@@ -267,8 +343,15 @@ class AppState {
         this.toast('error', `Disconnected from ${e.payload.host}: ${e.payload.error}`, { label: 'Reconnect', run: () => void this.connectRemote(e.payload.host) });
       });
     }
+    const kept = localStorage.getItem('nebula.mode') as WorkMode | null;
+    if (kept && MODE_INFO.some((m) => m.id === kept)) this.mode = kept;
     await this.refresh();
     this.loading = false;
+    // the start of every day after the first: the mode it was left in
+    if (this.snap && !this.ws) {
+      if (!kept && !this.snap.settings.recent.length) this.mode = 'code';
+      if (this.mode === 'general') void this.openGeneral();
+    }
     setInterval(() => (this.connected = api().connected()), 1000);
   }
 
@@ -285,6 +368,7 @@ class AppState {
 
   private applySnapshot(snap: Snapshot) {
     const prev = this.snap?.workspace?.dir;
+    const was = this.snap?.workspace?.mode;
     this.snap = snap;
     this.applyTheme();
     const ws = snap.workspace;
@@ -292,6 +376,8 @@ class AppState {
       this.selected = null;
       return;
     }
+    if (prev !== ws.dir || was !== ws.mode) this.keepMode(ws.mode);
+    this.lastDir[ws.mode] = ws.dir;
     if (prev !== ws.dir) {
       this.diffs = {};
       this.sub = null;
@@ -612,14 +698,22 @@ class AppState {
   opening = $state<string | null>(null);
 
   /** a folder's workspace in view: at once when it is open already, else once its opencode started */
-  async openWorkspace(dir: string) {
+  async openWorkspace(dir: string, mode = this.modeOf(dir) ?? this.mode) {
+    const asked = this.mode;
     const open = this.projects.some((p) => p.dir === dir);
     if (!open) {
       this.loading = true;
       this.opening = dir;
     }
-    const snap = await this.run<Snapshot>('workspace.open', { dir });
-    if (snap) this.applySnapshot(snap);
+    const snap = await this.run<Snapshot>('workspace.open', { dir, mode });
+    if (snap) {
+      this.applySnapshot(snap);
+      // a folder chosen here that is for something else: say why the window changed
+      if (!open && asked === mode && this.ws && this.ws.mode !== asked) {
+        const at = this.ws;
+        this.toast('info', `${at.name} is in ${modeInfo(at.mode).label}`, { label: `Use it for ${modeInfo(asked).label}`, run: () => void this.useFor(at.dir, asked) });
+      }
+    }
     if (!open) {
       this.loading = false;
       this.opening = null;
@@ -734,10 +828,7 @@ class AppState {
   /** a new agent at once, with no dialog: every skill is there for it to load, the first message is its task, and its
    *  model names it. A template gives it a name and goal up front. */
   async quickAgent(preset?: { name: string; goal: string; skills?: string[] }, prompt?: string): Promise<boolean> {
-    if ((this.ws?.agents.length ?? 0) >= 8) {
-      this.toast('warn', '8 agents are open: archive one first');
-      return false;
-    }
+    if (!this.ws && this.mode === 'general') await this.openGeneral();
     const r = await this.run<{ session: string }>('agent.create', { ...(preset ? { name: preset.name, goal: preset.goal, skills: preset.skills ?? [] } : {}), ...(prompt ? { prompt } : {}) });
     if (!r) return false;
     if (!prompt) this.focusComposer = r.session;

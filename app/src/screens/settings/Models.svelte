@@ -1,7 +1,8 @@
 <script lang="ts">
   // Every model of both engines: what it takes and gives, what it costs, the ones to list first, the one new agents get
   import { app } from '../../lib/app.svelte';
-  import type { Model, Settings } from '../../lib/types';
+  import { MODE_INFO } from '../../lib/modes';
+  import type { Model, Settings, WorkMode } from '../../lib/types';
   import { modelGroups } from '../../lib/engine';
   import { price } from '../../lib/connect';
   import { tokens } from '../../lib/format';
@@ -18,6 +19,11 @@
     const want = s?.defaultModel || (d ? `${d.providerID}/${d.id}` : '');
     return all.find((m) => ref(m) === want) ?? null;
   });
+
+  // a mode's own model and effort ('' = the ones above)
+  const own = (m: WorkMode) => s?.modes?.[m]?.model ?? '';
+  const variantsOf = (m: WorkMode) => all.find((x) => ref(x) === own(m))?.variants ?? [];
+  const setMode = (m: WorkMode, model: string, variant = '') => save({ modes: { ...$state.snapshot(s!).modes, [m]: { model, variant } } });
 
   let q = $state('');
   let only = $state<'all' | 'favorites' | 'claude' | 'opencode'>('all');
@@ -69,6 +75,28 @@
   </div>
 </div>
 
+<h2>By kind of work</h2>
+<div class="rows">
+  {#each MODE_INFO as m (m.id)}
+    <div class="row">
+      <div class="rl"><div class="rn mname"><Icon name={m.icon} size={13} /> {m.label}</div></div>
+      <select aria-label="Model for {m.label}" value={own(m.id)} onchange={(e) => setMode(m.id, e.currentTarget.value)} disabled={!app.ws}>
+        <option value="">The default model</option>
+        {#if own(m.id) && !all.some((x) => ref(x) === own(m.id))}<option value={own(m.id)}>{own(m.id)}</option>{/if}
+        {#each modelGroups(all) as g (g.id)}
+          <optgroup label={g.name}>{#each g.models as x (ref(x))}<option value={ref(x)}>{x.name}{g.id === 'claude' ? '' : ` — ${x.providerID}`}</option>{/each}</optgroup>
+        {/each}
+      </select>
+      {#if variantsOf(m.id).length}
+        <select class="effort" aria-label="Effort for {m.label}" value={s?.modes?.[m.id]?.variant ?? ''} onchange={(e) => setMode(m.id, own(m.id), e.currentTarget.value)}>
+          <option value="">Its own effort</option>
+          {#each variantsOf(m.id) as v (v)}<option value={v}>{v}</option>{/each}
+        </select>
+      {/if}
+    </div>
+  {/each}
+</div>
+
 {#if app.ws}
   <div class="mbar">
     <label class="find"><Icon name="search" size={13} /><span class="visually-hidden">Search models</span><input bind:value={q} placeholder="Search {all.length} models" spellcheck="false" /></label>
@@ -105,6 +133,14 @@
 {/if}
 
 <style>
+  .mname {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .row .effort {
+    width: 130px;
+  }
   .mbar {
     display: flex;
     align-items: center;

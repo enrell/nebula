@@ -77,11 +77,11 @@
         <div class="lwrap">
           <h3>Tools</h3>
           <div class="grid">
-            {#each TOOLS as t (t.id)}
+            {#each app.tools as t (t.id)}
               <button class="card" onclick={() => app.openTool(t.id)} title={t.hint}>
                 <Icon name={t.icon} size={14} />
                 <span class="ellipsis">{t.label}</span>
-                {#if t.key}<span class="k">{t.key}</span>{/if}
+                {#if app.keyOf(t.id)}<span class="k">{app.keyOf(t.id)}</span>{/if}
               </button>
             {/each}
           </div>

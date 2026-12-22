@@ -265,7 +265,7 @@
                     <span class="ol" style="--oc: var(--agent-{o.color % 8})">{o.letter}</span><span class="ellipsis">{o.name}</span>{#if c.share.includes(o.session)}<Icon name="check" size={13} />{/if}
                   </button>
                 {/each}
-                <button role="menuitemcheckbox" aria-checked={c.catalog} onclick={() => (c.catalog = !c.catalog)}><Icon name="database" size={14} /> Case catalog {#if c.catalog}<Icon name="check" size={13} />{/if}</button>
+                {#if app.mode === 'investigation'}<button role="menuitemcheckbox" aria-checked={c.catalog} onclick={() => (c.catalog = !c.catalog)}><Icon name="database" size={14} /> Case catalog {#if c.catalog}<Icon name="check" size={13} />{/if}</button>{/if}
               </div>
             {/if}
           </div>

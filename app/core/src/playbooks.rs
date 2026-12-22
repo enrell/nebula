@@ -17,6 +17,8 @@ pub struct Playbook {
     pub steps: Vec<String>,
     /// builtin | user | workspace
     pub origin: String,
+    /// the modes it is for (none: every one)
+    pub modes: Vec<String>,
     /// it touches production (a deploy): the examiner confirms before it starts
     pub danger: bool,
 }
@@ -58,6 +60,7 @@ pub fn parse(id: &str, text: &str, origin: &str) -> Playbook {
         body: body.trim().to_string(),
         steps,
         origin: origin.to_string(),
+        modes: field("modes").map(|m| m.split([',', ' ']).map(str::trim).filter(|x| !x.is_empty()).map(str::to_string).collect()).unwrap_or_default(),
         danger: field("danger").is_some_and(|v| v == "true" || v == "yes"),
     }
 }
