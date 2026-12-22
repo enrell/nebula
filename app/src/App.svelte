@@ -3,6 +3,7 @@
   import { fade } from './lib/motion';
   import { MODE_INFO } from './lib/modes';
   import { app } from './lib/app.svelte';
+  import { keepShells, place } from './lib/shells';
   import Nav from './components/shell/Nav.svelte';
   import Panel from './components/shell/Panel.svelte';
   import EnvRequest from './components/EnvRequest.svelte';
@@ -21,18 +22,34 @@
   import Board from './screens/Board.svelte';
 
   $effect(() => app.syncTitle());
+  $effect(() => keepShells(app.projects.map((p) => place(p.dir))));
 
   onMount(() => {
     void app.start();
     const mq = matchMedia('(prefers-color-scheme: dark)');
     const onTheme = () => app.applyTheme();
     mq.addEventListener('change', onTheme);
-    return () => mq.removeEventListener('change', onTheme);
+    // as in this file's styles: under this the two do not fit
+    const small = matchMedia('(max-width: 820px)');
+    const onSmall = () => ((app.tight = small.matches), (app.panelOpen = small.matches ? false : app.panelOpen));
+    onSmall();
+    small.addEventListener('change', onSmall);
+    return () => (mq.removeEventListener('change', onTheme), small.removeEventListener('change', onSmall));
   });
 
   function typing(t: EventTarget | null) {
     const el = t as HTMLElement | null;
     return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
+  }
+
+  // text cut short by its place says itself whole under the pointer, unless something around it already does
+  function whole(e: PointerEvent) {
+    const el = (e.target as Element | null)?.closest?.<HTMLElement>('.ellipsis');
+    if (!el || (el.title && !('whole' in el.dataset))) return;
+    const text = el.scrollWidth > el.clientWidth + 1 && !el.parentElement?.closest('[title]:not([title=""])') ? (el.textContent ?? '').replace(/\s+/g, ' ').trim() : '';
+    if (text === el.title) return;
+    if (text) (el.title = text), (el.dataset.whole = '');
+    else el.removeAttribute('title'), delete el.dataset.whole;
   }
 
   function keys(e: KeyboardEvent) {
@@ -96,7 +113,7 @@
     }
     if (mod && e.key === '\\') {
       e.preventDefault();
-      app.panel.open = !app.panel.open;
+      app.panelOpen = !app.panelOpen;
       return;
     }
     // the kinds of work, by the digit's place: Shift changes what the key types
@@ -134,9 +151,9 @@
 </script>
 
 <!-- capture: the window's shortcuts work in the terminal too, as in an editor -->
-<svelte:window onkeydowncapture={keys} />
+<svelte:window onkeydowncapture={keys} onpointerover={whole} />
 
-<div class="shell" class:with-panel={!!app.ws && !!app.agent && app.panel.open && app.view === 'agents'} class:expanded={app.panel.expanded}>
+<div class="shell" class:with-panel={!!app.ws && !!app.agent && app.panelOpen && app.view === 'agents'} class:expanded={app.panel.expanded} inert={app.settingsPage}>
   <Nav />
   <main class="stage">
     {#if app.loading && !app.snap}
@@ -156,7 +173,7 @@
       <div class="view" in:fade={{ duration: 140 }}><Agents /></div>
     {/if}
   </main>
-  {#if app.ws && app.agent && app.panel.open && app.view === 'agents'}<Panel />{/if}
+  {#if app.ws && app.agent && app.panelOpen && app.view === 'agents'}<Panel />{/if}
 </div>
 
 <CommandPalette />
@@ -176,7 +193,21 @@
     height: 100%;
   }
   .shell.with-panel {
-    grid-template-columns: var(--nav) minmax(420px, 1fr) minmax(360px, var(--panel));
+    grid-template-columns: var(--nav) minmax(420px, 1fr) minmax(340px, var(--panel));
+  }
+  /* zoomed in, or a small window: the two share what there is; smaller still, one at a time */
+  @media (max-width: 1010px) {
+    .shell.with-panel {
+      grid-template-columns: var(--nav) minmax(0, 1fr) minmax(0, 0.9fr);
+    }
+  }
+  @media (max-width: 820px) {
+    .shell.with-panel {
+      grid-template-columns: var(--nav) 0 minmax(0, 1fr);
+    }
+    .shell.with-panel .stage {
+      visibility: hidden;
+    }
   }
   /* a tool that takes the whole window: the agent steps aside */
   .shell.with-panel.expanded {

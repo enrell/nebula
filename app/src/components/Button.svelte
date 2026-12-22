@@ -11,6 +11,7 @@
     label,
     onclick,
     type = 'button',
+    form,
     children,
     title,
     tone,
@@ -23,13 +24,15 @@
     label?: string;
     onclick?: (e: MouseEvent) => void;
     type?: 'button' | 'submit';
+    /** the form a submit button outside it sends */
+    form?: string;
     children?: Snippet;
     title?: string;
     tone?: string;
   } = $props();
 </script>
 
-<button class="btn {variant} {size}" {type} {disabled} {onclick} aria-label={label} title={title ?? label} style={tone ? `--tone: ${tone}` : ''}>
+<button class="btn {variant} {size}" {type} {form} {disabled} {onclick} aria-label={label} title={title ?? label} style={tone ? `--tone: ${tone}` : ''}>
   {#if icon}<Icon name={icon} size={size === 'sm' ? 14 : 15} />{/if}
   {#if children}<span class="text">{@render children()}</span>{/if}
   {#if kbd}<kbd>{kbd}</kbd>{/if}
@@ -72,13 +75,12 @@
     color: var(--cta-text);
   }
   .cta:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--cta) 88%, white);
+    background: color-mix(in srgb, var(--cta) 88%, var(--lift));
   }
   .cta kbd {
     background: transparent;
     color: inherit;
-    opacity: 0.65;
-    border-color: currentColor;
+    border-color: color-mix(in srgb, currentColor 45%, transparent);
   }
   .quiet {
     background: var(--bg);
@@ -113,8 +115,7 @@
   .primary kbd {
     background: transparent;
     color: inherit;
-    opacity: 0.6;
-    border-color: currentColor;
+    border-color: color-mix(in srgb, currentColor 45%, transparent);
   }
   .text {
     display: inline-flex;

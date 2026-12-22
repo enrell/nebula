@@ -1,7 +1,7 @@
 <script lang="ts">
   // The start: what should the agents work on. A task typed here opens an agent with it as its first message, in the
   // workspace picked below (this machine or one reached over SSH, and a folder there).
-  import { fly } from '../lib/motion';
+  import { fade, fly } from '../lib/motion';
   import { cubicOut } from 'svelte/easing';
   import { app } from '../lib/app.svelte';
   import { inTauri } from '../lib/api';
@@ -74,11 +74,11 @@
   const homeImage = $derived(app.look.home === 'image' ? storedImage() : null);
 
   // the folder's sessions that are not agents here: one click carries on with it
-  let resumable = $state<SessionRow[]>([]);
+  let resumable = $state<SessionRow[] | null>(null);
   $effect(() => {
     const dir = app.ws?.dir;
     void app.agents.length;
-    resumable = [];
+    resumable = null;
     if (!dir) return;
     let live = true;
     app.run<SessionRow[]>('sessions.browse', { all: false }).then((r) => {
@@ -86,6 +86,19 @@
     });
     return () => (live = false);
   });
+  // a menu under its button never goes past the window's end: it opens upwards where there is more room, and scrolls
+  function fit(el: HTMLElement) {
+    const size = () => {
+      const at = el.parentElement!.getBoundingClientRect();
+      const [over, under] = [at.top - 20, window.innerHeight - at.bottom - 20];
+      const up = under < 320 && over > under;
+      el.classList.toggle('up', up);
+      el.style.maxHeight = `${Math.max(160, up ? over : under)}px`;
+    };
+    size();
+    window.addEventListener('resize', size);
+    return { destroy: () => window.removeEventListener('resize', size) };
+  }
   async function openDir(dir: string, mode?: WorkMode) {
     menu = null;
     await app.openWorkspace(dir, mode);
@@ -136,7 +149,7 @@
             <Icon name="display" size={13} /> {machine} <Icon name="chevron-down" size={11} />
           </button>
           {#if menu === 'machine'}
-            <div class="pop" transition:fly={{ y: -4, duration: 120 }}>
+            <div class="pop scroll" use:fit transition:fly={{ y: -4, duration: 120 }}>
               <button class:on={!app.remote} onclick={() => ((menu = null), app.remote && app.disconnectRemote())}><Icon name="display" size={13} /> Local <span class="faint">this machine</span></button>
               {#each app.remoteHosts as h (h)}
                 <button class:on={app.remote === h} onclick={() => ((menu = null), app.remote !== h && app.connectRemote(h))}><Icon name="terminal" size={13} /> {h} <span class="faint">over SSH</span></button>
@@ -154,7 +167,7 @@
           <Icon name="folder" size={13} /> {app.connecting ? `Connecting to ${app.connecting}…` : (app.ws?.name ?? 'Choose a folder')} <Icon name="chevron-down" size={11} />
         </button>
         {#if menu === 'folder'}
-          <div class="pop wide" transition:fly={{ y: -4, duration: 120 }}>
+          <div class="pop wide scroll" use:fit transition:fly={{ y: -4, duration: 120 }}>
             {#if recent.length}
               {#each recent as dir (dir)}
                 <button class:on={dir === app.ws?.dir} onclick={() => openDir(dir)} title={dir}><Icon name="folder" size={13} /> {name(dir)} <span class="faint ellipsis">{dir}</span></button>
@@ -172,7 +185,8 @@
     </div>
 
     {#if app.ws}
-      <section class="resume" aria-label="Resume a session">
+      {#if resumable?.length}
+      <section class="resume" aria-label="Resume a session" in:fade={{ duration: 200 }}>
         <div class="rhead"><span>Resume a session</span><button class="link" onclick={() => (app.resumeOpen = true)}>All sessions…</button></div>
         {#each resumable as r (r.id)}
           <button class="rrow" onclick={() => app.resume(r.id)} title="Carry on with it as an agent">
@@ -181,10 +195,11 @@
             <span class="faint eng">{engineName(r.engine)}</span>
             <span class="faint when">{r.updated ? ago(r.updated) : ''}</span>
           </button>
-        {:else}
-          <p class="faint none">No other session in this folder.</p>
         {/each}
       </section>
+      {:else if resumable && app.mode !== 'general'}
+        <button class="link quiet" onclick={() => (app.resumeOpen = true)}>Resume a session of another folder…</button>
+      {/if}
     {/if}
   </div>
 </div>
@@ -227,7 +242,7 @@
     padding: 0 12px;
     border: 1px solid var(--line-2);
     border-radius: var(--radius);
-    background: transparent;
+    background: var(--ground);
     color: var(--text-2);
     font-size: var(--text-sm);
     transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease);
@@ -346,6 +361,11 @@
     align-self: stretch;
     margin-top: 36px;
   }
+  .quiet {
+    height: 26px;
+    margin-top: 20px;
+    color: var(--text-3);
+  }
   .rhead {
     display: flex;
     align-items: center;
@@ -391,10 +411,6 @@
     font-size: var(--text-xs);
     white-space: nowrap;
   }
-  .none {
-    margin: 4px 8px;
-    font-size: var(--text-sm);
-  }
   .pickers {
     align-self: flex-start;
     display: flex;
@@ -430,8 +446,24 @@
     background: var(--bg-2);
     box-shadow: var(--shadow-pop);
   }
+  .pop:global(.up) {
+    top: auto;
+    bottom: 30px;
+  }
+  /* what is low in the window takes from the list of folders, not from the button under it */
   .pop.wide {
+    display: flex;
+    flex-direction: column;
     width: 460px;
+  }
+  .pop.wide > * {
+    flex: none;
+  }
+  .pop.wide > .browse {
+    flex: 0 1 auto;
+    min-height: 262px;
+    display: flex;
+    flex-direction: column;
   }
   .pop > button {
     width: 100%;
@@ -485,7 +517,10 @@
     border-radius: var(--radius-sm);
     background: var(--bg);
   }
-  .browse {
-    padding: 4px;
+  /* the menu is its frame */
+  .browse :global(.browser) {
+    min-height: 0;
+    background: none;
+    box-shadow: none;
   }
 </style>

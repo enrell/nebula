@@ -125,7 +125,7 @@
       <form onsubmit={(e) => (e.preventDefault(), sendCode())}>
         <label for="c-code">Code <span class="faint">or the address the browser ended at</span></label>
         <input id="c-code" class="mono" bind:value={code} autocomplete="off" spellcheck="false" />
-        <div class="end"><Button variant="cta" type="submit" disabled={!code.trim() || busy}>Continue</Button></div>
+        <div class="end"><Button variant="primary" type="submit" disabled={!code.trim() || busy}>Continue</Button></div>
       </form>
     {:else}
       <p class="wait faint"><span class="spin" aria-hidden="true"></span> Waiting for the sign-in…</p>
@@ -151,12 +151,12 @@
         {/if}
         {#if f.description}<span class="help faint">{f.description}</span>{/if}
       {/each}
-      <p class="faint note">
+      <p class="faint kept">
         {#if m.type === 'oauth'}It opens the provider's page in your browser. opencode keeps the sign-in.
         {:else}opencode keeps it, for every program that uses this opencode.{/if}
         {#if env.length && m.type === 'key'} It also reads <span class="mono">{env[0]}</span> from the environment.{/if}
       </p>
-      <div class="end"><Button variant="cta" type="submit" disabled={!ready || busy}>{m.type === 'oauth' ? 'Sign in' : 'Connect'}</Button></div>
+      <div class="end"><Button variant="primary" type="submit" disabled={!ready || busy}>{m.type === 'oauth' ? 'Sign in' : 'Connect'}</Button></div>
     </form>
   {:else if env.length}
     <p class="lead">It takes its key from the environment: set <span class="mono">{env.join(' or ')}</span> in Settings, Variables, and open the workspace again.</p>
@@ -176,8 +176,10 @@
     margin-top: 8px;
     font-weight: 500;
   }
-  input,
   select {
+    height: 32px;
+  }
+  input {
     height: 32px;
     padding: 0 10px;
     border: 1px solid var(--line-2);
@@ -199,12 +201,12 @@
     white-space: pre-wrap;
   }
   .help,
-  .note {
+  .kept {
     font-size: var(--text-sm);
     line-height: 1.5;
   }
-  .note {
-    margin: 10px 0 0;
+  .kept {
+    margin: 8px 0 4px;
   }
   .methods {
     display: flex;

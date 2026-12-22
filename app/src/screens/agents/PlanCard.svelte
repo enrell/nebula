@@ -9,7 +9,7 @@
   import Icon from '../../components/Icon.svelte';
 
   let { agent, permission }: { agent: Agent; permission: Permission } = $props();
-  let changes = $state('');
+  const changes = $derived(app.drafts[permission.id] ?? '');
   let busy = $state(false);
 
   async function reply(ok: boolean) {
@@ -23,7 +23,7 @@
   <div class="head"><Icon name="note" size={14} /> <span><strong>{agent.name}</strong> has a plan</span></div>
   <div class="text scroll selectable">{@html markdown(permission.plan || 'The plan is in its last message.')}</div>
   <form class="foot" onsubmit={(e) => (e.preventDefault(), reply(!changes.trim()))}>
-    <input bind:value={changes} placeholder="What to change, if anything" aria-label="What to change in the plan" disabled={busy} />
+    <input bind:value={() => changes, (v) => (app.drafts[permission.id] = v)} placeholder="What to change, if anything" aria-label="What to change in the plan" disabled={busy} />
     {#if changes.trim()}<Button size="sm" variant="primary" type="submit" disabled={busy}>Ask for changes</Button>
     {:else}
       <Button size="sm" variant="ghost" disabled={busy} onclick={() => reply(false)}>Not this</Button>
@@ -35,7 +35,7 @@
 <style>
   .plan {
     max-width: 768px;
-    width: calc(100% - 48px);
+    width: calc(100% - 24px);
     margin: 0 auto 8px;
     border-radius: var(--radius-lg);
     background: var(--bg-2);

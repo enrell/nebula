@@ -130,7 +130,7 @@
   }
   .cols {
     display: grid;
-    grid-template-columns: minmax(360px, 1fr) minmax(420px, 1.4fr);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
     gap: 18px;
     padding: 0 28px;
     align-items: start;
@@ -163,7 +163,7 @@
   .h.s-rejected .htext > span:first-child {
     color: var(--text-3);
     text-decoration: line-through;
-    text-decoration-color: var(--line-3);
+    text-decoration-color: var(--text-3);
   }
   .htext {
     flex: 1;
@@ -183,23 +183,13 @@
     font-size: var(--text-xs);
   }
   .seg {
-    display: flex;
     flex: none;
-    padding: 2px;
-    border-radius: var(--radius);
     background: var(--bg-1);
   }
   .seg button {
-    height: 22px;
+    height: 24px;
     padding: 0 8px;
-    border: 0;
-    border-radius: 5px;
-    background: transparent;
-    color: var(--text-3);
-    font-size: 11.5px;
-  }
-  .seg button:hover {
-    color: var(--text);
+    text-transform: capitalize;
   }
   .seg button.on.st-open {
     background: var(--needs-bg);
@@ -222,7 +212,7 @@
     font-size: 10.5px;
     font-weight: 600;
     padding: 0 6px;
-    border-radius: 5px;
+    border-radius: var(--radius);
     line-height: 17px;
     color: var(--text-2);
     background: var(--bg-4);
@@ -266,9 +256,22 @@
     line-height: 1.55;
     font-size: var(--text-sm);
   }
-  @media (max-width: 1100px) {
+  @container tool (max-width: 960px) {
     .cols {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  @container tool (max-width: 760px) {
+    .top {
+      display: none;
+    }
+    .cols {
+      padding: 14px 12px 0;
+    }
+  }
+  @container tool (max-width: 520px) {
+    .h {
+      flex-direction: column;
     }
   }
 </style>

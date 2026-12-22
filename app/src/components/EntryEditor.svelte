@@ -62,7 +62,7 @@
 </script>
 
 <Dialog bind:open title={entry ? `${entry.kind} · ${entry.key}` : 'New catalog entry'} width={560}>
-  <form class="form" onsubmit={(e) => (e.preventDefault(), save())}>
+  <form id="ee-form" class="form" onsubmit={(e) => (e.preventDefault(), save())}>
     <div class="row">
       <div class="field">
         <label for="ee-kind">Kind</label>
@@ -81,13 +81,13 @@
       <textarea id="ee-fields" class="mono" rows="8" bind:value={fields} placeholder="method = POST&#10;path = /auth/refresh&#10;requires = x-device-sig"></textarea>
     </div>
     {#if error}<p class="err">{error}</p>{/if}
-    <div class="actions">
-      {#if entry}<Button variant="danger" icon="trash" onclick={remove}>Delete</Button>{/if}
-      <span class="grow"></span>
-      <Button variant="ghost" onclick={() => (open = false)}>Cancel</Button>
-      <Button variant="primary" type="submit">Save</Button>
-    </div>
   </form>
+  {#snippet footer()}
+    {#if entry}<Button variant="danger" icon="trash" onclick={remove}>Delete</Button>{/if}
+    <span class="grow"></span>
+    <Button variant="ghost" onclick={() => (open = false)}>Cancel</Button>
+    <Button variant="primary" type="submit" form="ee-form">Save</Button>
+  {/snippet}
 </Dialog>
 
 <style>
@@ -96,8 +96,7 @@
     flex-direction: column;
     gap: 12px;
   }
-  .row,
-  .actions {
+  .row {
     display: flex;
     gap: 10px;
     align-items: flex-end;
@@ -114,19 +113,20 @@
     font-size: var(--text-sm);
     color: var(--text-2);
   }
+  select {
+    height: 34px;
+  }
   input,
-  select,
   textarea {
     padding: 7px 10px;
     border: 1px solid var(--line-2);
     border-radius: var(--radius);
-    background: var(--bg-2);
+    background: var(--bg);
     outline: none;
     resize: vertical;
   }
   input:focus,
-  textarea:focus,
-  select:focus {
+  textarea:focus {
     border-color: var(--accent);
   }
   .help {

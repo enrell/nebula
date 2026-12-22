@@ -26,7 +26,7 @@
         prompt = '';
         skills = p?.skills ?? [];
         skillQuery = '';
-        model = app.settings?.defaultModel ?? '';
+        model = app.settings?.modes?.[app.mode]?.model || app.settings?.defaultModel || '';
         app.newAgentPreset = null;
       });
   });
@@ -104,15 +104,20 @@
       <label for="na-prompt">First message <span class="faint">optional</span></label>
       <textarea id="na-prompt" bind:value={prompt} rows="3" placeholder="Start by capturing the login flow through the proxy"></textarea>
     </div>
-    <div class="actions">
-      <span class="faint">The agent is {model.startsWith('claude/') ? 'a Claude Code' : 'an opencode'} session in {app.ws?.name}.</span>
-      <Button variant="ghost" onclick={() => (app.newAgent = false)}>Cancel</Button>
-      <Button variant="primary" type="submit" kbd="Ctrl ⏎" disabled={busy}>{busy ? 'Creating…' : 'Create agent'}</Button>
-    </div>
   </form>
+  {#snippet footer()}
+    <span class="where faint ellipsis">{model.startsWith('claude/') ? 'A Claude Code' : 'An opencode'} session in {app.ws?.name}</span>
+    <Button variant="ghost" onclick={() => (app.newAgent = false)}>Cancel</Button>
+    <Button variant="primary" kbd="Ctrl ⏎" disabled={busy} onclick={create}>{busy ? 'Creating…' : 'Create agent'}</Button>
+  {/snippet}
 </Dialog>
 
 <style>
+  .where {
+    flex: 1;
+    align-self: center;
+    font-size: var(--text-sm);
+  }
   .skill-filter {
     width: 100%;
     margin-bottom: 8px;
@@ -153,27 +158,22 @@
     padding: 0;
   }
   input:not([type='checkbox']),
-  textarea,
-  select {
+  textarea {
     width: 100%;
     padding: 7px 10px;
-    border: 1px solid transparent;
+    border: 1px solid var(--line-2);
     border-radius: var(--radius);
-    background: var(--raised);
+    background: var(--bg);
     outline: none;
     resize: none;
     line-height: 1.45;
   }
   select {
-    appearance: none;
-    padding-right: 30px;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23868b96' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M6 9.5l6 6 6-6'/%3E%3C/svg%3E");
-    background-repeat: no-repeat;
-    background-position: right 10px center;
+    width: 100%;
+    height: 34px;
   }
   input:focus,
-  textarea:focus,
-  select:focus {
+  textarea:focus {
     border-color: var(--accent);
   }
   .skills {
@@ -187,7 +187,7 @@
     gap: 5px;
     height: 26px;
     padding: 0 11px;
-    border-radius: 13px;
+    border-radius: var(--radius);
     font-weight: 500;
     color: var(--text-2);
     background: var(--raised);
@@ -204,15 +204,5 @@
   }
   .skill:focus-within {
     box-shadow: var(--focus);
-  }
-  .actions {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding-top: 4px;
-  }
-  .actions .faint {
-    flex: 1;
-    font-size: var(--text-sm);
   }
 </style>

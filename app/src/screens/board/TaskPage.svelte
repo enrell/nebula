@@ -5,6 +5,7 @@
   import { fade, fly, slide } from '../../lib/motion';
   import { cubicOut } from 'svelte/easing';
   import { app } from '../../lib/app.svelte';
+  import { elsewhere } from '../../lib/keys';
   import { active, agentAt, KINDS, kindOf, stageWord } from '../../lib/board';
   import { ago, duration } from '../../lib/format';
   import type { DiffFile, Role, Task } from '../../lib/types';
@@ -69,8 +70,15 @@
   // ---- a check's whole output
   let openRun = $state('');
   let output = $state('');
+  // what is open is one run of it: when it runs again, that text is no longer what it says
+  let openAt = '';
+  const stamp = (name: string) => JSON.stringify(task.runs.filter((r) => r.name === name).map((r) => [r.state, r.ms]));
+  $effect(() => {
+    if (openRun && stamp(openRun) !== openAt) openRun = '';
+  });
   async function showRun(name: string, short: string) {
     if (openRun === name) return void (openRun = '');
+    openAt = stamp(name);
     openRun = name;
     output = short;
     const r = await app.run<{ text: string }>('board.output', { number: n, name });
@@ -78,10 +86,15 @@
   }
 
   // ---- the person's word
-  let changes = $state('');
+  const draftKey = $derived(`task ${app.ws?.dir} ${n}`);
+  const changes = $derived(app.drafts[draftKey] ?? '');
+  const write = (v: string) => (app.drafts[draftKey] = v);
   let box: HTMLTextAreaElement | undefined = $state();
   let busy = $state(false);
+  // these run the project's commands: nebula refuses them until the person has looked at the checks
+  const RUNS = ['board.start', 'board.resume', 'board.changes', 'board.update'];
   async function act(method: string, params: Record<string, unknown> = {}) {
+    if (RUNS.includes(method) && !app.ws?.board.config.confirmed) return onsetup(), false;
     busy = true;
     const ok = await app.done(method, { number: n, ...params });
     busy = false;
@@ -89,10 +102,10 @@
   }
   async function ask() {
     if (busy || (!changes.trim() && task.stage !== 'blocked')) return;
-    if (await act('board.changes', { text: changes.trim() })) changes = '';
+    if (await act('board.changes', { text: changes.trim() })) write('');
   }
   async function quote(hunk: string) {
-    changes = `${changes ? `${changes.trimEnd()}\n\n` : ''}${file}:\n\`\`\`diff\n${hunk}\n\`\`\`\n`;
+    write(`${changes ? `${changes.trimEnd()}\n\n` : ''}${file}:\n\`\`\`diff\n${hunk}\n\`\`\`\n`);
     await tick();
     box?.focus();
     if (box) box.scrollTop = box.scrollHeight;
@@ -135,9 +148,19 @@
     const m = app.ws?.models.find((x) => `${x.providerID}/${x.id}` === r?.model);
     return r?.model ? `${m?.name ?? r.model}${r.variant ? `, ${r.variant}` : ''}` : 'The default model';
   };
+  // the latest first; the same thing over and over is one line
+  const happened = $derived.by(() => {
+    const out: (Task['history'][number] & { times: number })[] = [];
+    for (const h of [...task.history].reverse()) {
+      const last = out[out.length - 1];
+      if (last && last.kind === h.kind && last.text === h.text) last.times++;
+      else out.push({ ...h, times: 1 });
+    }
+    return out;
+  });
   const HARD = { must: 'Must fix', should: 'Should fix', nit: 'Detail' };
   function key(e: KeyboardEvent) {
-    if (e.key === 'Escape' && !e.defaultPrevented && !app.palette && !finishing && !discarding && !(e.target as HTMLElement).closest?.('input, textarea, select')) app.boardTask = null;
+    if (e.key === 'Escape' && !elsewhere(e)) app.boardTask = null;
   }
 </script>
 
@@ -325,8 +348,8 @@
           <section>
             <h2>History</h2>
             <ol class="history">
-              {#each [...task.history].reverse() as h, i (task.history.length - i)}
-                <li class:person={h.kind === 'person'}><span class="selectable">{h.text}</span><time class="faint" title={new Date(h.time).toLocaleString()}>{ago(h.time, now)}</time></li>
+              {#each happened as h, i (happened.length - i)}
+                <li class:person={h.kind === 'person'}><span class="selectable">{h.text}{#if h.times > 1}<span class="faint">, {h.times} times</span>{/if}</span><time class="faint" title={new Date(h.time).toLocaleString()}>{ago(h.time, now)}</time></li>
               {/each}
             </ol>
           </section>
@@ -343,7 +366,7 @@
       <form onsubmit={(e) => (e.preventDefault(), ask())}>
         <textarea
           bind:this={box}
-          bind:value={changes}
+          bind:value={() => changes, write}
           rows="1"
           placeholder={task.stage === 'blocked' ? 'What should it do differently? Empty tries again.' : 'What should change?'}
           aria-label="What should change"
@@ -389,6 +412,7 @@
     max-height: 124px;
   }
   .page {
+    container: task / inline-size;
     display: flex;
     flex-direction: column;
     height: 100%;
@@ -420,7 +444,7 @@
     color: var(--text);
   }
   .slash {
-    color: var(--line-3);
+    color: var(--text-3);
   }
   h1 {
     margin: 0;
@@ -770,7 +794,7 @@
     color: var(--text-3);
   }
   .aname {
-    flex: 0 0 74px;
+    flex: 0 0 104px;
   }
   .agent :global(svg) {
     color: var(--text-3);
@@ -850,5 +874,35 @@
   .dtext {
     margin: 0 0 14px;
     color: var(--text-2);
+  }
+  /* no room for two columns: what was done, then its checks and history */
+  @container task (max-width: 640px) {
+    .body {
+      grid-template-columns: minmax(0, 1fr);
+      align-content: start;
+    }
+    .words {
+      padding-bottom: 8px;
+    }
+    aside {
+      padding: 16px 24px 32px;
+    }
+    .diffs {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, 1fr);
+    }
+    .files {
+      max-height: 34vh;
+      border-right: 0;
+      border-bottom: 1px solid var(--line);
+      overflow-y: auto;
+    }
+    footer form {
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+    footer textarea {
+      flex-basis: 100%;
+    }
   }
 </style>

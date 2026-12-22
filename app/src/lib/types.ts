@@ -74,6 +74,8 @@ export interface Claude {
   status: 'off' | 'starting' | 'ready' | 'signed-out' | 'failed';
   error?: string | null;
   plan?: string | null;
+  /** its version is not of the kind nebula was made for */
+  note?: string | null;
   limits?: ({ rateLimitType?: string; unifiedWindows?: Record<string, Limit> } & Limit) | null;
 }
 

@@ -8,6 +8,7 @@
   import { reducedMotion } from '../../lib/look';
   import Button from '../Button.svelte';
   import Icon from '../Icon.svelte';
+  import Sound from './Sound.svelte';
 
   const v = $derived(app.viewing);
   const file = $derived(v?.files[v.index]);
@@ -56,12 +57,14 @@
     if (!v || v.files.length < 2) return;
     app.viewing = { ...v, index: (v.index + d + v.files.length) % v.files.length };
   }
+  // the arrows move inside a player that has the focus
+  const seeks = (t: EventTarget | null) => t instanceof HTMLMediaElement || t instanceof HTMLInputElement;
   function key(e: KeyboardEvent) {
-    if (e.key === 'Escape') app.viewing = null;
-    else if (e.key === 'ArrowLeft' && !(e.target instanceof HTMLMediaElement)) go(-1);
-    else if (e.key === 'ArrowRight' && !(e.target instanceof HTMLMediaElement)) go(1);
+    if (e.key === 'Escape') (e.preventDefault(), (app.viewing = null));
+    else if (e.key === 'ArrowLeft' && !seeks(e.target)) go(-1);
+    else if (e.key === 'ArrowRight' && !seeks(e.target)) go(1);
     else if (e.key === 'Tab' && box) {
-      const f = [...box.querySelectorAll<HTMLElement>('button, video, audio')];
+      const f = [...box.querySelectorAll<HTMLElement>('button, video, input')];
       const at = f.indexOf(document.activeElement as HTMLElement);
       e.preventDefault();
       f[(at + (e.shiftKey ? -1 : 1) + f.length) % f.length]?.focus();
@@ -104,7 +107,7 @@
             <!-- svelte-ignore a11y_media_has_caption -->
             <video src={url} controls autoplay loop onerror={() => (error = 'This video cannot be played here. Copy its path to open it with another program.')}></video>
           {:else if file.kind === 'audio'}
-            <audio src={url} controls autoplay></audio>
+            <div class="sound"><Sound src={url} name={file.rel} autoplay /></div>
           {:else}
             <canvas bind:this={canvas} aria-label="3D model: drag to turn it, scroll to come closer"></canvas>
           {/if}
@@ -193,6 +196,10 @@
   }
   canvas:active {
     cursor: grabbing;
+  }
+  .sound {
+    display: flex;
+    width: min(520px, 100%);
   }
   .bar {
     width: 180px;

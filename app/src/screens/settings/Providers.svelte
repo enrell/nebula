@@ -81,12 +81,12 @@
         </span>
       </div>
     {:else}
-      <div class="tr faint small">None yet.</div>
+      <div class="tr faint small">None yet. Pick one below, or add your own.</div>
     {/each}
   </div>
 
   <h2>Add one</h2>
-  <label class="find"><Icon name="search" size={13} /><span class="visually-hidden">Search providers</span><input bind:value={q} placeholder="Search {total} providers" spellcheck="false" /></label>
+  <label class="finder"><Icon name="search" size={13} /><span class="visually-hidden">Search providers</span><input bind:value={q} placeholder="Search {total} providers" spellcheck="false" /></label>
   <div class="grid">
     {#each off as p (p.id)}
       <button class="card" onclick={() => (target = p)}>
@@ -96,7 +96,7 @@
     {/each}
     <button class="card own" onclick={() => (custom = true)}>
       <span class="tname"><Icon name="plus" size={13} /> Your own</span>
-      <span class="faint small ellipsis">A server with an OpenAI or Anthropic API</span>
+      <span class="faint small ellipsis">Any OpenAI or Anthropic API</span>
     </button>
   </div>
   {#if !q && total > off.length}<p class="faint small">Search to see the other {total - off.length}.</p>{/if}
@@ -114,27 +114,9 @@
     display: flex;
     gap: 6px;
   }
-  .find {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    height: 34px;
+  .finder {
+    height: 32px;
     margin-bottom: 10px;
-    padding: 0 10px;
-    border-radius: var(--radius);
-    background: var(--raised);
-    color: var(--text-3);
-  }
-  .find input {
-    flex: 1;
-    min-width: 0;
-    border: 0;
-    outline: none;
-    background: transparent;
-    color: var(--text);
-  }
-  .find input:focus-visible {
-    box-shadow: none;
   }
   .grid {
     display: grid;
@@ -162,7 +144,7 @@
   }
   .skel {
     height: 12px;
-    border-radius: 3px;
+    border-radius: var(--radius);
     background: var(--bg-4);
     animation: pulse 1.2s ease-in-out infinite alternate;
   }

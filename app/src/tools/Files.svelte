@@ -4,6 +4,7 @@
   // agent's draft.
   import { app } from '../lib/app.svelte';
   import { kindOf } from '../lib/media';
+  import Empty from '../components/Empty.svelte';
   import Icon from '../components/Icon.svelte';
   import Media from '../components/media/Media.svelte';
 
@@ -112,7 +113,7 @@
 {/snippet}
 
 <div class="files">
-  <div class="find">
+  <div class="find finder">
     <Icon name="search" size={13} />
     <input bind:this={finder} bind:value={q} onkeydown={findKey} placeholder="Go to file" aria-label="Go to file" autocomplete="off" spellcheck="false" />
     <kbd>Ctrl P</kbd>
@@ -152,7 +153,7 @@
           {/if}
         </div>
       {:else}
-        <p class="faint pad">Choose a file, or press Ctrl+P and type part of its name.</p>
+        <Empty icon="file" title="No file open">Choose one from the tree, or press <kbd>Ctrl P</kbd> and type part of its name.</Empty>
       {/if}
     </section>
   </div>
@@ -166,26 +167,7 @@
   }
   .find {
     position: relative;
-    display: flex;
-    align-items: center;
-    gap: 8px;
     margin: 8px;
-    padding: 0 8px;
-    height: 30px;
-    border-radius: var(--radius);
-    background: var(--raised);
-    color: var(--text-3);
-  }
-  .find input {
-    flex: 1;
-    min-width: 0;
-    border: 0;
-    outline: none;
-    background: transparent;
-    color: var(--text);
-  }
-  .find input:focus-visible {
-    box-shadow: none;
   }
   .found {
     position: absolute;
@@ -325,6 +307,16 @@
   }
   .look {
     padding: 6px 12px;
+  }
+  @container tool (max-width: 520px) {
+    .split {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: minmax(110px, 36%) minmax(0, 1fr);
+    }
+    .tree {
+      border-right: 0;
+      border-bottom: 1px solid var(--line);
+    }
   }
   .pad {
     padding: 20px;

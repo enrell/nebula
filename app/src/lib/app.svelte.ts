@@ -1,6 +1,8 @@
 // The UI's state: the core's snapshot, kept current from its events, plus what only the UI knows (the screen, the
 // agent in view, open dialogs). Components read it and call its actions; nothing else talks to the core.
 
+import { called } from './format';
+import { endShell, place } from './shells';
 import { api, inTauri, useRemote } from './api';
 import { notify, notifyWaiting, setTitle } from './attention';
 import { applyLook, lookOf, type Look } from './look';
@@ -85,6 +87,10 @@ class AppState {
   /** what the New agent dialog opens with (a template from the empty screen) */
   newAgentPreset = $state<{ name: string; goal: string; skills?: string[] } | null>(null);
   composers = $state<Record<string, Composer>>({});
+  /** what is written and not sent yet elsewhere (a task's changes, a plan's, a side chat, …): it outlives its screen */
+  drafts = $state<Record<string, string>>({});
+  /** the answers chosen so far, by request */
+  answers = $state<Record<string, { at: number; chosen: string[][]; own: string[] }>>({});
   diffs = $state<Record<string, DiffFile[]>>({});
   /** the machine the workspace is on, when it is not this one (over SSH) */
   remote = $state<string | null>(null);
@@ -96,6 +102,19 @@ class AppState {
 
   get panel(): Panel {
     return this.panels[this.mode];
+  }
+
+  /** no room for the agent and the tools together (a small window, or one zoomed in): one at a time, the agent first */
+  tight = $state(false);
+  private over = $state(false);
+
+  /** the tools are in view */
+  get panelOpen(): boolean {
+    return this.tight ? this.over : this.panel.open;
+  }
+  set panelOpen(v: boolean) {
+    if (this.tight) this.over = v;
+    else this.panel.open = v;
   }
 
   /** the kind of work the window is set to: the workspace in view's, else the one chosen last */
@@ -225,19 +244,19 @@ class AppState {
     if (snap) this.applySnapshot(snap);
     this.select(r.session);
     const a = this.agents.find((x) => x.session === r.session);
-    this.toast('ok', `${a ? `${a.letter} · ${a.name}` : 'The agent'} now works in ${r.dir}`);
+    this.toast('ok', `${a ? `${called(a)}` : 'The agent'} now works in ${r.dir}`);
     return true;
   }
 
   openTool(t: Tool) {
     if (!this.panel.tabs.includes(t)) this.panel.tabs.push(t);
     this.panel.active = t;
-    this.panel.open = true;
+    this.panelOpen = true;
   }
 
   /** a tool's tab in front, or the panel closed if it already was */
   toggleTool(t: Tool) {
-    if (this.panel.open && this.panel.active === t) this.panel.open = false;
+    if (this.panelOpen && this.panel.active === t) this.panelOpen = false;
     else this.openTool(t);
   }
 
@@ -246,6 +265,7 @@ class AppState {
     if (i < 0) return;
     this.panel.tabs.splice(i, 1);
     if (this.panel.active === t) this.panel.active = this.panel.tabs[Math.max(0, i - 1)] ?? 'launcher';
+    if (t === 'terminal' && this.ws) endShell(place(this.ws.dir));
   }
 
   /** the subagent in view, inside the selected agent (null: the agent itself) */
@@ -411,6 +431,7 @@ class AppState {
       this.boardTask = null;
       this.diffs = {};
       this.sub = null;
+      this.askCommandsAgain();
       void this.loadCommands();
       try {
         this.seenSummary = JSON.parse(localStorage.getItem(`nebula.seen.${this.remote ? `${this.remote}:` : ''}${ws.dir}`) ?? '{}');
@@ -506,10 +527,12 @@ class AppState {
         if (ws) ws.server = { ...ws.server, status: ev.status, error: ev.error };
         this.serverError = ev.error ?? null;
         if (ev.status === 'failed' && ev.error) this.toast('error', ev.error);
+        this.askCommandsAgain();
         break;
       case 'workspace':
       case 'lists':
         this.applySnapshot(ev.snapshot);
+        this.askCommandsAgain();
         break;
       case 'context': {
         const a = ws?.agents.find((x) => x.session === ev.session);
@@ -554,7 +577,7 @@ class AppState {
         const known = new Set(this.snap.envRequests.map((r) => r.id));
         this.snap.envRequests = ev.requests;
         const r = ev.requests.find((x) => !known.has(x.id));
-        if (r) void notify(`${r.letter} · ${r.agent} asks for ${r.name}`, r.reason, r.id, () => {});
+        if (r) void notify(`${called({ letter: r.letter, name: r.agent })} asks for ${r.name}`, r.reason, r.id, () => {});
         break;
       }
       case 'term':
@@ -633,6 +656,7 @@ class AppState {
     if (!found) return;
     if (this.selected !== found.agent.session) this.select(found.agent.session);
     this.view = 'agents';
+    this.over = false;
     this.sub = session;
     void this.loadTimeline(session, true);
   }
@@ -646,6 +670,7 @@ class AppState {
       return;
     }
     this.sub = null;
+    this.over = false;
     if (this.selected) this.markSeen(this.selected);
     this.markSeen(session);
     this.selected = session;
@@ -800,20 +825,31 @@ class AppState {
     this.applySnapshot(snap);
   }
 
-  /** each engine's commands for the open workspace (the composer's / menu) */
+  /** each engine's commands in each workspace (the composer's / menu): a project has some of its own */
   private commandLists = $state<Record<string, Command[]>>({});
+  private commandsAsked = new Set<string>();
+  /** bumped when an engine may answer now what it did not before */
+  commandsRev = $state(0);
+  private commandsKey = (agent?: Agent) => `${agent?.engine ?? 'opencode'} ${this.remote ?? ''}:${this.ws?.dir ?? ''}`;
 
   commandsOf(agent: Agent | undefined): Command[] {
-    return this.commandLists[agent?.engine ?? 'opencode'] ?? [];
+    return this.commandLists[this.commandsKey(agent)] ?? [];
   }
 
+  /** asked once; again only after an engine changed */
   async loadCommands(agent?: Agent) {
-    const engine = agent?.engine ?? 'opencode';
+    const key = this.commandsKey(agent);
+    if (this.commandsAsked.has(key)) return;
+    this.commandsAsked.add(key);
     try {
-      this.commandLists[engine] = await api().call<Command[]>('commands.list', agent ? { session: agent.session } : {});
+      this.commandLists[key] = await api().call<Command[]>('commands.list', agent ? { session: agent.session } : {});
     } catch {
-      this.commandLists[engine] = [];
+      // it is starting, or it failed: asked again when that changes
     }
+  }
+  private askCommandsAgain() {
+    this.commandsAsked.clear();
+    this.commandsRev++;
   }
 
   /** asks the engine how full the agent's context is */
@@ -870,8 +906,8 @@ class AppState {
     const c = this.composers[session];
     c.text = c.text.trim() ? `${c.text.trimEnd()}\n\n${text}` : text;
     const a = this.agentBy(session);
-    if (this.view === 'agents' && this.selected === session) return;
-    this.toast('ok', `Added to ${a ? `${a.letter} · ${a.name}` : 'the agent'}'s draft`, { label: 'Open', run: () => this.select(session) });
+    if (this.view === 'agents' && this.selected === session && !(this.tight && this.over)) return;
+    this.toast('ok', `Added to ${a ? `${called(a)}` : 'the agent'}'s draft`, { label: 'Open', run: () => this.select(session) });
   }
 
   /** the window's title follows how many agents wait */
@@ -913,7 +949,7 @@ class AppState {
   async loadSkill(session: string, id: string) {
     const a = this.agentBy(session);
     if ((await this.run('agent.skill', { session, skill: id })) === null) return;
-    this.toast('ok', `Skill “${id}” loaded into ${a ? `${a.letter} · ${a.name}` : 'the agent'}`);
+    this.toast('ok', `Skill “${id}” loaded into ${a ? `${called(a)}` : 'the agent'}`);
   }
 
   /** shows the next agent waiting for the examiner (Ctrl+J, the Agents tab's count) */
@@ -927,12 +963,13 @@ class AppState {
     const a = this.agentBy(session);
     if (!a) return;
     if ((await this.run('agent.archive', { session })) === null) return;
-    this.toast('info', `Archived ${a.letter} · ${a.name}`, { label: 'Undo', run: () => void this.run('agent.archive', { session, archived: false }) });
+    this.toast('info', `Archived ${called(a)}`, { label: 'Undo', run: () => void this.run('agent.archive', { session, archived: false }) });
   }
 
   async saveSettings(next: Settings) {
     const snap = await this.run<Snapshot>('settings.set', { settings: next });
     if (snap) this.applySnapshot(snap);
+    return !!snap;
   }
 }
 

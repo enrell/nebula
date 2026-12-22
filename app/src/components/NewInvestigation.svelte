@@ -136,7 +136,7 @@
               </button></li>
             {/each}
           </ul>
-          <div class="foot"><Button variant="cta" onclick={next}>Continue</Button></div>
+          <div class="foot"><Button variant="primary" onclick={next}>Continue</Button></div>
         </div>
       {:else}
         <div class="stepbody" in:fly={{ x: 10, duration: 180 }}>
@@ -158,7 +158,7 @@
           </div>
           <div class="foot">
             <Button variant="ghost" onclick={() => (step = 1)} disabled={busy}>Back</Button>
-            <Button variant="cta" onclick={create} disabled={!name.trim() || !parent || busy}>{busy ? 'Creating…' : 'Create investigation'}</Button>
+            <Button variant="primary" onclick={create} disabled={!name.trim() || !parent || busy}>{busy ? 'Creating…' : 'Create investigation'}</Button>
           </div>
         </div>
       {/if}
@@ -167,14 +167,15 @@
 {/if}
 
 <!-- Escape closes it wherever the focus is -->
-<svelte:window onkeydown={(e) => app.investigationOpen && e.key === 'Escape' && (e.stopPropagation(), close())} />
+<svelte:window onkeydown={(e) => app.investigationOpen && e.key === 'Escape' && (e.preventDefault(), close())} />
 
 <style>
   .scrim {
     position: fixed;
     inset: 0;
     z-index: 60;
-    background: rgba(0, 0, 0, 0.7);
+    background: var(--scrim);
+    backdrop-filter: blur(2px);
   }
   .dlg {
     position: fixed;
@@ -186,11 +187,10 @@
     height: min(580px, calc(100vh - 48px));
     display: grid;
     grid-template-columns: 1fr 1fr;
-    border: 1px solid var(--line-2);
-    border-radius: var(--radius);
-    background: var(--bg-2);
+    border-radius: var(--radius-xl);
+    background: var(--bg-1);
     overflow: hidden;
-    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
+    box-shadow: var(--shadow-pop);
   }
   .art {
     display: grid;
@@ -297,9 +297,10 @@
     flex-direction: column;
   }
   h2 {
-    margin: 18px 0 14px;
-    font-size: 17px;
-    font-weight: 500;
+    margin: 14px 0 14px;
+    font-size: var(--text-xl);
+    font-weight: 600;
+    letter-spacing: -0.015em;
   }
   .tpls {
     flex: 1;

@@ -7,8 +7,7 @@
   import Icon from '../../components/Icon.svelte';
   import Button from '../../components/Button.svelte';
 
-  // embedded: inside the tools panel, whose tab already names it
-  let { agent, onclose, embedded = false }: { agent: Agent; onclose: () => void; embedded?: boolean } = $props();
+  let { agent }: { agent: Agent } = $props();
   let now = $state(Date.now());
   $effect(() => {
     const t = setInterval(() => (now = Date.now()), 10_000);
@@ -55,11 +54,7 @@
 
 <aside class="aside scroll" style="--c: var(--agent-{agent.color % 8})" aria-label="Live working and playbook">
   <section class="live">
-    <header>
-      {#if !embedded}<span class="label">Live working</span>{/if}
-      <span class="faint sub">what {agent.letter} tries, as it tries it</span>
-      {#if !embedded}<button class="x" aria-label="Hide the panel" title="Hide (Ctrl+\)" onclick={onclose}><Icon name="sidebar" size={14} /></button>{/if}
-    </header>
+    <header><h3>Attempts</h3></header>
     {#if agent.summary}<p class="doing selectable" title="Its summary, rewritten as it works">{agent.summary}</p>{/if}
     <ul class="entries">
       {#each live as l (key(l))}
@@ -69,14 +64,14 @@
           <span class="meta faint">{word[l.state] ?? l.state} · {ago(l.time, now)}{l.source === 'summary' ? ' · summary' : ''}</span>
         </li>
       {:else}
-        <li class="empty faint">Nothing yet. {agent.letter} posts here each attempt and how it went, as it works.</li>
+        <li class="empty faint">None yet. What {agent.name} tries shows here as it works, with how each attempt went.</li>
       {/each}
     </ul>
   </section>
 
   <section class="playbook">
     <header>
-      <span class="label">Playbook</span>
+      <h3>Playbook</h3>
       {#if run}
         <span class="faint sub">{run.name} · {done} of {run.steps.length}</span>
         <button class="x" aria-label="Clear the playbook" title="Clear" onclick={() => app.run('playbook.clear', { session: agent.session })}><Icon name="x" size={13} /></button>
@@ -112,11 +107,11 @@
           {#each preview.steps as s, i (i)}<li><span class="n">{i + 1}</span>{s}</li>{/each}
         </ol>
         {#if confirm}
-          <p class="warn" transition:slide={{ duration: 150 }}>This playbook changes production. {agent.letter} will still ask before each command that needs your permission.</p>
+          <p class="warn" transition:slide={{ duration: 150 }}>This playbook changes production. It still asks before each command that needs your permission.</p>
         {/if}
         <div class="pactions">
           <Button size="sm" variant="ghost" onclick={() => ((preview = null), (confirm = false))}>Back</Button>
-          <Button size="sm" variant={confirm ? 'danger' : 'primary'} icon="play" onclick={() => start(preview!)}>{confirm ? 'Start it anyway' : `Start with ${agent.letter}`}</Button>
+          <Button size="sm" variant={confirm ? 'danger' : 'primary'} icon="play" onclick={() => start(preview!)}>{confirm ? `Start with ${agent.letter} anyway` : `Start with ${agent.letter}`}</Button>
         </div>
       </div>
     {:else}
@@ -138,8 +133,7 @@
 <style>
   .aside {
     min-height: 0;
-    border-left: 1px solid var(--line);
-    background: var(--bg);
+    height: 100%;
     padding-bottom: 16px;
   }
   header {
@@ -149,8 +143,8 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 12px 12px 8px 16px;
-    background: var(--bg);
+    padding: 14px 12px 8px 16px;
+    background: var(--bg-1);
   }
   .doing {
     margin: 0 16px 10px;
@@ -160,6 +154,11 @@
     color: var(--text);
     font-size: 12.5px;
     line-height: 1.5;
+  }
+  h3 {
+    margin: 0;
+    font-size: var(--text-md);
+    font-weight: 600;
   }
   .sub {
     font-size: var(--text-xs);
@@ -334,7 +333,7 @@
     height: 22px;
     padding: 0 8px;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--radius);
     background: var(--raised-2);
     color: var(--text-2);
     font-size: 11px;
@@ -373,7 +372,7 @@
   }
   .prod {
     padding: 0 5px;
-    border-radius: 4px;
+    border-radius: var(--radius);
     background: color-mix(in oklab, var(--bad) 16%, transparent);
     color: var(--bad);
     font-size: 10.5px;
@@ -404,7 +403,7 @@
     font-size: 10.5px;
     font-weight: 600;
     padding: 0 6px;
-    border-radius: 5px;
+    border-radius: var(--radius);
     line-height: 17px;
     color: var(--bad);
     background: var(--bad-bg);

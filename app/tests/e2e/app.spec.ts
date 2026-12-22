@@ -102,7 +102,7 @@ test('a whole investigation', async ({ page }) => {
   await c.getByLabel('Message to C · Load and production').fill('Run the load test, then push the branch (needs permission).');
   await c.getByLabel('Message to C · Load and production').press('Enter');
   const perm = c.getByRole('alert');
-  await expect(perm).toContainText('C wants to run', { timeout: 15_000 });
+  await expect(perm).toContainText('wants to run', { timeout: 15_000 });
   await expect(perm).toContainText('git push');
   await expect(perm.getByRole('button', { name: 'Always allow' })).toHaveCount(0); // a push is never allowed for good
   await expect(page).toHaveTitle(/^\(2\) nebula/); // C's permission, and A's question
@@ -114,11 +114,11 @@ test('a whole investigation', async ({ page }) => {
   // --- a playbook started with A: the agent marks its steps
   await page.keyboard.press('Alt+1');
   await live.getByRole('button', { name: /^Deploy/ }).click();
-  await live.getByRole('button', { name: 'Start with A' }).click();
+  await live.getByRole('button', { name: /^Start with [A-Z]/ }).click();
   await expect(live.locator('.warn')).toContainText('changes production'); // asks before a production playbook
   await live.getByRole('button', { name: 'Back' }).click();
   await live.getByRole('button', { name: /^Review/ }).click();
-  await live.getByRole('button', { name: 'Start with A' }).click();
+  await live.getByRole('button', { name: /^Start with [A-Z]/ }).click();
   await expect(live.locator('.playbook header .sub')).toContainText('Review');
   await expect(live.locator('.step.s-done')).toHaveCount(1, { timeout: 15_000 });
   await expect(live.locator('.step.s-now')).toContainText('Explain each change');
@@ -126,7 +126,7 @@ test('a whole investigation', async ({ page }) => {
 
   // --- Case: what the agents recorded, grouped; a JWT decoded; a secret masked until shown
   await page.keyboard.press('Control+2');
-  await expect(page.getByRole('heading', { name: 'Case', exact: true })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Case', selected: true })).toBeVisible();
   for (const g of ['Credentials and sessions', 'Tokens', 'Protections', 'Cryptography', 'Routes', 'Hypotheses', 'Measurements']) {
     await expect(page.locator('.gh', { hasText: g })).toBeVisible();
   }
@@ -140,7 +140,7 @@ test('a whole investigation', async ({ page }) => {
   await account.locator('button.line').click();
   await account.getByRole('button', { name: 'Show' }).click();
   await expect(account).toContainText('s%3A9f2c7d1e0a8b4c6f2e9d3a1b5c7e41ab');
-  await page.getByRole('button', { name: /mark seen/ }).click();
+  await page.getByRole('button', { name: /^Mark \d+ seen/ }).click();
   await expect(page.locator('.row .new')).toHaveCount(0);
   // the examiner adds an entry
   await page.getByRole('button', { name: 'Add entry' }).click();
@@ -158,21 +158,22 @@ test('a whole investigation', async ({ page }) => {
   // flow steps with no captured request, and captured requests off the flow, stand out
   await expect(page.locator('.flow .step.missing')).not.toHaveCount(0);
   await expect(page.locator('button.tr', { hasText: '/v2/feed' })).toContainText('step 3');
-  await page.getByRole('button', { name: /^Not analyzed/ }).click();
+  await page.getByRole('radio', { name: /^Not analyzed/ }).click();
   const row = page.locator('button.tr', { hasText: '/v2/feed' });
   await expect(row).toContainText('nobody yet');
   await row.click();
   // the app's refresh beside the scraper's: the header only one side sends stands out
-  await page.getByRole('button', { name: /^All$/ }).click();
+  await page.getByRole('radio', { name: /^All$/ }).click();
   await page.locator('button.tr', { hasText: '401' }).filter({ hasText: '/auth/refresh' }).click();
   await page.getByRole('tab', { name: /^Compare/ }).click();
   await expect(page.locator('.cmp-note')).toContainText('x-device-sig');
+  await page.locator('.detail').getByRole('button', { name: 'Close' }).click(); // beside the agent it stands over the list
   await page.locator('button.tr', { hasText: '/v2/feed' }).click();
   await page.locator('.detail .to', { hasText: 'Native library' }).click();
   // it goes to B's draft and the examiner stays on Requests; the toast opens B
   const added = page.locator('.toast', { hasText: "Added to B · Native library's draft" });
   await expect(added).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Requests' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Requests', selected: true })).toBeVisible();
   await added.getByRole('button', { name: 'Open' }).click();
   const bBox = page.getByLabel('Message to B · Native library');
   await expect(bBox).toHaveValue(/has not been analyzed yet: GET \/v2\/feed/);
@@ -215,7 +216,7 @@ test('a whole investigation', async ({ page }) => {
   await page.keyboard.press('Control+k');
   await page.getByLabel('Search commands').fill('playbook deploy');
   await page.keyboard.press('Enter');
-  await live.getByRole('button', { name: /^Start with/ }).click();
+  await live.getByRole('button', { name: /^Start with [A-Z]/ }).click();
   await expect(live.locator('.warn')).toContainText('changes production');
   await live.getByRole('button', { name: 'Back' }).click();
 
@@ -419,7 +420,7 @@ test('a whole investigation', async ({ page }) => {
   await tools.getByRole('button', { name: 'Open a tool' }).click();
   await expect(tools.getByRole('heading', { name: 'Recent' })).toBeVisible();
   await tools.locator('.card', { hasText: 'Pull requests' }).click();
-  await expect(tools.locator('.prs')).toContainText(/No GitHub or GitLab repository here|open/, { timeout: 20_000 });
+  await expect(tools.locator('.prs')).toContainText(/No repository to ask|open/, { timeout: 20_000 });
   await tools.getByRole('button', { name: 'Open a tool' }).click();
   await tools.locator('.card', { hasText: 'Browser' }).click();
   await tools.getByLabel('Address').fill(url());

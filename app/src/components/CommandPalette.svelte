@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { called } from '../lib/format';
   import { focusHere } from '../lib/focus';
   import { fade, scale } from '../lib/motion';
   import { cubicOut } from 'svelte/easing';
@@ -30,7 +31,7 @@
     MODE_INFO.forEach((m, i) => m.id !== app.mode && out.push({ id: `mode:${m.id}`, group: 'Go to', label: m.label, hint: `your ${m.many.toLowerCase()}`, icon: m.icon, kbd: `Ctrl Shift ${i + 1}`, run: () => app.setMode(m.id) }));
     if (ws) {
       app.agents.forEach((a, i) =>
-        out.push({ id: `agent:${a.session}`, group: 'Agents', label: `${a.letter} · ${a.name}`, hint: a.summary || a.goal, letter: { l: a.letter, c: a.color }, kbd: `${/Mac/.test(navigator.platform) ? '⌥' : 'Alt '}${i + 1}`, run: () => app.select(a.session) }),
+        out.push({ id: `agent:${a.session}`, group: 'Agents', label: `${called(a)}`, hint: a.summary || a.goal, letter: { l: a.letter, c: a.color }, kbd: `${/Mac/.test(navigator.platform) ? '⌥' : 'Alt '}${i + 1}`, run: () => app.select(a.session) }),
       );
       out.push({ id: 'new-agent', group: 'Agents', label: `New ${app.info.agent}`, hint: 'its first message is its task', icon: 'plus', kbd: 'Ctrl N', run: () => app.quickAgent() });
       out.push({ id: 'new-agent-options', group: 'Agents', label: 'New agent with options…', hint: 'name, goal, model, skills', icon: 'plus', kbd: 'Ctrl Shift N', run: () => (app.newAgent = true) });
@@ -47,8 +48,8 @@
       if (a) {
         for (const p of ws.playbooks) out.push({ id: `pb:${p.id}`, group: `Playbooks for ${a.letter}`, label: `Playbook “${p.name}” for ${a.letter}`, hint: p.description, icon: 'book', run: () => (app.select(a.session), app.openTool('live'), (app.playbookPreview = p.id)) });
         for (const sk of ws.skills) out.push({ id: `skill:${sk.id}`, group: `Skills for ${a.letter}`, label: `Load skill “${sk.name}” into ${a.letter}`, hint: sk.description, icon: 'sparkle', run: () => app.loadSkill(a.session, sk.id) });
-        out.push({ id: 'summarize', group: `${a.letter} · ${a.name}`, label: 'Summarize now', icon: 'refresh', run: () => app.run('agent.summarize', { session: a.session }) });
-        out.push({ id: 'interrupt', group: `${a.letter} · ${a.name}`, label: 'Stop the agent', icon: 'stop', kbd: 'Ctrl .', run: () => app.run('agent.interrupt', { session: a.session }) });
+        out.push({ id: 'summarize', group: `${called(a)}`, label: 'Summarize now', icon: 'refresh', run: () => app.run('agent.summarize', { session: a.session }) });
+        out.push({ id: 'interrupt', group: `${called(a)}`, label: 'Stop the agent', icon: 'stop', kbd: 'Ctrl .', run: () => app.run('agent.interrupt', { session: a.session }) });
       }
       if (ws.mode === 'investigation') out.push({ id: 'seen', group: 'Case', label: 'Mark the catalog as seen', icon: 'check', run: () => app.run('catalog.seen') });
       out.push({ id: 'skills', group: 'Workspace', label: 'Reload skills and models', icon: 'refresh', run: () => app.run('skills.refresh').then(() => app.refresh()) });

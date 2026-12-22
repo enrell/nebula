@@ -27,7 +27,7 @@
 
 {#if agent.engine === 'claude'}
   <div class="mode">
-    <button class="trigger" class:plan={current.id === 'plan'} onclick={() => (open = !open)} aria-expanded={open} title={current.what}>
+    <button class="trigger" class:plan={current.id === 'plan'} onclick={() => (open = !open)} aria-expanded={open} aria-label="What it may do: {current.label}" title={current.what}>
       <Icon name="shield" size={12} /><span>{current.label}</span><Icon name="chevron-down" size={11} />
     </button>
     {#if open}
@@ -48,6 +48,7 @@
 <style>
   .mode {
     position: relative;
+    flex: none;
   }
   .trigger {
     display: flex;
@@ -110,5 +111,20 @@
     color: var(--text-3);
     font-size: var(--text-sm);
     line-height: 1.4;
+  }
+  @container composer (max-width: 600px) {
+    .mode {
+      position: static;
+    }
+    .pop {
+      right: 8px;
+      bottom: 40px;
+      max-width: calc(100% - 16px);
+    }
+  }
+  @container composer (max-width: 480px) {
+    .trigger > span {
+      display: none;
+    }
   }
 </style>

@@ -61,6 +61,11 @@ Three columns: the navigation on the left, the agent in the middle, and a panel 
   took, and *Received result for …* when its answer comes back. A row opens the subagent's own conversation, with a
   path back to its agent and a menu to copy its session ID, directory or conversation, reload or stop it.
 
+- **A small window**, or one zoomed in: the agent and the panel share what there is, and under 820 pixels they take turns,
+  the agent first. The button at the end of the agent's header shows the tools whenever they are hidden.
+- What you started stays while you look at something else: messages not sent yet, answers half chosen, a task's changes,
+  a terminal and what it printed.
+
 ## Kinds of work
 
 The switch at the top of the navigation (`Ctrl+Shift+1` to `4`) sets what the window is for. Each open folder belongs to
@@ -102,18 +107,21 @@ nebula runs the project's checks, and you decide at both ends. It needs a git re
    yourself. Everything on it can be edited until it starts.
 2. **Approve** it, and it is *Ready*: it starts when there is room (two tasks at once by default). The first time, the
    board shows the checks it found in the project (`package.json`, `Cargo.toml`, `Justfile` and the like) for you to
-   confirm or change: they are commands that run on your machine.
+   confirm or change: they are commands that run on your machine. What you confirmed is kept in nebula's own settings, not in
+   the project: checks that arrive changed, with a `git pull` for one, are asked about again before anything runs.
 3. **Implementing.** The task gets its own branch (`nebula/<number>-<title>`) and worktree, outside your folder, prepared
    with the setup command and with the files you listed that git leaves out (`.env`). Your checkout is not touched.
 4. **Checks.** nebula runs them there, not the agent. Click one to read its output.
 5. **Review.** Another agent, in a new conversation that can only read, compares the change with the criteria and gives a
-   verdict with findings. A model other than the implementer's sees other things.
+   verdict with findings. A model other than the implementer's sees other things. While it is checked and reviewed the
+   implementer takes no messages.
 6. What fails goes back to the same implementer with the output or the findings. After three rounds (*Checks and roles*)
    the task is **Blocked** and waits for you.
 7. **Your turn.** What was done, the review, the checks and the changes. Say what to change (or point at a hunk) and it
    goes back; or **Merge** (one commit on the base branch, on this machine), **Open a PR** (pushes the branch, with `gh`
    or `glab`) or **Keep the branch**. When the base moved meanwhile, nebula says so and can bring it in and check again;
-   conflicts go to the implementer.
+   conflicts go to the implementer. What is merged is what was checked and reviewed: if the implementer changes something
+   after that (you wrote to it in its conversation), the task is checked and reviewed again first.
 
 A check can show what it saw: write `{shots}` in its command for a folder, and the images it leaves there (six at most,
 spread evenly, and one sound) show on the task and go to the reviewer, when its model reads images. Such a check fails
@@ -148,6 +156,7 @@ or as the default. Both kinds work side by side, in the same screens and with th
 - **Its sessions** are Claude Code's, kept by folder: they are listed in **Resume a session** with opencode's, and can
   be resumed in a terminal with `claude --resume`. An agent stays on the engine it started with, and one on Claude does
   not move to another folder.
+- **Versions**: nebula is made against one version of Claude Code. With one too old or much newer, Settings says so.
 
 nebula is not made or endorsed by Anthropic. Using it with your own sign-in is one person using Claude Code; to offer it
 to other people on their Claude plans, or inside a product, ask Anthropic first
@@ -167,7 +176,7 @@ requests the session touched. A tool can take the whole window and come back.
 | **Review** (`Ctrl+5`) | What each agent changed in the folder, file by file. `J`/`K` move between files, `R` marks one reviewed, and **Ask** sends a question about a hunk to the agent that wrote it. |
 | **Subagents** | Every subagent the agent launched, running or done. |
 | **Files** (`Ctrl+P`) | The workspace's files: go to a file by typing part of its path, browse the tree, read one, and add it to the message. Only files inside the workspace are read. |
-| **Terminal** (`` Ctrl+` ``) | A shell in the workspace, on the machine nebula runs on. It goes on while another tool or workspace is in view. |
+| **Terminal** (`` Ctrl+` ``) | A shell in the workspace, on the machine nebula runs on. It goes on while another tool, screen or workspace is in view, and ends with its tab or its workspace. |
 | **Browser** (`Ctrl+Shift+B`) | A page beside the agent. |
 | **Side chat** (`Ctrl+Alt+S`) | Another session, on the agent's engine, that is given the agent's context, to ask about its work without adding to its conversation. |
 | **Pull requests** | The repository's open pull requests (`gh`) or merge requests (`glab`), with their diff. |
@@ -264,6 +273,7 @@ An MCP server set up once reaches the agents of both engines, in the modes it is
 - Playbooks: built in, then `~/.config/nebula/playbooks/*.md` and `<folder>/.nebula/playbooks/*.md`. A playbook is
   Markdown with a front matter (`name`, `description`, `danger: true` for those that change production) and one
   numbered step per line.
+- The checks you confirmed for each project's board: `boards.json`, beside `app.json`.
 - The board's worktrees: `~/.local/share/nebula/worktrees`, `%LOCALAPPDATA%\nebula\worktrees` on Windows. Finishing or
   discarding a task removes its own.
 
@@ -288,14 +298,14 @@ palette has **Disconnect** and the hosts you used before.
 ## Security
 
 The core listens on `127.0.0.1` only, on a random port, behind a random token: the agents' MCP endpoint is
-`/mcp/<token>`. Opencode's own server is started with a random password. In the desktop app, the UI talks to the
-core through Tauri's IPC, not the network. The Files tool reads only inside the workspace (no links out of it, at
-most 1 MiB a file). The Terminal runs your shell as you, in the workspace, on the machine nebula runs on. Code
-Review and Pull requests run `gh` and `glab` with your sign-in; nebula never signs in for you. Claude's
-agents run in a helper process that nebula-core writes to its settings folder (`engines/`) and starts with `node` or
-`bun`; they talk over its standard input and output, and nothing listens. The Browser shows a
-page in a sandboxed frame on its own origin, with no referrer. `nebula-core serve` (development and tests) also serves the UI and a
-WebSocket bridge on the same port and token.
+`/mcp/<token>`, with a token of its own, which does not open the window's interface. Opencode's own server is started
+with a random password. In the desktop app, the UI talks to the core through Tauri's IPC, not the network. The Files
+tool reads only inside the workspace (no links out of it, at most 1 MiB a file). The Terminal runs your shell as you,
+in the workspace, on the machine nebula runs on. Code Review and Pull requests run `gh` and `glab` with your sign-in;
+nebula never signs in for you. Claude's agents run in a helper process that nebula-core writes to its settings folder
+(`engines/`) and starts with `node` or `bun`; they talk over its standard input and output, and nothing listens. The
+Browser shows a page in a sandboxed frame on its own origin, with no referrer. `nebula-core serve` (development and
+tests) also serves the UI and a WebSocket bridge on the same port, with the window's token.
 
 ## Development
 
@@ -317,6 +327,11 @@ just app-test
   throw-away folder. Spends a little of your plan, so it is never run by CI.
 - `NEBULA_TEST_OPENCODE=<opencode> bun app/tests/opencode.live.ts`: providers, connectors and a request for a key against
   a real opencode in a throw-away home, with a script for a model. Spends nothing.
+- `just app-board-test OPENCODE`: a whole task of the board with real agents (a free opencode model plans and implements,
+  Claude reviews), sent back once on purpose. Spends a little of your plan; `LIVE_REVIEWER=<provider/model>` reviews
+  with another model.
+- `LOOK=<folder> bunx playwright test coherence` (in `app/`): every screen checked for contrast, names, targets, cut text
+  and what falls outside, in both themes, with the pictures in the folder; `LOOK_SIZES=940x620,760x560` for other sizes.
 - `just app-model-test OPENCODE MODEL`: the harness against a real opencode and model, in a throw-away home. Spends
   the model's tokens, so it is never run by CI.
 - `just app-bench`: the core's own speed.

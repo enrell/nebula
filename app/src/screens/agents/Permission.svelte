@@ -2,6 +2,7 @@
   import { fly } from '../../lib/motion';
   import { cubicOut } from 'svelte/easing';
   import { app } from '../../lib/app.svelte';
+  import { elsewhere } from '../../lib/keys';
   import type { Agent, Permission } from '../../lib/types';
   import Button from '../../components/Button.svelte';
   import Icon from '../../components/Icon.svelte';
@@ -12,8 +13,7 @@
   const risky = $derived(/\b(push|deploy|publish|release|rm\s+-rf|delete|drop|kubectl|terraform|helm|ssh|scp)\b/i.test((permission.resources ?? []).join(' ')));
   const verb = $derived(['bash', 'shell', 'exec'].includes(permission.action) ? 'wants to run' : `wants to use ${permission.action}`);
   function key(e: KeyboardEvent) {
-    const t = e.target as HTMLElement;
-    if (busy || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (busy || elsewhere(e)) return;
     if (e.key === 'y') (e.preventDefault(), reply('once'));
     else if (e.key === 'n') (e.preventDefault(), reply('reject'));
   }
@@ -28,7 +28,7 @@
 
 <div class="perm" role="alert" transition:fly={{ y: 10, duration: 200, easing: cubicOut }}>
   <div class="text">
-    <span class="title"><Icon name="lock" size={14} /> <strong>{agent.letter}</strong> {verb}</span>
+    <span class="title"><Icon name="lock" size={14} /> <strong>{agent.name}</strong> {verb}</span>
     {#if permission.resources?.length}
       <code class="mono selectable">{permission.resources.join('\n')}</code>
     {/if}
@@ -44,22 +44,21 @@
 <style>
   .perm {
     display: flex;
-    align-items: flex-end;
-    gap: 16px;
-    max-width: 800px;
-    width: calc(100% - 40px);
-    margin: 0 auto 10px;
-    padding: 12px 14px;
+    flex-direction: column;
+    gap: 12px;
+    max-width: 768px;
+    width: calc(100% - 24px);
+    margin: 0 auto 8px;
+    padding: 12px;
     border-radius: var(--radius-lg);
     background: var(--needs-bg);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--needs) 32%, transparent);
   }
   .text {
-    flex: 1;
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 8px;
   }
   .title {
     display: flex;
@@ -87,6 +86,7 @@
   }
   .actions {
     display: flex;
+    justify-content: flex-end;
     gap: 6px;
   }
 </style>

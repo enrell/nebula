@@ -4,6 +4,7 @@
   import { crossfade, fade, flip, fly, slide } from '../lib/motion';
   import { cubicOut } from 'svelte/easing';
   import { app } from '../lib/app.svelte';
+  import { strip } from '../lib/strip';
   import { COLUMNS, inColumn, KINDS } from '../lib/board';
   import Button from '../components/Button.svelte';
   import Icon from '../components/Icon.svelte';
@@ -33,7 +34,8 @@
     if (await app.done('board.init')) await info();
   }
 
-  let text = $state('');
+  const draftKey = $derived(`board ${app.ws?.dir}`);
+  const text = $derived(app.drafts[draftKey] ?? '');
   let kind = $state('');
   let busy = $state(false);
   let box: HTMLTextAreaElement | undefined = $state();
@@ -50,7 +52,7 @@
     const r = await app.run<{ number: number }>('board.create', { text: what, plan, kind: app.mode === 'games' ? kind : '' });
     busy = false;
     if (!r) return;
-    text = '';
+    app.drafts[draftKey] = '';
     if (plan) await app.openTaskAgent(r.number, 'plan');
     else app.openTask(r.number);
   }
@@ -63,6 +65,11 @@
     }
     if (await app.done('board.approve', { number: n })) app.boardTask = null;
   }
+  /** the checks looked at on their own: a task whose approval was given up is not approved with them */
+  function look() {
+    after = null;
+    setup = true;
+  }
   async function saved() {
     const n = after;
     after = null;
@@ -72,11 +79,13 @@
   // cards travel between columns
   const [send, receive] = crossfade({ duration: 260, easing: cubicOut, fallback: (n) => fly(n, { y: 6, duration: 180 }) });
   const working = $derived(board.tasks.filter(COLUMNS[2].has).length);
+  // a column with nothing in it gives way to the ones with cards
+  const columns = $derived(COLUMNS.map((c) => (c.id === 'draft' || inColumn(c, board.tasks).length ? 'minmax(158px, 1fr)' : 'minmax(118px, 0.6fr)')).join(' '));
 </script>
 
 {#if open}
   {#key open.number}
-    <TaskPage task={open} {now} onapprove={() => approve(open.number)} onsetup={() => (setup = true)} />
+    <TaskPage task={open} {now} onapprove={() => approve(open.number)} onsetup={look} />
   {/key}
 {:else}
   <div class="board" in:fade={{ duration: 120 }}>
@@ -85,7 +94,7 @@
       {#if repo}<span class="base mono" title="Tasks start from this branch, and are merged into it when you say so"><Icon name="branch" size={12} /> {board.config.base || repo.branch || 'no branch checked out'}</span>{/if}
       <span class="grow"></span>
       {#if board.config.play && !app.remote}<Button size="sm" variant="ghost" icon={board.playing.includes(0) ? 'stop' : 'play'} title={board.config.play} onclick={() => app.run('board.play', { number: 0 })}>{board.playing.includes(0) ? 'Close it' : app.mode === 'games' ? 'Play' : 'Open it'}</Button>{/if}
-      <Button size="sm" variant="ghost" icon="settings" onclick={() => (setup = true)}>{board.config.confirmed ? (board.config.gates.length ? `Checks: ${board.config.gates.map((g) => g.name).join(', ')}` : 'No checks') : 'Checks and roles'}</Button>
+      <Button size="sm" variant="ghost" icon="settings" onclick={look}>{board.config.confirmed ? (board.config.gates.length ? `Checks: ${board.config.gates.map((g) => g.name).join(', ')}` : 'No checks') : 'Checks and roles'}</Button>
     </header>
 
     {#if repo === null}
@@ -95,19 +104,19 @@
       </div>
     {/if}
 
-    <div class="columns">
+    <div class="columns strip" use:strip={''} style="--cols: {columns}">
       {#each COLUMNS as c (c.id)}
         {@const list = inColumn(c, board.tasks)}
         <section class="col" aria-label={c.label}>
           <h2 class:lit={c.id === 'yours' && list.length > 0}>{c.label}{#if list.length}<span class="n">{list.length}</span>{/if}
-            {#if c.id === 'ready' && list.length && !working}<button class="start" onclick={() => app.run('board.start')}>Start</button>{/if}
+            {#if c.id === 'ready' && list.length && !working}<button class="start" onclick={() => (board.config.confirmed ? app.run('board.start') : look())}>Start</button>{/if}
           </h2>
           <div class="cards scroll">
             {#if c.id === 'draft'}
               <form class="new" onsubmit={(e) => (e.preventDefault(), add(true))}>
                 <textarea
                   bind:this={box}
-                  bind:value={text}
+                  bind:value={() => text, (v) => (app.drafts[draftKey] = v)}
                   rows="3"
                   placeholder="What should change?"
                   aria-label="New task"
@@ -142,12 +151,13 @@
 <style>
   .kinds {
     display: flex;
+    flex-wrap: wrap;
     gap: 2px;
-    margin-bottom: 6px;
+    padding: 0 6px 6px;
   }
   .kinds button {
-    height: 22px;
-    padding: 0 7px;
+    height: 24px;
+    padding: 0 8px;
     border: 0;
     border-radius: var(--radius-sm);
     background: transparent;
@@ -203,7 +213,8 @@
   }
   .columns {
     display: grid;
-    grid-template-columns: repeat(5, minmax(196px, 1fr));
+    grid-template-columns: var(--cols);
+    transition: grid-template-columns var(--dur-3) var(--ease);
     flex: 1;
     min-height: 0;
     overflow-x: auto;
@@ -237,7 +248,7 @@
   }
   .start {
     margin-left: auto;
-    height: 22px;
+    height: 24px;
     padding: 0 8px;
     border: 1px solid var(--line-2);
     border-radius: var(--radius);
@@ -290,6 +301,7 @@
   }
   .how {
     display: flex;
+    flex-wrap: wrap;
     gap: 4px;
     padding: 0 8px 8px;
   }

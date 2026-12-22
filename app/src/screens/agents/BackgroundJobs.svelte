@@ -115,6 +115,7 @@
 
 <style>
   .bg {
+    container: jobs / inline-size;
     max-width: 768px;
     margin: 0 auto 6px;
     display: flex;
@@ -211,6 +212,12 @@
   @keyframes spin {
     to {
       transform: rotate(360deg);
+    }
+  }
+  /* the command says more than the word for it */
+  @container jobs (max-width: 560px) {
+    .kind {
+      display: none;
     }
   }
 </style>

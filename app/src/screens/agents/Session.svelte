@@ -3,11 +3,12 @@
   import { fade, fly } from '../../lib/motion';
   import { cubicOut } from 'svelte/easing';
   import { app } from '../../lib/app.svelte';
-  import { duration, money, tokens } from '../../lib/format';
+  import { called, duration, money, tokens } from '../../lib/format';
   import type { Agent } from '../../lib/types';
   import AgentBadge from '../../components/AgentBadge.svelte';
   import StateLabel from '../../components/StateLabel.svelte';
   import Icon from '../../components/Icon.svelte';
+  import ShowTools from './ShowTools.svelte';
   import Button from '../../components/Button.svelte';
   import TimelineItem from './TimelineItem.svelte';
   import { copy, timelineMarkdown } from '../../lib/export';
@@ -98,14 +99,14 @@
   }
 </script>
 
-<section class="session" style="--c: var(--agent-{agent.color % 8})" aria-label="{agent.letter} · {agent.name}">
+<section class="session" style="--c: var(--agent-{agent.color % 8})" aria-label="{called(agent)}">
   <header class="head">
-    <button class="crumb-ws" onclick={() => app.showHome()} title="{app.ws?.dir ?? ''}: the start screen"><Icon name="folder" size={14} /> <span class="ellipsis">{app.ws?.name}</span></button>
+    <button class="crumb-ws" onclick={() => app.showHome()} title="{app.ws?.dir ?? ''}: the start screen"><Icon name={app.mode === 'general' ? 'chat' : 'folder'} size={14} /> <span class="ellipsis">{app.mode === 'general' ? 'General' : app.ws?.name}</span></button>
     <span class="slash" aria-hidden="true">/</span>
     {#if editingName}
       <input class="name-edit" bind:value={name} use:focusHere onblur={saveName} onkeydown={(e) => (e.key === 'Enter' ? saveName() : e.key === 'Escape' && (editingName = false))} aria-label="Agent name" />
     {:else}
-      <h1 class="name" title="{agent.letter} · {agent.name}{agent.goal ? `\nGoal: ${agent.goal}` : ''}\nDouble-click to rename">
+      <h1 class="name" title="{called(agent)}{agent.goal ? `\nGoal: ${agent.goal}` : ''}{'\n'}Double-click to rename">
         <button class="plain" ondblclick={() => ((name = agent.name), (editingName = true))}>{agent.name}</button>
       </h1>
     {/if}
@@ -122,7 +123,7 @@
           <div class="sep" role="separator"></div>
           <button role="menuitem" onclick={() => copyIt('Session ID', agent.session)}><Icon name="copy" size={14} /> Copy session ID</button>
           <button role="menuitem" onclick={() => copyIt('Working directory', agent.dir || (app.ws?.dir ?? ''))}><Icon name="folder" size={14} /> Copy working directory</button>
-          <button role="menuitem" onclick={() => copyIt('Conversation', timelineMarkdown(`${agent.letter} · ${agent.name}`, items))}><Icon name="note" size={14} /> Copy as Markdown</button>
+          <button role="menuitem" onclick={() => copyIt('Conversation', timelineMarkdown(`${called(agent)}`, items))}><Icon name="note" size={14} /> Copy as Markdown</button>
           <div class="sep" role="separator"></div>
           <button role="menuitem" class="danger" onclick={() => ((menu = false), app.archive(agent.session))}><Icon name="archive" size={14} /> Archive agent</button>
           {#if agent.activity.tokens}
@@ -137,6 +138,7 @@
     {#if working}
       <Button size="sm" icon="stop" onclick={() => app.run('agent.interrupt', { session: agent.session })} title="Stop the agent (Ctrl+.)">Stop</Button>
     {/if}
+    <ShowTools />
   </header>
   {#if editingGoal}
     <div class="goal" transition:fly={{ y: -4, duration: 130 }}>
@@ -280,6 +282,7 @@
   .plain {
     border: 0;
     background: none;
+    height: 26px;
     padding: 0;
     text-align: left;
     font: inherit;
@@ -357,6 +360,7 @@
     top: 32px;
     z-index: 20;
     min-width: 200px;
+    white-space: nowrap;
     padding: 5px;
     border-radius: var(--radius-lg);
     background: var(--bg-2);
@@ -399,7 +403,7 @@
     gap: 6px;
   }
   .jobs {
-    padding: 4px 24px 0;
+    padding: 4px 12px 0;
   }
   .fold-row {
     display: flex;
@@ -467,7 +471,7 @@
   }
   .skeleton span {
     height: 12px;
-    border-radius: 6px;
+    border-radius: var(--radius);
     background: linear-gradient(90deg, var(--bg-3), var(--bg-4), var(--bg-3));
     background-size: 200% 100%;
     animation: shimmer 1.2s linear infinite;
@@ -534,7 +538,9 @@
     display: flex;
     align-items: flex-start;
     gap: 8px;
-    margin: 0 20px 8px;
+    width: calc(100% - 24px);
+    max-width: 768px;
+    margin: 0 auto 8px;
     padding: 8px 12px;
     border-radius: var(--radius);
     background: var(--bad-bg);

@@ -34,13 +34,7 @@
   }
   select {
     flex: 1;
-    min-width: 0;
     height: 28px;
-    padding: 0 6px;
-    border: 1px solid var(--line-2);
-    border-radius: var(--radius);
-    background: var(--bg);
-    color: var(--text);
     font-size: var(--text-sm);
   }
   .effort {

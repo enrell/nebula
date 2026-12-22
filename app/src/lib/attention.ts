@@ -1,6 +1,7 @@
 // Getting the examiner's attention when they are elsewhere (Grafana, the emulator, a browser): a system notification
 // when an agent starts waiting for them, the window's taskbar entry flashing, and the count in the window's title.
 
+import { called } from './format';
 import { inTauri } from './api';
 import type { Agent } from './types';
 
@@ -35,7 +36,7 @@ export function want(a: Agent): string {
 
 /** an agent started waiting: tell the examiner if the window is not in front of them */
 export async function notifyWaiting(a: Agent, onOpen: () => void) {
-  await notify(`${a.letter} · ${a.name} ${want(a)}`, a.summary ? a.summary.slice(0, 160) : (a.goal ?? ''), a.session, onOpen);
+  await notify(`${called(a)} ${want(a)}`, a.summary ? a.summary.slice(0, 160) : (a.goal ?? ''), a.session, onOpen);
 }
 
 export async function notify(title: string, body: string, tag: string, onOpen: () => void) {

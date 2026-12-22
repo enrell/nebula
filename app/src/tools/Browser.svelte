@@ -3,6 +3,7 @@
   // shown inside another app (X-Frame-Options, frame-ancestors): those open outside, in the system's browser.
   import { app } from '../lib/app.svelte';
   import { openOutside } from '../lib/open';
+  import Empty from '../components/Empty.svelte';
   import Icon from '../components/Icon.svelte';
 
   let url = $state('');
@@ -27,7 +28,7 @@
 <div class="browser-tool">
   <form class="bar" onsubmit={(e) => (e.preventDefault(), go(url))}>
     <button type="button" class="b" aria-label="Reload" title="Reload" disabled={!shown} onclick={() => frame && (frame.src = shown)}><Icon name="refresh" size={13} /></button>
-    <input bind:value={url} placeholder="localhost:5173, grafana.local, a docs page…" aria-label="Address" autocomplete="off" spellcheck="false" />
+    <input bind:value={url} placeholder="localhost:5173" aria-label="Address" autocomplete="off" spellcheck="false" />
     <button type="button" class="b" aria-label="Open in the system's browser" title="Open in the system's browser" disabled={!url.trim()} onclick={() => openOutside(shown || url)}><Icon name="link" size={13} /></button>
   </form>
   {#if shown}
@@ -36,7 +37,7 @@
     {/key}
     <p class="note faint">A blank page here usually means the site refuses to be embedded: open it outside with the link button.</p>
   {:else}
-    <p class="faint pad">Type an address. Local servers (the app's dev server, a proxy's web UI, Grafana) show here; most public sites only open outside.</p>
+    <Empty icon="link" title="No page open">Type an address above. Local servers show here (a dev server, a proxy's page, Grafana); most public sites only open outside.</Empty>
   {/if}
 </div>
 
@@ -89,9 +90,5 @@
     padding: 4px 10px;
     font-size: var(--text-xs);
     border-top: 1px solid var(--line);
-  }
-  .pad {
-    padding: 24px 16px;
-    font-size: var(--text-sm);
   }
 </style>

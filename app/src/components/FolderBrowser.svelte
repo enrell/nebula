@@ -163,6 +163,9 @@
   {/if}
 
   <ul class="list scroll" bind:this={list} aria-label="Folders">
+    {#if isPath}
+      <li class="item on"><button class="row" onclick={() => go(filter.trim())}><Icon name="folder" size={15} /> <span class="ellipsis">Go to <span class="mono">{filter.trim()}</span></span></button></li>
+    {/if}
     {#if listing?.parent && !filter}
       <li><button class="row up" onclick={() => go(listing!.parent!)}><Icon name="arrow" size={14} /> <span class="faint">Up to {crumbs[crumbs.length - 2]?.label ?? 'parent'}</span></button></li>
     {/if}
@@ -182,7 +185,7 @@
   </ul>
 
   <div class="foot">
-    <span class="mono faint ellipsis" title={listing?.dir}>{error || listing?.dir || 'Reading…'}</span>
+    <span class="mono faint ellipsis" title={isPath ? filter.trim() : listing?.dir}>{error || (isPath ? filter.trim() : listing?.dir) || 'Reading…'}</span>
     <Button variant="primary" icon="folder" kbd="Ctrl ⏎" disabled={!listing} onclick={choose}>{action}</Button>
   </div>
 </div>
@@ -220,7 +223,7 @@
     height: 22px;
     padding: 0 5px;
     border: 0;
-    border-radius: 5px;
+    border-radius: var(--radius);
     background: transparent;
     color: var(--text-2);
     font-size: 12px;
@@ -243,7 +246,7 @@
     width: 26px;
     height: 26px;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--radius);
     background: transparent;
     color: var(--text-3);
   }
@@ -299,7 +302,8 @@
     list-style: none;
     margin: 0;
     padding: 0 6px 6px;
-    height: 264px;
+    flex: 0 1 264px;
+    min-height: 132px;
     overflow-y: auto;
   }
   .row {
@@ -310,7 +314,7 @@
     height: 32px;
     padding: 0 8px;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--radius);
     background: transparent;
     color: var(--text-3);
     text-align: left;
@@ -334,7 +338,7 @@
   }
   .tag {
     padding: 0 6px;
-    border-radius: 4px;
+    border-radius: var(--radius);
     background: var(--bg-3);
     color: var(--text-3);
     font-size: 10.5px;
@@ -350,7 +354,7 @@
     top: 5px;
     border: 0;
     padding: 0 8px;
-    border-radius: 5px;
+    border-radius: var(--radius);
     background: var(--accent);
     color: var(--text-inverse);
     font-size: 11.5px;

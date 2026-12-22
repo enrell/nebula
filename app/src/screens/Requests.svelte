@@ -1,5 +1,6 @@
 <script lang="ts">
   import { fade, fly } from '../lib/motion';
+  import { strip } from '../lib/strip';
   import { cubicOut } from 'svelte/easing';
   import { app } from '../lib/app.svelte';
   import { fieldLabel, fieldText, routeKey } from '../lib/format';
@@ -8,6 +9,7 @@
   import AgentBadge from '../components/AgentBadge.svelte';
   import FieldValue from '../components/FieldValue.svelte';
   import Button from '../components/Button.svelte';
+  import Empty from '../components/Empty.svelte';
 
   const f = (e: Entry, ...names: string[]) => {
     for (const n of names) if (e.fields[n] !== undefined && e.fields[n] !== null) return e.fields[n];
@@ -90,6 +92,11 @@
   async function markAnalyzed(e: Entry) {
     await app.run('catalog.put', { kind: 'request', key: e.key, fields: { analyzed: true, analyzed_by: 'examiner' } });
   }
+  // in a narrow panel the request in view stands over the list: asking for others goes back to them
+  function show(which: typeof only) {
+    only = which;
+    selected = null;
+  }
   function rowKey(ev: KeyboardEvent) {
     if (!requests.length || (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp' && ev.key !== 'j' && ev.key !== 'k')) return;
     ev.preventDefault();
@@ -102,14 +109,12 @@
 
 <div class="screen">
   <header class="top">
-    <div>
-      <h1>Requests</h1>
-      <p class="muted">The app's flow in order, and the requests the agents keep. Anything no agent analyzed stands out, so you can send it to one.</p>
-    </div>
+    <h1>Requests</h1>
+    <p class="muted">The app's flow in order, and the requests the agents keep. Anything no agent analyzed stands out, so you can send it to one.</p>
   </header>
 
   {#if routes.length}
-    <div class="flow scroll" aria-label="The app's flow, in order">
+    <div class="flow strip" role="group" aria-label="The app's flow, in order" use:strip={''}>
       {#each routes as r, i (r.key)}
         {@const s = num(f(r, 'status'))}
         {#if i > 0}<span class="arrow" aria-hidden="true"><Icon name="chevron-right" size={14} /></span>{/if}
@@ -126,44 +131,48 @@
   {/if}
 
   <div class="bar">
-    <div class="seg">
-      <button class:on={only === 'all'} onclick={() => (only = 'all')}>All</button>
-      <button class:on={only === 'unanalyzed'} onclick={() => (only = 'unanalyzed')}>Not analyzed {#if pending}<span class="pend">{pending}</span>{/if}</button>
-      <button class:on={only === 'errors'} onclick={() => (only = 'errors')}>Errors</button>
+    <div class="seg" role="radiogroup" aria-label="Which requests">
+      <button role="radio" aria-checked={only === 'all'} class:on={only === 'all'} onclick={() => show('all')}>All</button>
+      <button role="radio" aria-checked={only === 'unanalyzed'} class:on={only === 'unanalyzed'} onclick={() => show('unanalyzed')}>Not analyzed {#if pending}<span class="pend">{pending}</span>{/if}</button>
+      <button role="radio" aria-checked={only === 'errors'} class:on={only === 'errors'} onclick={() => show('errors')}>Errors</button>
     </div>
-    <label class="search">
-      <Icon name="search" size={14} />
+    <label class="finder">
+      <Icon name="search" size={13} />
       <span class="visually-hidden">Filter requests</span>
-      <input bind:value={q} placeholder="Filter: path, status, header" />
+      <input bind:value={q} placeholder="Path, status, header" />
     </label>
   </div>
 
-  <div class="split">
+  <div class="split" class:open={!!sel}>
     <div class="table scroll" role="grid" aria-label="Requests" tabindex="-1" onkeydown={rowKey}>
       <div class="tr th mono" role="row">
-        <span>#</span><span>method</span><span>path</span><span>status</span><span>latency</span><span>source</span><span>flow</span><span>analyzed by</span><span>time</span>
+        <span class="c-key">#</span><span>method</span><span>path</span><span>status</span><span class="c-lat">latency</span><span class="c-src">source</span><span class="c-flow">flow</span><span class="nowrap">analyzed by</span><span class="c-time">time</span>
       </div>
       {#each requests as r (r.key)}
         {@const s = num(f(r, 'status'))}
         {@const by = analyzer(r)}
         {@const step = stepOf(r)}
         <button class="tr mono" role="row" class:on={selected === r.key} data-req={r.key} onclick={() => (selected = r.key)}>
-          <span class="faint">{r.key}</span>
+          <span class="c-key faint ellipsis">{r.key}</span>
           <span>{fieldText(f(r, 'method') ?? '')}</span>
           <span class="ellipsis path">{fieldText(f(r, 'path', 'url') ?? r.key)}</span>
           <span class="st t-{statusTone(s)}">{s ?? '—'}</span>
-          <span class="faint">{num(f(r, 'latency_ms', 'latency')) !== undefined ? `${num(f(r, 'latency_ms', 'latency'))} ms` : '—'}</span>
-          <span class="ellipsis">{fieldText(f(r, 'source') ?? '—')}</span>
-          <span class="ui">{#if step}<span class="faint">step {step}</span>{:else if routes.length}<span class="off" title="This route is not in the app's flow: the agents have not placed it">not in flow</span>{:else}<span class="faint">—</span>{/if}</span>
+          <span class="c-lat faint">{num(f(r, 'latency_ms', 'latency')) !== undefined ? `${num(f(r, 'latency_ms', 'latency'))} ms` : '—'}</span>
+          <span class="c-src ellipsis">{fieldText(f(r, 'source') ?? '—')}</span>
+          <span class="c-flow ui">{#if step}<span class="faint">step {step}</span>{:else if routes.length}<span class="off" title="This route is not in the app's flow: the agents have not placed it">not in flow</span>{:else}<span class="faint">—</span>{/if}</span>
           <span class="by">
-            {#if by && app.agentByLetter(by)}<AgentBadge letter={by} color={app.agentByLetter(by)!.color} size={18} /> <span class="ui">agent {by}</span>
+            {#if by && app.agentByLetter(by)}<AgentBadge letter={by} color={app.agentByLetter(by)!.color} size={18} /> <span class="ui c-who">agent {by}</span>
             {:else if by}<span class="ui">{by === 'examiner' ? 'you' : by}</span>
             {:else}<span class="ui nobody">nobody yet</span>{/if}
           </span>
-          <span class="faint">{clock(r)}</span>
+          <span class="c-time faint">{clock(r)}</span>
         </button>
       {:else}
-        <div class="empty faint">{q || only !== 'all' ? 'No request matches.' : 'No requests yet. Agents record them in the catalog (kind request) with method, path, status, latency and source.'}</div>
+        {#if q || only !== 'all'}
+          <Empty icon="search" title="Nothing matches">{#snippet actions()}<Button size="sm" onclick={() => ((q = ''), (only = 'all'))}>Show every request</Button>{/snippet}</Empty>
+        {:else}
+          <Empty icon="request" title="No requests yet">The agents keep here each request that matters, with its status, latency and source.</Empty>
+        {/if}
       {/each}
     </div>
 
@@ -180,9 +189,9 @@
               {#if stepOf(sel)}<span class="faint">step {stepOf(sel)} of the flow</span>{/if}
             </span>
           </div>
-          <button class="x" aria-label="Close" onclick={() => (selected = null)}><Icon name="x" size={14} /></button>
+          <button class="x" aria-label="Close" title="Close" onclick={() => (selected = null)}><Icon name="x" size={14} /></button>
         </header>
-        <div class="tabs" role="tablist">
+        <div class="tabs seg" role="tablist">
           <button role="tab" aria-selected={tab === 'overview'} class:on={tab === 'overview'} onclick={() => (tab = 'overview')}>Overview</button>
           {#if headersOf(sel)}<button role="tab" aria-selected={tab === 'headers'} class:on={tab === 'headers'} onclick={() => (tab = 'headers')}>Headers</button>{/if}
           {#if f(sel, 'body')}<button role="tab" aria-selected={tab === 'body'} class:on={tab === 'body'} onclick={() => (tab = 'body')}>Body</button>{/if}
@@ -326,58 +335,26 @@
     padding: 0 28px 10px;
     border-bottom: 1px solid var(--line);
   }
-  .seg {
-    display: flex;
-    gap: 2px;
-    padding: 2px;
-    border-radius: var(--radius);
-    background: var(--raised);
+  .bar .finder {
+    flex: 0 1 240px;
+    margin-left: auto;
   }
-  .seg button {
+  .tabs {
     display: flex;
-    align-items: center;
-    gap: 6px;
-    height: 24px;
-    padding: 0 10px;
-    border: 0;
-    border-radius: 5px;
-    background: transparent;
-    color: var(--text-2);
-    font-size: var(--text-sm);
+    flex: none;
   }
-  .seg button.on {
-    background: var(--bg-4);
-    color: var(--text);
+  .tabs button {
+    flex: 1;
   }
   .pend {
     min-width: 16px;
     padding: 0 4px;
-    border-radius: 8px;
+    border-radius: var(--radius);
     font-size: 10.5px;
     font-weight: 600;
     line-height: 16px;
     color: var(--warn);
     background: var(--warn-bg);
-  }
-  .search {
-    margin-left: auto;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    height: 28px;
-    padding: 0 9px;
-    border-radius: var(--radius);
-    background: var(--raised);
-    color: var(--text-3);
-  }
-  .search:focus-within {
-    box-shadow: 0 0 0 1px var(--accent);
-  }
-  .search input {
-    width: 220px;
-    border: 0;
-    outline: none;
-    background: transparent;
   }
   .split {
     flex: 1;
@@ -385,9 +362,13 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) 380px;
   }
+  .split:not(.open) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 260px);
+  }
   .table {
     min-height: 0;
     outline: none;
+    container: table / inline-size;
   }
   .tr {
     width: 100%;
@@ -402,6 +383,9 @@
     text-align: left;
     font-size: 12px;
     color: var(--text);
+  }
+  .nowrap {
+    white-space: nowrap;
   }
   .th {
     position: sticky;
@@ -455,11 +439,6 @@
   .nobody {
     color: var(--warn);
   }
-  .empty {
-    padding: 24px 28px;
-    max-width: 640px;
-    line-height: 1.55;
-  }
   .detail {
     border-left: 1px solid var(--line);
     background: var(--bg);
@@ -486,30 +465,6 @@
     align-items: center;
     gap: 10px;
     font-size: var(--text-sm);
-  }
-  .tabs {
-    display: flex;
-    gap: 2px;
-    padding: 2px;
-    border-radius: var(--radius);
-    background: var(--raised);
-  }
-  .tabs button {
-    flex: 1;
-    height: 24px;
-    border: 0;
-    border-radius: 5px;
-    background: transparent;
-    color: var(--text-2);
-    font-size: var(--text-sm);
-    white-space: nowrap;
-  }
-  .tabs button.on {
-    background: var(--bg-4);
-    color: var(--text);
-  }
-  .tabs button:disabled {
-    opacity: 0.4;
   }
   .pane {
     min-height: 0;
@@ -567,7 +522,7 @@
     width: 24px;
     height: 24px;
     border: 0;
-    border-radius: 5px;
+    border-radius: var(--radius);
     background: transparent;
     color: var(--text-3);
   }
@@ -632,9 +587,70 @@
     font-size: var(--text-sm);
     line-height: 1.6;
   }
-  @media (max-width: 1250px) {
-    .split {
+  /* fewer columns as the table narrows: what the detail says anyway leaves first */
+  @container table (max-width: 860px) {
+    .tr {
+      grid-template-columns: 40px 52px minmax(100px, 1fr) 48px minmax(56px, 80px) 84px 104px;
+    }
+    .c-lat,
+    .c-time {
+      display: none;
+    }
+  }
+  @container table (max-width: 620px) {
+    .tr {
+      grid-template-columns: 52px minmax(0, 1fr) 48px 92px;
+      padding-inline: 12px;
+    }
+    .c-key,
+    .c-src,
+    .c-flow,
+    .c-who {
+      display: none;
+    }
+  }
+  @container tool (max-width: 1100px) {
+    .split,
+    .split:not(.open) {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .split.open {
       grid-template-columns: minmax(0, 1fr) 320px;
+    }
+    .hint {
+      display: none;
+    }
+  }
+  /* beside the agent: the request opened takes the place of the list, and closing it brings the list back */
+  @container tool (max-width: 760px) {
+    .top {
+      display: none;
+    }
+    .flow {
+      padding: 10px 12px;
+    }
+    .bar {
+      padding: 0 12px 10px;
+      flex-wrap: wrap;
+    }
+    .flow + .bar {
+      padding-top: 0;
+    }
+    .bar:first-of-type {
+      padding-top: 10px;
+    }
+    .bar .finder {
+      flex: 1 1 120px;
+      margin: 0;
+    }
+    .split.open {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .split.open .table {
+      display: none;
+    }
+    .detail {
+      border-left: 0;
     }
   }
 </style>

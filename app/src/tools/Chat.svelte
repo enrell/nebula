@@ -2,24 +2,27 @@
   // A side chat about the agent in view: questions to a separate opencode session, each with the agent's current
   // context (goal, summary, attempts, last answer), so the agent itself is left alone
   import { app } from '../lib/app.svelte';
+  import Empty from '../components/Empty.svelte';
   import Icon from '../components/Icon.svelte';
   import { Follow } from '../lib/follow.svelte';
   import TimelineItem from '../screens/agents/TimelineItem.svelte';
 
   const agent = $derived(app.agent);
   let side = $state<string | null>(null);
-  let text = $state('');
+  // the agent itself is a new object at each step of its work: only another agent is another chat
+  const on = $derived(app.agent?.session);
+  const text = $derived(app.drafts[`side ${on}`] ?? '');
   const follow = new Follow();
   const items = $derived(side ? (app.timelines[side] ?? []) : []);
   const busy = $derived(side ? app.ws?.agents.find((a) => a.session === agent?.session) && items.at(-1)?.streaming : false);
 
   $effect(() => {
-    const a = agent?.session;
+    const a = on;
     side = null;
     if (!a) return;
     void (async () => {
       const r = await app.run<{ session: string }>('chat.open', { session: a });
-      if (r && agent?.session === a) {
+      if (r && on === a) {
         side = r.session;
         void app.loadTimeline(r.session, true);
       }
@@ -31,28 +34,27 @@
   async function send() {
     const t = text.trim();
     if (!t || !side || !agent) return;
-    text = '';
-    if ((await app.run('agent.prompt', { session: side, text: t, share: [agent.session] })) === null) text = t;
+    const key = `side ${on}`;
+    app.drafts[key] = '';
+    if ((await app.run('agent.prompt', { session: side, text: t, share: [agent.session] })) === null) app.drafts[key] = t;
   }
 </script>
 
 <div class="chat">
-  <div class="body scroll selectable" use:follow.attach><div>
-    {#if !agent}
-      <p class="faint pad">Open an agent to ask about it here.</p>
-    {:else if !side}
-      <p class="faint pad">Opening a side chat about {agent.name}…</p>
-    {:else}
+  <div class="body scroll selectable" use:follow.attach><div class="in" class:none={!items.length}>
+    {#if agent && !side}
+      <Empty icon="chat" title="Opening a side chat…" />
+    {:else if agent}
       {#each items.filter((i) => i.kind !== 'context') as item (item.id)}
         <TimelineItem {item} color={agent.color} />
       {:else}
-        <p class="faint pad">Ask about {agent.name}'s work: what it tried, why, what is left. Each question takes its current context; {agent.name} is left alone.</p>
+        <Empty icon="chat" title="Ask about {agent.name}">What it tried, why, what is left. Each question takes its current context, and it is not interrupted.</Empty>
       {/each}
     {/if}
   </div></div>
   <form class="box" onsubmit={(e) => (e.preventDefault(), send())}>
     <label class="visually-hidden" for="side-chat">Ask about {agent?.name ?? 'the agent'}</label>
-    <textarea id="side-chat" rows="1" bind:value={text} disabled={!side} placeholder="Ask about {agent?.name ?? 'the agent'}" onkeydown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), send())}></textarea>
+    <textarea id="side-chat" rows="1" bind:value={() => text, (v) => (app.drafts[`side ${on}`] = v)} disabled={!side} placeholder="Ask about {agent?.name ?? 'the agent'}" onkeydown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), send())}></textarea>
     <button class="send" type="submit" aria-label="Ask" disabled={!text.trim() || !side || !!busy}><Icon name="arrow" size={13} /></button>
   </form>
 </div>
@@ -69,9 +71,8 @@
     overflow-y: auto;
     padding: 12px 18px;
   }
-  .pad {
-    padding: 16px 4px;
-    font-size: var(--text-sm);
+  .in.none {
+    height: 100%;
   }
   .box {
     display: flex;
@@ -113,7 +114,7 @@
     transform: rotate(-90deg);
   }
   .send:disabled {
-    background: var(--bg-4);
+    background: var(--off);
     color: var(--text-3);
   }
 </style>

@@ -50,11 +50,10 @@
   async function saveDraft() {
     const d = $state.snapshot(draft);
     const id = d.was || d.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    if (!d.was && list.some((x) => x.id === id)) return app.toast('error', `There is a connector called ${list.find((x) => x.id === id)!.name} already: change that one, or give this another name`);
     const words = (t: string) => t.trim().split(/[\s,]+/).filter(Boolean);
-    const before = JSON.stringify(list);
-    await put({ id, name: d.name.trim(), modes: d.modes, ask: d.ask, ...(d.kind === 'url' ? { url: d.url.trim() } : { command: words(d.command), env: words(d.env) }) });
     // refused: the reason is a toast, and what was typed stays
-    if (JSON.stringify(app.settings?.connectors) !== before) editing = false;
+    if (await put({ id, name: d.name.trim(), modes: d.modes, ask: d.ask, ...(d.kind === 'url' ? { url: d.url.trim() } : { command: words(d.command), env: words(d.env) }) })) editing = false;
   }
   const flip = (c: Connector, m: WorkMode) => put({ ...$state.snapshot(c), modes: c.modes.includes(m) ? c.modes.filter((x) => x !== m) : [...c.modes, m] });
   async function remove(c: Connector) {
@@ -124,7 +123,7 @@
     {/if}
   </section>
 {:else}
-  <p class="faint none">None yet.</p>
+  <p class="faint none">None yet. Pick one below, or add your own.</p>
 {/each}
 
 <div class="grid">
@@ -148,7 +147,7 @@
     {@const st = tools?.[c.id]}
     <div class="tr">
       <span class="grow tname"><Icon name={c.icon} size={14} /> {c.name}</span>
-      <span class="w-desc faint small ellipsis" title={st?.detail}>{c.what}</span>
+      <span class="w-desc faint small" title={st?.detail}>{c.what}</span>
       <span class="w-cat"><span class="cat mono">{c.cat}</span></span>
       <span class="w-act">
         {#if !st}<span class="faint small">{checking ? 'Checking…' : ''}</span>
@@ -179,7 +178,7 @@
       <p class="faint small">It runs on {app.remote ?? 'this machine'} as you. Only add one you trust.</p>
     {/if}
   </form>
-  {#snippet footer()}<Button variant="cta" onclick={saveDraft} disabled={!draft.name.trim() || !(draft.kind === 'url' ? draft.url : draft.command).trim()}>Save</Button>{/snippet}
+  {#snippet footer()}<Button variant="primary" onclick={saveDraft} disabled={!draft.name.trim() || !(draft.kind === 'url' ? draft.url : draft.command).trim()}>Save</Button>{/snippet}
 </Dialog>
 
 <style>
@@ -218,7 +217,7 @@
     height: 24px;
     padding: 0 9px;
     border: 1px solid var(--line-2);
-    border-radius: 12px;
+    border-radius: var(--radius);
     background: transparent;
     color: var(--text-3);
     font-size: var(--text-sm);

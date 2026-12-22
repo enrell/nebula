@@ -5,7 +5,7 @@
   import { flip, fly, slide } from '../../lib/motion';
   import { cubicOut } from 'svelte/easing';
   import { app } from '../../lib/app.svelte';
-  import { ago } from '../../lib/format';
+  import { called, ago } from '../../lib/format';
   import { MODE_INFO, modeInfo } from '../../lib/modes';
   import type { Project, WorkMode } from '../../lib/types';
   import Icon from '../Icon.svelte';
@@ -142,7 +142,7 @@
                   style="--c: var(--agent-{a.color % 8})"
                   onclick={() => app.select(a.session)}
                   aria-current={on ? 'true' : undefined}
-                  title="{a.task ? 'Task ' : ''}{a.letter} · {a.name}{a.summary || a.goal ? `\n${a.summary || a.goal}` : ''}{a.playbook ? `\n${a.playbook.name}: ${a.playbook.steps.filter((s) => s.state === 'done').length} of ${a.playbook.steps.length} steps` : ''}{inView ? `\nAlt+${app.agents.indexOf(a) + 1}` : ''}"
+                  title="{a.task ? 'Task ' : ''}{called(a)}{a.summary || a.goal ? `\n${a.summary || a.goal}` : ''}{a.playbook ? `\n${a.playbook.name}: ${a.playbook.steps.filter((s) => s.state === 'done').length} of ${a.playbook.steps.length} steps` : ''}{inView ? `\nAlt+${app.agents.indexOf(a) + 1}` : ''}"
                 >
                   <span class="dot-c" class:pulse={st === 'working'} aria-hidden="true"></span>
                   <span class="name ellipsis">{a.name}</span>
@@ -231,6 +231,12 @@
     flex-grow: 4.2;
     background: var(--bg-4);
     color: var(--text);
+  }
+  /* the narrow sidebar: the whole name of the longest one */
+  @media (max-width: 1010px) {
+    .modes button.on {
+      flex-grow: 5.8;
+    }
   }
   .mlabel {
     display: grid;

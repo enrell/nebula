@@ -2,8 +2,8 @@
   // The right side: tools as tabs beside the agent (Live working, Case, Requests, Tests, Review, Subagents, Files,
   // Terminal, Browser, Side chat, Pull requests). "+" opens the Tools page with what the session touched lately. A tool
   // can take the whole window (expand) and come back.
-  import { untrack } from 'svelte';
-  import { flip, fly, still } from '../../lib/motion';
+  import { flip, fly } from '../../lib/motion';
+  import { strip } from '../../lib/strip';
   import { cubicOut } from 'svelte/easing';
   import { app, TOOLS, type Tool } from '../../lib/app.svelte';
   import { touched } from '../../lib/recent';
@@ -30,36 +30,6 @@
   });
   const recentIcon = { file: 'file', link: 'link', pr: 'diff' } as const;
 
-  let shells = $state<string[]>([]);
-  $effect(() => {
-    const dir = app.ws?.dir;
-    const open = new Set(app.projects.map((p) => p.dir));
-    const keep = untrack(() => shells).filter((d) => open.has(d) && app.panel.tabs.includes('terminal'));
-    if (dir && app.panel.active === 'terminal' && !keep.includes(dir)) keep.push(dir);
-    if (keep.join('\n') !== untrack(() => shells).join('\n')) shells = keep;
-  });
-
-  // more tabs than fit: the one in use comes into view, and the sides that hide some fade out
-  let strip: HTMLDivElement | undefined = $state();
-  let past = $state(false);
-  let more = $state(false);
-  function edges() {
-    if (!strip) return;
-    past = strip.scrollLeft > 1;
-    more = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1;
-  }
-  $effect(() => {
-    const tab = app.panel.active;
-    void app.panel.tabs.length;
-    if (!strip) return;
-    const seen = new ResizeObserver(() => {
-      strip?.querySelector(`[data-tool="${tab}"]`)?.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: still() ? 'auto' : 'smooth' });
-      edges();
-    });
-    seen.observe(strip);
-    return () => seen.disconnect();
-  });
-
   async function openRecent(r: (typeof recent)[number]) {
     if (r.kind === 'file') {
       app.openTool('files');
@@ -75,7 +45,7 @@
 
 <aside class="panel" class:expanded={app.panel.expanded} aria-label="Tools" in:fly={{ x: 16, duration: 200, easing: cubicOut }}>
   <header class="bar">
-    <div class="tabs" role="tablist" aria-label="Open tools" class:left={past} class:right={more} bind:this={strip} onscroll={edges} onwheel={(e) => !e.deltaX && strip && (strip.scrollLeft += e.deltaY)}>
+    <div class="tabs strip" role="tablist" aria-label="Open tools" use:strip={`[data-tool="${app.panel.active}"]`}>
     {#each app.panel.tabs as t (t)}
       {@const m = meta(t)}
       <div class="tab" class:on={app.panel.active === t} data-tool={t} animate:flip={{ duration: 180 }} in:fly={{ x: 8, duration: 160, easing: cubicOut }}>
@@ -87,15 +57,11 @@
     <button class="tool" class:on={app.panel.active === 'launcher'} aria-label="Open a tool" title="Tools" onclick={() => (app.panel.active = 'launcher')}><Icon name="plus" size={14} /></button>
     <span class="grow"></span>
     <button class="tool" aria-label={app.panel.expanded ? 'Back beside the agent' : 'Use the whole window'} title={app.panel.expanded ? 'Back beside the agent' : 'Use the whole window'} onclick={() => (app.panel.expanded = !app.panel.expanded)}><Icon name={app.panel.expanded ? 'collapse' : 'expand'} size={14} /></button>
-    <button class="tool" aria-label="Hide the panel" title="Hide (Ctrl+\)" onclick={() => ((app.panel.open = false), (app.panel.expanded = false))}><Icon name="x" size={14} /></button>
+    <button class="tool" aria-label="Hide the panel" title="Hide (Ctrl+\)" onclick={() => ((app.panelOpen = false), (app.panel.expanded = false))}><Icon name="x" size={14} /></button>
   </header>
 
-  <!-- a workspace's shell goes on while another tool or another workspace is in view -->
-  {#each shells as dir (dir)}
-    <div class="body shell" hidden={!(app.panel.active === 'terminal' && dir === app.ws?.dir)}><Terminal {dir} /></div>
-  {/each}
   {#key app.ws?.dir}
-  <div class="body" hidden={app.panel.active === 'terminal'}>
+  <div class="body">
     {#if app.panel.active === 'launcher'}
       <div class="launcher scroll">
         <div class="lwrap">
@@ -122,7 +88,8 @@
         </div>
       </div>
     {:else if app.panel.active === 'live'}
-      {#if app.agent}<Aside agent={app.agent} embedded onclose={() => (app.panel.open = false)} />{:else}<p class="faint empty pad">Open an agent to see what it tries.</p>{/if}
+      {#if app.agent}{#key app.agent.session}<Aside agent={app.agent} />{/key}{/if}
+    {:else if app.panel.active === 'terminal'}<Terminal dir={app.ws!.dir} />
     {:else if app.panel.active === 'case'}<Case />
     {:else if app.panel.active === 'requests'}<Requests />
     {:else if app.panel.active === 'tests'}<Tests />
@@ -138,9 +105,6 @@
 </aside>
 
 <style>
-  .body[hidden] {
-    display: none;
-  }
   .panel {
     display: flex;
     flex-direction: column;
@@ -158,20 +122,9 @@
     border-bottom: 1px solid var(--line);
   }
   .tabs {
-    --l: 0px;
-    --r: 0px;
     display: flex;
     gap: 4px;
     min-width: 0;
-    overflow-x: auto;
-    scrollbar-width: none;
-    mask-image: linear-gradient(90deg, transparent, black var(--l), black calc(100% - var(--r)), transparent);
-  }
-  .tabs.left {
-    --l: 28px;
-  }
-  .tabs.right {
-    --r: 28px;
   }
   .tab {
     display: flex;
@@ -186,11 +139,10 @@
     align-items: center;
     gap: 7px;
     height: 28px;
-    padding: 0 4px 0 10px;
+    padding: 0 6px 0 10px;
     border: 0;
     background: transparent;
     color: inherit;
-    min-width: 110px;
     font-size: var(--text-sm);
     font-weight: 500;
     white-space: nowrap;
@@ -198,9 +150,9 @@
   .tab .close {
     display: grid;
     place-items: center;
-    width: 20px;
-    height: 20px;
-    margin-right: 4px;
+    width: 24px;
+    height: 24px;
+    margin-right: 2px;
     border: 0;
     border-radius: var(--radius-sm);
     background: transparent;
@@ -246,6 +198,8 @@
     min-height: 0;
     position: relative;
     overflow: hidden;
+    /* a tool lays itself out by the room it has here, not by the window's */
+    container: tool / inline-size;
   }
   .body > :global(*) {
     height: 100%;
@@ -258,7 +212,7 @@
   }
   .lwrap {
     width: min(460px, 100% - 48px);
-    padding: 15vh 0 40px;
+    padding: clamp(24px, 12vh, 120px) 0 40px;
   }
   h3 {
     margin: 0 0 12px;
@@ -267,8 +221,8 @@
   }
   .grid {
     display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 6px 16px;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: 6px;
     margin-bottom: 32px;
   }
   .card {
@@ -325,8 +279,5 @@
   .empty {
     padding: 4px 12px;
     font-size: var(--text-sm);
-  }
-  .pad {
-    padding: 24px;
   }
 </style>

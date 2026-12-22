@@ -92,7 +92,7 @@
     height: 22px;
     flex: none;
     border: 0;
-    border-radius: 5px;
+    border-radius: var(--radius);
     background: transparent;
     color: var(--text-3);
   }
@@ -116,7 +116,7 @@
     font-size: 10.5px;
     font-weight: 600;
     padding: 1px 6px;
-    border-radius: 5px;
+    border-radius: var(--radius);
     color: var(--accent);
     background: var(--accent-bg);
   }
@@ -130,7 +130,7 @@
   .pill {
     display: inline-block;
     padding: 0 7px;
-    border-radius: 9px;
+    border-radius: var(--radius);
     font-size: 11px;
     font-weight: 600;
     line-height: 18px;

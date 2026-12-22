@@ -193,7 +193,7 @@
     height: 20px;
     padding: 0 8px;
     border: 0;
-    border-radius: 5px;
+    border-radius: var(--radius);
     background: transparent;
     color: var(--text-3);
     font-family: var(--font-ui);

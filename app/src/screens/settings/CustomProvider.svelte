@@ -128,9 +128,9 @@
   {#snippet footer()}
     {#if seen}
       {#if !remove}<Button variant="ghost" onclick={() => (seen = null)}>Back</Button>{/if}
-      <Button variant={remove ? 'danger' : 'cta'} onclick={save} disabled={busy}>{remove ? 'Remove' : 'Save'}</Button>
+      <Button variant={remove ? 'danger' : 'primary'} onclick={save} disabled={busy}>{remove ? 'Remove' : 'Save'}</Button>
     {:else}
-      <Button variant="cta" onclick={preview} disabled={busy || (!remove && !ready)}>See the change</Button>
+      <Button variant="primary" onclick={preview} disabled={busy || (!remove && !ready)}>See the change</Button>
     {/if}
   {/snippet}
 </Dialog>
@@ -161,8 +161,11 @@
     margin-bottom: 6px;
     font-weight: 500;
   }
-  input:not([type='checkbox']),
   select {
+    width: 100%;
+    height: 32px;
+  }
+  input:not([type='checkbox']) {
     width: 100%;
     height: 32px;
     padding: 0 10px;

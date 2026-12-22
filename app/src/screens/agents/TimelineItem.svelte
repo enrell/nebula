@@ -4,7 +4,7 @@
   import type { Item } from '../../lib/types';
   import Markdown from '../../components/Markdown.svelte';
   import Streamed from '../../components/Streamed.svelte';
-  import { duration, plainText } from '../../lib/format';
+  import { called, duration, plainText } from '../../lib/format';
   import Icon from '../../components/Icon.svelte';
   import AgentBadge from '../../components/AgentBadge.svelte';
   import { copy } from '../../lib/export';
@@ -95,7 +95,7 @@
         <div class="fwd" role="group" aria-label="Send this answer to another agent">
           <span class="faint">Send to</span>
           {#each others as o (o.session)}
-            <button title="Add this answer (or the part you selected) to {o.letter} · {o.name}'s draft" onclick={() => forward(o.session)}><AgentBadge letter={o.letter} color={o.color} size={18} /></button>
+            <button title="Add this answer (or the part you selected) to {called(o)}'s draft" onclick={() => forward(o.session)}><AgentBadge letter={o.letter} color={o.color} size={18} /></button>
           {/each}
         </div>
         {/if}
@@ -213,8 +213,7 @@
     background: var(--bubble);
   }
   .user.queued {
-    opacity: 0.8;
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--needs) 45%, transparent);
+    border-color: color-mix(in srgb, var(--needs) 45%, transparent);
   }
   .who {
     display: flex;
@@ -259,7 +258,7 @@
     align-items: center;
     gap: 4px;
     padding: 0 6px;
-    border-radius: 9px;
+    border-radius: var(--radius);
     font-size: 10.5px;
     font-weight: 500;
     line-height: 17px;
@@ -388,7 +387,7 @@
   .fwd button {
     display: inline-flex;
     padding: 2px;
-    border-radius: 6px;
+    border-radius: var(--radius);
     transition: background var(--dur-1) var(--ease);
   }
   .fwd button:hover {
@@ -417,13 +416,17 @@
     background: var(--hover);
     color: var(--text);
   }
+  /* its place is kept, so nothing moves when it shows */
   .row :global(.chev) {
-    display: none;
+    flex: none;
     color: var(--text-3);
+    opacity: 0;
+    transition: opacity var(--dur-1) var(--ease);
   }
   .row:hover :global(.chev),
+  .row:focus-visible :global(.chev),
   .row[aria-expanded='true'] :global(.chev) {
-    display: inline-block;
+    opacity: 1;
   }
   .reasoning .row {
     font-size: var(--text-sm);
@@ -461,7 +464,7 @@
     place-items: center;
     width: 20px;
     height: 20px;
-    border-radius: 5px;
+    border-radius: var(--radius);
     background: var(--bg-3);
     color: var(--text-2);
     flex: none;
@@ -510,7 +513,6 @@
   .took {
     font-size: 11px;
     font-variant-numeric: tabular-nums;
-    opacity: 0.8;
   }
   .detail {
     margin: 2px 0 8px 36px;
@@ -535,12 +537,18 @@
     border-color: transparent;
   }
   .context {
-    margin: 6px 0;
-    border-radius: var(--radius-lg);
+    margin: 6px -8px;
+    border-radius: var(--radius);
     background: var(--raised);
   }
   .context .row {
+    width: 100%;
+    margin: 0;
     font-size: var(--text-sm);
+  }
+  .context .received {
+    margin: 0;
+    padding: 5px 8px;
   }
   .ctx {
     margin: 0 8px 8px;
@@ -553,7 +561,7 @@
     display: flex;
     align-items: center;
     gap: 7px;
-    padding: 4px 8px;
+    padding: 4px 0;
     font-size: var(--text-sm);
     color: var(--text-3);
   }
@@ -565,7 +573,7 @@
     display: flex;
     gap: 8px;
     align-items: flex-start;
-    margin: 6px 0;
+    margin: 6px -12px;
     padding: 9px 12px;
     border-radius: var(--radius);
     background: var(--bad-bg);

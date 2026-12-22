@@ -51,13 +51,13 @@
 
 <Dialog bind:open={app.resumeOpen} title="Resume a session" width={640}>
   <div class="top">
-    <label class="search">
+    <label class="finder">
       <Icon name="search" size={13} />
       <span class="visually-hidden">Search sessions by title</span>
       <!-- svelte-ignore a11y_autofocus -->
       <input bind:value={query} oninput={typed} placeholder="Search by title" autofocus />
     </label>
-    <div class="scope" role="radiogroup" aria-label="Where">
+    <div class="seg" role="radiogroup" aria-label="Where">
       <button role="radio" aria-checked={!all} class:on={!all} onclick={() => ((all = false), load())}>This folder</button>
       <button role="radio" aria-checked={all} class:on={all} onclick={() => ((all = true), load())}>Every folder</button>
     </div>
@@ -96,42 +96,8 @@
     align-items: center;
     gap: 10px;
   }
-  .search {
+  .finder {
     flex: 1;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    height: 30px;
-    padding: 0 9px;
-    border: 1px solid var(--line-2);
-    border-radius: var(--radius);
-    color: var(--text-3);
-  }
-  .search input {
-    flex: 1;
-    border: 0;
-    outline: none;
-    background: transparent;
-    color: var(--text);
-    font: inherit;
-  }
-  .scope {
-    display: flex;
-    border: 1px solid var(--line-2);
-    border-radius: var(--radius);
-    overflow: hidden;
-  }
-  .scope button {
-    height: 28px;
-    padding: 0 10px;
-    border: 0;
-    background: transparent;
-    color: var(--text-2);
-    font-size: var(--text-sm);
-  }
-  .scope button.on {
-    background: var(--bg-4);
-    color: var(--text);
   }
   .lead {
     margin: 10px 0 8px;

@@ -55,6 +55,7 @@
     animation: breathe 1.4s ease-in-out infinite;
   }
   .s-waiting {
+    gap: 8px;
     color: var(--needs);
     font-weight: 500;
   }
@@ -64,7 +65,7 @@
   .s-waiting .dot::after {
     content: '';
     position: absolute;
-    inset: -4px;
+    inset: -3px;
     border-radius: 50%;
     border: 1.5px solid var(--needs);
     animation: ping 1.6s var(--ease) infinite;
@@ -92,7 +93,7 @@
     }
     100% {
       opacity: 0;
-      transform: scale(1.5);
+      transform: scale(1.35);
     }
   }
 </style>

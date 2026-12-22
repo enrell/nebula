@@ -53,7 +53,7 @@
     {#if open}
       <div class="pop" role="dialog" aria-label="Context" transition:fly={{ y: 4, duration: 130 }}>
         {#if use}
-          <div class="top"><span class="t">Context</span><span class="n mono">{tokens(use.total)}{#if use.max}<span class="faint"> / {tokens(use.max)}</span>{/if}</span></div>
+          <div class="top"><span class="t">Context</span><span class="mono">{tokens(use.total)}{#if use.max}{' '}<span class="faint">of {tokens(use.max)}</span>{/if}</span></div>
           {#if parts.length}
             <ul>
               {#each parts.slice(0, 8) as p (p.name)}
@@ -85,6 +85,7 @@
 <style>
   .ctx {
     position: relative;
+    flex: none;
   }
   .trigger {
     display: flex;
@@ -202,5 +203,15 @@
   }
   .compact:disabled {
     color: var(--text-3);
+  }
+  @container composer (max-width: 600px) {
+    .ctx {
+      position: static;
+    }
+    .pop {
+      right: 8px;
+      bottom: 40px;
+      max-width: calc(100% - 16px);
+    }
   }
 </style>

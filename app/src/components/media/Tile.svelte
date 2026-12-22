@@ -5,6 +5,7 @@
   import { canPlay, NO_PLAYER, hold, sizeText, thumb, type Place } from '../../lib/media';
   import type { MediaFile } from '../../lib/types';
   import Icon from '../Icon.svelte';
+  import Sound from './Sound.svelte';
   let { file, place = {}, square = false, onopen }: { file: MediaFile; place?: Place; square?: boolean; onopen: () => void } = $props();
 
   const ICON = { image: 'image', video: 'play', audio: 'sound', model: 'cube' } as const;
@@ -42,7 +43,7 @@
   <div class="sound" bind:this={el} title={failed && !canPlay() ? NO_PLAYER : undefined}>
     <Icon name="sound" size={14} />
     <span class="name ellipsis" title={file.rel}>{name}</span>
-    {#if src}<audio controls {src} preload="metadata"></audio>{:else}<span class="faint">{failed || sizeText(file.size)}</span>{/if}
+    {#if src}<Sound {src} {name} />{:else}<span class="faint">{failed || sizeText(file.size)}</span>{/if}
   </div>
 {:else}
   <button class="tile" class:square bind:this={el} onclick={onopen} title="{file.rel} · {sizeText(file.size)}" aria-label="Open {name}">
@@ -138,6 +139,11 @@
     opacity: 0;
     transition: opacity var(--dur-2) var(--ease);
   }
+  /* no picture behind it: the name is on the tile itself */
+  .tile:has(.blank) .name {
+    background: none;
+    color: var(--text-2);
+  }
   .square:hover .name,
   .square:focus-visible .name,
   .square:has(.blank) .name {
@@ -156,11 +162,8 @@
     font-size: var(--text-sm);
   }
   .sound .name {
-    flex: 1;
+    flex: 0 1 auto;
     min-width: 60px;
-  }
-  audio {
-    height: 32px;
-    max-width: 300px;
+    max-width: 45%;
   }
 </style>

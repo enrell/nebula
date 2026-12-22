@@ -70,6 +70,12 @@ export function lookOf(stored: unknown): Look {
 
 const clamp = (n: number, lo: number, hi: number) => (Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : lo);
 
+/** how light a color is, 0 to 1 (WCAG): what can be read on it follows */
+function luminance(hex: string): number {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
 const FONTS = {
   inter: "'Inter Variable', 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif",
   system: "system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif",
@@ -99,6 +105,7 @@ export function applyLook(l: Look, dark: boolean) {
   // colors, in the dark theme only: the light one keeps its own
   const c = (v: string) => (dark && v ? v : null);
   set('--cta', c(l.accent));
+  set('--cta-text', c(l.accent) && (luminance(l.accent) > 0.2 ? '#140800' : '#ffffff'));
   set('--bg-1', c(l.background));
   set('--bg', dark && l.background ? `color-mix(in srgb, ${l.background} 88%, black)` : null);
   set('--text', c(l.foreground));
@@ -109,7 +116,7 @@ export function applyLook(l: Look, dark: boolean) {
   else {
     const toward = d > 0 ? (dark ? '#ffffff' : '#000000') : dark ? '#000000' : '#ffffff';
     const mix = (base: string, max: number) => `color-mix(in srgb, ${base}, ${toward} ${Math.round(Math.abs(d) * max)}%)`;
-    const base = dark ? { line: '#2b2b2b', line2: '#303030', line3: '#3d3d3d', t2: '#a8a8a8', t3: '#737373' } : { line: '#e7e7ea', line2: '#dadade', line3: '#c4c4ca', t2: '#4a4d55', t3: '#686c75' };
+    const base = dark ? { line: '#2b2b2b', line2: '#303030', line3: '#3d3d3d', t2: '#b4b4b4', t3: '#8f8f8f' } : { line: '#e7e7ea', line2: '#dadade', line3: '#c4c4ca', t2: '#44474f', t3: '#5f636b' };
     set('--line', mix(base.line, 30));
     set('--line-2', mix(base.line2, 30));
     set('--line-3', mix(base.line3, 30));

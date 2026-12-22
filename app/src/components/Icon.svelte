@@ -55,6 +55,7 @@
     pencil: 'M15.5 5.5l3 3L8 19H5v-3zM13.5 7.5l3 3',
     trash: 'M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13',
     sidebar: 'M4 5h16v14H4zM9.5 5v14',
+    panel: 'M4 5h16v14H4zM14.5 5v14',
     command: 'M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z',
     display: 'M4 5h16v11H4zM9 20h6M12 16v4',
     target: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM12 12h.01',

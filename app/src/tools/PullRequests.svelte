@@ -5,6 +5,8 @@
   import { app } from '../lib/app.svelte';
   import { ago } from '../lib/format';
   import { openOutside } from '../lib/open';
+  import Button from '../components/Button.svelte';
+  import Empty from '../components/Empty.svelte';
   import Icon from '../components/Icon.svelte';
 
   interface Pr {
@@ -45,18 +47,20 @@
 </script>
 
 <div class="prs scroll">
-  <header class="head">
+  <header class="head" hidden={!data?.items.length}>
     <span class="faint">{data?.tool === 'glab' ? 'Merge requests' : 'Pull requests'}{data?.items.length ? ` · ${data.items.length} open` : ''}</span>
     <button class="b" aria-label="Refresh" title="Refresh" onclick={load} disabled={loading}><Icon name="refresh" size={13} /></button>
   </header>
   {#if loading && !data}
-    <p class="faint pad">Asking gh and glab…</p>
+    <Empty icon="diff" title="Asking gh and glab…" />
   {:else if data && !data.tool}
-    <div class="pad">
-      <p class="muted">No GitHub or GitLab repository here, or gh and glab are not signed in.</p>
-      <p class="faint mono small">{data.error}</p>
-      <p class="faint small">Sign in with <span class="mono">gh auth login</span> or <span class="mono">glab auth login</span> on {app.remote ?? 'this machine'}.</p>
-    </div>
+    <Empty icon="diff" title="No repository to ask">
+      This folder has no GitHub or GitLab remote, or neither command is signed in: run <span class="mono">gh auth login</span> or <span class="mono">glab auth login</span> on {app.remote ?? 'this machine'}.
+      {#if data.error}<details><summary>What they said</summary><span class="mono said selectable">{data.error}</span></details>{/if}
+      {#snippet actions()}<Button size="sm" icon="refresh" onclick={load} disabled={loading}>Try again</Button>{/snippet}
+    </Empty>
+  {:else if data && !data.items.length}
+    <Empty icon="diff" title="No open {data.tool === 'glab' ? 'merge' : 'pull'} requests" />
   {:else if data}
     <ul>
       {#each data.items as pr (pr.number)}
@@ -83,8 +87,6 @@
             </div>
           {/if}
         </li>
-      {:else}
-        <li class="faint pad">No open {data.tool === 'glab' ? 'merge' : 'pull'} requests.</li>
       {/each}
     </ul>
   {/if}
@@ -217,9 +219,20 @@
     color: var(--text);
     font-weight: 600;
   }
-  .pad {
-    padding: 16px 6px;
-    font-size: var(--text-sm);
+  .head[hidden] {
+    display: none;
+  }
+  details {
+    margin-top: 10px;
+  }
+  summary {
+    cursor: default;
+  }
+  .said {
+    display: block;
+    margin-top: 6px;
+    font-size: var(--text-xs);
+    white-space: pre-wrap;
   }
   .small {
     font-size: var(--text-xs);

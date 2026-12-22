@@ -1,11 +1,13 @@
 <script lang="ts">
-  import { fade, slide } from '../lib/motion';
+  import { slide } from '../lib/motion';
+  import { strip } from '../lib/strip';
   import { cubicOut } from 'svelte/easing';
   import { app } from '../lib/app.svelte';
-  import { ago, decodeJwt, fieldLabel, fieldText, until } from '../lib/format';
+  import { called, ago, decodeJwt, fieldLabel, fieldText, until } from '../lib/format';
   import type { Entry } from '../lib/types';
   import Icon from '../components/Icon.svelte';
   import Button from '../components/Button.svelte';
+  import Empty from '../components/Empty.svelte';
   import AgentBadge from '../components/AgentBadge.svelte';
   import FieldValue from '../components/FieldValue.svelte';
   import EntryEditor from '../components/EntryEditor.svelte';
@@ -82,37 +84,35 @@
 
 <div class="screen">
   <header class="top">
-    <div>
-      <h1>Case</h1>
-      <p class="muted">What the investigation knows and keeps using: the agents record it as they work, and you can correct it.</p>
-    </div>
-    <div class="tools">
-      {#if unseen}<Button size="sm" variant="ghost" icon="check" onclick={() => app.run('catalog.seen')} title="Clear the marks on entries that changed since you looked">{allNew ? `${unseen} new · mark seen` : `${unseen} changed · mark seen`}</Button>{/if}
-      <Button size="sm" variant="primary" icon="plus" onclick={() => edit(null, filter === 'all' ? 'note' : filter)}>Add entry</Button>
-    </div>
+    <h1>Case</h1>
+    <p class="muted">What the investigation knows and keeps using: the agents record it as they work, and you can correct it.</p>
   </header>
   <div class="filters">
-    <div class="seg" role="tablist" aria-label="Kinds">
+    <div class="seg strip" role="tablist" aria-label="Kinds" use:strip={'.on'}>
       <button role="tab" aria-selected={filter === 'all'} class:on={filter === 'all'} onclick={() => (filter = 'all')}>All <span class="n">{all.length - requests}</span></button>
       {#each Object.entries(KIND) as [k, meta] (k)}
         {#if counts[k]}<button role="tab" aria-selected={filter === k} class:on={filter === k} onclick={() => (filter = k)}>{meta.label} <span class="n">{counts[k]}</span></button>{/if}
       {/each}
     </div>
     {#if requests}<button class="to-req" onclick={() => app.openTool('requests')}><Icon name="request" size={13} /> {requests} requests <Icon name="arrow" size={12} /></button>{/if}
-    <label class="search">
-      <Icon name="search" size={14} />
+    <label class="finder">
+      <Icon name="search" size={13} />
       <span class="visually-hidden">Filter entries</span>
       <input bind:value={q} placeholder="Filter" />
     </label>
+    {#if unseen}<Button size="sm" variant="ghost" icon="check" onclick={() => app.run('catalog.seen')} title="{unseen} {allNew ? 'new' : 'changed since you looked'}: clear their marks">Mark {unseen} seen</Button>{/if}
+    <Button size="sm" variant="primary" icon="plus" onclick={() => edit(null, filter === 'all' ? 'note' : filter)}>Add entry</Button>
   </div>
 
   <div class="body scroll">
     {#if !groups.length}
-      <div class="empty" in:fade>
-        <Icon name="database" size={28} stroke={1.4} />
-        <h2>{q || filter !== 'all' ? 'Nothing matches' : 'Nothing recorded yet'}</h2>
-        <p class="muted">The agents add to it with <span class="mono">nebula_catalog_put</span> as they work: the credentials and cookies the tests use, tokens, protections, cryptography, routes in the app's order, hypotheses and measurements.</p>
-      </div>
+      {#if q || filter !== 'all'}
+        <Empty icon="search" title="Nothing matches">
+          {#snippet actions()}<Button size="sm" onclick={() => ((q = ''), (filter = 'all'))}>Show everything</Button>{/snippet}
+        </Empty>
+      {:else}
+        <Empty icon="database" title="Nothing recorded yet">The agents write here as they work: credentials and cookies the tests use, tokens, protections, routes in the app's order, hypotheses and measurements.</Empty>
+      {/if}
     {:else}
       {#each groups as g (g.kind)}
         <section class="group">
@@ -146,8 +146,8 @@
                       {/each}
                     </dl>
                     <div class="acts">
-                      <span class="faint meta">by {e.by === 'examiner' ? 'you' : by ? `${by.letter} · ${by.name}` : e.by} · revision {e.revision} · {new Date(e.updated).toLocaleString()}</span>
-                      {#if target}<Button size="sm" variant="ghost" icon="link" onclick={() => attach(e)} title="Adds this entry to {target.letter} · {target.name}'s draft">Add to {target.letter}'s message</Button>{/if}
+                      <span class="faint meta">by {e.by === 'examiner' ? 'you' : by ? `${called(by)}` : e.by} · revision {e.revision} · {new Date(e.updated).toLocaleString()}</span>
+                      {#if target}<Button size="sm" variant="ghost" icon="link" onclick={() => attach(e)} title="Adds this entry to {called(target)}'s draft">Add to {target.letter}'s message</Button>{/if}
                       <Button size="sm" variant="ghost" icon="pencil" onclick={() => edit(e)}>Edit</Button>
                     </div>
                   </div>
@@ -170,10 +170,6 @@
     flex-direction: column;
   }
   .top {
-    display: flex;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: 16px;
     padding: 20px 28px 12px;
   }
   h1 {
@@ -186,44 +182,16 @@
     margin: 4px 0 0;
     max-width: 72ch;
   }
-  .tools {
-    display: flex;
-    gap: 6px;
-  }
   .filters {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     padding: 0 28px 12px;
     border-bottom: 1px solid var(--line);
   }
-  .seg {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 2px;
-    padding: 2px;
-    border-radius: var(--radius);
-    background: var(--raised);
-    box-shadow: var(--shadow-card);
-  }
-  .seg button {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    height: 24px;
-    padding: 0 9px;
-    border: 0;
-    border-radius: 5px;
-    background: transparent;
-    color: var(--text-2);
-    font-size: var(--text-sm);
-  }
-  .seg button:hover {
-    color: var(--text);
-  }
-  .seg button.on {
-    background: var(--bg-4);
-    color: var(--text);
+  .filters .finder {
+    flex: 0 1 200px;
+    margin-left: auto;
   }
   .n {
     color: var(--text-3);
@@ -233,6 +201,8 @@
     display: flex;
     align-items: center;
     gap: 6px;
+    flex: none;
+    white-space: nowrap;
     height: 26px;
     padding: 0 9px;
     border: 0;
@@ -244,26 +214,6 @@
   .to-req:hover {
     background: var(--hover);
     color: var(--text);
-  }
-  .search {
-    margin-left: auto;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    height: 28px;
-    padding: 0 9px;
-    border-radius: var(--radius);
-    background: var(--raised);
-    color: var(--text-3);
-  }
-  .search input {
-    width: 170px;
-    border: 0;
-    outline: none;
-    background: transparent;
-  }
-  .search:focus-within {
-    box-shadow: 0 0 0 1px var(--accent);
   }
   .body {
     flex: 1;
@@ -346,7 +296,7 @@
     font-size: 11px;
     font-weight: 600;
     padding: 0 7px;
-    border-radius: 9px;
+    border-radius: var(--radius);
     line-height: 18px;
     color: var(--ok);
     background: var(--ok-bg);
@@ -394,20 +344,65 @@
     flex: 1;
     font-size: var(--text-xs);
   }
-  .empty {
-    max-width: 520px;
-    margin: 12vh auto 0;
-    text-align: center;
-    color: var(--text-3);
-  }
-  .empty h2 {
-    margin: 10px 0 6px;
-    font-size: var(--text-lg);
-    font-weight: 600;
-    color: var(--text);
-  }
-  .empty p {
-    margin: 0;
-    line-height: 1.55;
+  /* beside the agent: the tab already names it, and an entry takes two lines */
+  @container tool (max-width: 760px) {
+    .top {
+      display: none;
+    }
+    .filters {
+      flex-wrap: wrap;
+      padding: 10px 12px;
+    }
+    .filters .seg {
+      flex: 1 0 100%;
+    }
+    .filters .finder {
+      flex: 1 1 100px;
+      margin: 0;
+    }
+    .to-req {
+      display: none;
+    }
+    .body {
+      padding: 0 8px 24px;
+    }
+    .line {
+      grid-template-columns: 6px minmax(0, 1fr) auto 18px auto;
+      grid-template-areas: 'mark key sec by when' '. val val val val';
+      gap: 1px 8px;
+      padding: 7px 8px;
+    }
+    .mark {
+      grid-area: mark;
+    }
+    .key {
+      grid-area: key;
+    }
+    .val {
+      grid-area: val;
+      color: var(--text-2);
+    }
+    .sec {
+      grid-area: sec;
+    }
+    .sec .chip {
+      display: none;
+    }
+    .by {
+      grid-area: by;
+    }
+    .when {
+      grid-area: when;
+      min-width: 44px;
+    }
+    .detail {
+      padding: 4px 12px 12px 22px;
+    }
+    .acts {
+      flex-wrap: wrap;
+    }
+    .acts .meta {
+      flex: 1 0 100%;
+    }
   }
 </style>

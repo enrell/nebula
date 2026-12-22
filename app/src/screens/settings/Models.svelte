@@ -48,6 +48,12 @@
   });
   const page = $derived(shown.slice(0, more * 80));
 
+  // the ends of the scale say it; the whole list is in the title
+  const efforts = (v?: string[]) => (!v?.length ? '—' : v.length < 3 ? v.join(', ') : `${v[0]} to ${v[v.length - 1]}`);
+
+  // Claude Code says a model's limits with its answers, not in its list
+  const unsaid = (m: Model, n?: number | null) => (n ? undefined : m.providerID === 'claude' ? 'Claude Code says it once an agent has used this model' : 'Its provider does not say');
+
   function star(m: Model) {
     const r = ref(m);
     void save({ favorites: fav.has(r) ? s!.favorites.filter((x) => x !== r) : [...(s!.favorites ?? []), r] });
@@ -99,7 +105,7 @@
 
 {#if app.ws}
   <div class="mbar">
-    <label class="find"><Icon name="search" size={13} /><span class="visually-hidden">Search models</span><input bind:value={q} placeholder="Search {all.length} models" spellcheck="false" /></label>
+    <label class="finder"><Icon name="search" size={13} /><span class="visually-hidden">Search models</span><input bind:value={q} placeholder="Search {all.length} models" spellcheck="false" /></label>
     <div class="seg" role="radiogroup" aria-label="Which models">
       {#each [['all', 'All'], ['favorites', 'Starred'], ['claude', 'Claude'], ['opencode', 'opencode']] as [id, label] (id)}
         <button role="radio" aria-checked={only === id} class:on={only === id} onclick={() => (only = id as typeof only)}>{label}</button>
@@ -118,9 +124,9 @@
           <span class="tname">{m.name}{#if m.free}<span class="tag ok">free</span>{/if}{#if m === defaultModel}<span class="tag">default</span>{/if}{#if m.tools === false}<span class="tag warn" title="It cannot call tools, so an agent on it can only talk">no tools</span>{/if}</span>
           <span class="mono id faint selectable">{ref(m)}</span>
         </span>
-        <span class="n mono">{m.context ? tokens(m.context) : '—'}</span>
-        <span class="n mono">{m.output ? tokens(m.output) : '—'}</span>
-        <span class="eff faint" title={m.variants?.join(', ')}>{m.variants?.length ? m.variants.join(' · ') : '—'}</span>
+        <span class="n mono" title={unsaid(m, m.context)}>{m.context ? tokens(m.context) : '—'}</span>
+        <span class="n mono" title={unsaid(m, m.output)}>{m.output ? tokens(m.output) : '—'}</span>
+        <span class="eff faint" title={m.variants?.join(', ')}>{efforts(m.variants)}</span>
         <span class="r faint">{m.image ? 'text, images' : 'text'}</span>
         <span class="c mono">{#if m.providerID === 'claude'}<span class="faint">your plan</span>{:else if m.cost && (m.cost.input || m.cost.output)}{price(m.cost.input)} / {price(m.cost.output)}{:else if m.free}0{:else}—{/if}</span>
       </div>
@@ -147,37 +153,20 @@
     gap: 10px;
     margin: 26px 0 10px;
   }
-  .mbar.mbar .seg {
-    margin: 0;
-  }
-  .mbar select {
-    height: 32px;
-    padding: 0 8px;
-    border: 1px solid var(--line-2);
-    border-radius: var(--radius);
-    background: var(--bg);
-  }
-  .find {
-    display: flex;
-    align-items: center;
-    gap: 8px;
+  .mbar .finder {
     flex: 1;
-    height: 32px;
-    padding: 0 10px;
-    border-radius: var(--radius);
-    background: var(--raised);
-    color: var(--text-3);
+    height: 30px;
   }
-  .find input {
-    flex: 1;
-    min-width: 0;
-    border: 0;
-    outline: none;
-    background: transparent;
-    color: var(--text);
-  }
-  .find input:focus-visible {
-    box-shadow: none;
+  @media (max-width: 900px) {
+    .mbar {
+      flex-wrap: wrap;
+    }
+    .mbar .finder {
+      flex-basis: 100%;
+    }
+    .mbar select {
+      margin-left: auto;
+    }
   }
   .models .tr {
     gap: 14px;
@@ -225,7 +214,7 @@
     text-align: right;
   }
   .eff {
-    width: 170px;
+    width: 120px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -249,7 +238,7 @@
   }
   .tag {
     padding: 0 5px;
-    border-radius: 3px;
+    border-radius: var(--radius);
     background: var(--bg-4);
     color: var(--text-2);
     font-size: 10.5px;

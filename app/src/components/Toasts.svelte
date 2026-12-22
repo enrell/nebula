@@ -59,7 +59,7 @@
     background: transparent;
     color: var(--text-3);
     padding: 3px;
-    border-radius: 4px;
+    border-radius: var(--radius);
   }
   button:hover {
     color: var(--text);

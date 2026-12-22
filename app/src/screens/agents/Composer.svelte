@@ -1,9 +1,12 @@
 <script lang="ts">
+  import { called } from '../../lib/format';
+  import { untrack } from 'svelte';
   import { focusHere } from '../../lib/focus';
   import { fly } from '../../lib/motion';
   import { cubicOut } from 'svelte/easing';
   import { app } from '../../lib/app.svelte';
   import type { Agent } from '../../lib/types';
+  import AgentBadge from '../../components/AgentBadge.svelte';
   import Icon from '../../components/Icon.svelte';
   import ModelPicker from './ModelPicker.svelte';
   import EffortPicker from './EffortPicker.svelte';
@@ -16,7 +19,8 @@
   app.ensureComposer(agent.session);
   // the engine's own commands: Claude Code's come once it was asked what it offers here
   $effect(() => {
-    if (!app.commandsOf(agent).length && (agent.engine !== 'claude' || app.snap?.claude.status === 'ready')) void app.loadCommands(agent);
+    void app.commandsRev;
+    if (agent.engine !== 'claude' || app.snap?.claude.status === 'ready') untrack(() => void app.loadCommands(agent));
   });
   const c = $derived(app.composer(agent.session));
   const others = $derived(app.agents.filter((a) => a.session !== agent.session));
@@ -212,7 +216,7 @@
       <span class="faint">With</span>
       {#each c.share as x (x)}
         {@const o = app.agentBy(x)}
-        {#if o}<button class="att" onclick={() => toggleShare(x)} title="{o.letter}'s goal, summary, recent attempts and last answer: click to remove"><span class="ol" style="--oc: var(--agent-{o.color % 8})">{o.letter}</span> {o.name}'s context <Icon name="x" size={10} /></button>{/if}
+        {#if o}<button class="att" onclick={() => toggleShare(x)} title="{o.letter}'s goal, summary, recent attempts and last answer: click to remove"><AgentBadge letter={o.letter} color={o.color} size={16} /> {o.name}'s context <Icon name="x" size={10} /></button>{/if}
       {/each}
       {#if c.catalog}<button class="att" onclick={() => (c.catalog = false)} title="Click to remove"><Icon name="database" size={11} /> the case catalog <Icon name="x" size={10} /></button>{/if}
       {#each c.files as f, i (f.path ?? `${i}:${f.name}`)}
@@ -233,14 +237,14 @@
           <li>
             <button role="option" aria-selected={i === optIndex} class:on={i === optIndex} onmousedown={(e) => (e.preventDefault(), pick(o))} onmouseenter={() => (optIndex = i)}>
               {#if o.kind === 'command'}<span class="oname mono">/{o.name}</span>{#if o.description}<span class="odesc faint ellipsis">{o.description}</span>{/if}
-              {:else if o.kind === 'agent'}<span class="ol" style="--oc: var(--agent-{o.color % 8})">{o.letter}</span><span class="oname">{o.name}</span><span class="odesc faint">its context</span>
+              {:else if o.kind === 'agent'}<AgentBadge letter={o.letter} color={o.color} size={16} /><span class="oname">{o.name}</span><span class="odesc faint">its context</span>
               {:else}<Icon name="file" size={12} /><span class="oname mono ellipsis">{o.path}</span>{/if}
             </button>
           </li>
         {/each}
       </ul>
     {/if}
-    <label class="visually-hidden" for="composer-{agent.session}">Message to {agent.letter} · {agent.name}</label>
+    <label class="visually-hidden" for="composer-{agent.session}">Message to {called(agent)}</label>
     <textarea
       id="composer-{agent.session}"
       data-composer
@@ -280,8 +284,8 @@
                 <button role="menuitem" onclick={() => ((plusOpen = false), picker?.click())}><Icon name="file" size={14} /> Attach a file or image…</button>
                 {#if others.length}<div class="mlabel">Attach context</div>{/if}
                 {#each others as o (o.session)}
-                  <button role="menuitemcheckbox" aria-checked={c.share.includes(o.session)} class="share" onclick={() => toggleShare(o.session)} title="Attach what {o.letter} · {o.name} is doing">
-                    <span class="ol" style="--oc: var(--agent-{o.color % 8})">{o.letter}</span><span class="ellipsis">{o.name}</span>{#if c.share.includes(o.session)}<Icon name="check" size={13} />{/if}
+                  <button role="menuitemcheckbox" aria-checked={c.share.includes(o.session)} class="share" onclick={() => toggleShare(o.session)} title="Attach what {called(o)} is doing">
+                    <AgentBadge letter={o.letter} color={o.color} size={16} /><span class="ellipsis">{o.name}</span>{#if c.share.includes(o.session)}<Icon name="check" size={13} />{/if}
                   </button>
                 {/each}
                 {#if app.mode === 'investigation'}<button role="menuitemcheckbox" aria-checked={c.catalog} onclick={() => (c.catalog = !c.catalog)}><Icon name="database" size={14} /> Case catalog {#if c.catalog}<Icon name="check" size={13} />{/if}</button>{/if}
@@ -290,7 +294,7 @@
           </div>
         {/if}
       </div>
-      <span class="to" class:flash title="This message goes to {agent.letter} · {agent.name}. Enter sends, Shift+Enter adds a line"><span class="dot-c" aria-hidden="true"></span><span class="ellipsis">{agent.name}</span></span>
+      <span class="to" class:flash title="This message goes to {called(agent)}. Enter sends, Shift+Enter adds a line"><span class="dot-c" aria-hidden="true"></span><span class="ellipsis">{agent.name}</span></span>
       <span class="grow"></span>
       <ContextMeter {agent} />
       <ModePicker {agent} />
@@ -311,7 +315,7 @@
 
 <style>
   .composer {
-    padding: 6px 24px 16px;
+    padding: 6px 12px 16px;
     background: var(--bg-1);
   }
   .with,
@@ -354,8 +358,11 @@
     background: transparent;
     transition: border-color var(--dur-1) var(--ease);
   }
+  /* its own menus open over the conversation; how much of the bar shows follows its width, not the window's */
   .box {
+    container: composer / inline-size;
     position: relative;
+    z-index: 10;
   }
   .box.dragging {
     border-color: var(--accent);
@@ -502,8 +509,10 @@
   .send {
     display: grid;
     place-items: center;
-    width: 22px;
-    height: 22px;
+    flex: none;
+    width: 24px;
+    height: 24px;
+    margin-left: 4px;
     border: 0;
     border-radius: var(--radius-sm);
     background: var(--text);
@@ -560,19 +569,6 @@
     color: var(--text-3);
     font-size: var(--text-xs);
   }
-  .ol {
-    display: inline-grid;
-    place-items: center;
-    width: 16px;
-    height: 16px;
-    border-radius: 3px;
-    background: color-mix(in srgb, var(--oc) 20%, transparent);
-    color: var(--oc);
-    font-family: var(--font-mono);
-    font-size: 10px;
-    font-weight: 600;
-    flex: none;
-  }
   .pop-search {
     width: 100%;
     height: 32px;
@@ -623,5 +619,18 @@
   .none {
     padding: 10px 9px;
     font-size: var(--text-sm);
+  }
+  @container composer (max-width: 600px) {
+    .to {
+      display: none;
+    }
+  }
+  @container composer (max-width: 480px) {
+    .bar {
+      gap: 2px;
+    }
+    .pop {
+      left: 0;
+    }
   }
 </style>

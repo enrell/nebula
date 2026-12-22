@@ -4,11 +4,13 @@
   import { fly } from '../../lib/motion';
   import { cubicOut } from 'svelte/easing';
   import { app } from '../../lib/app.svelte';
+  import { elsewhere } from '../../lib/keys';
   import { duration, tokens } from '../../lib/format';
   import { copy, timelineMarkdown } from '../../lib/export';
   import type { Agent, Sub } from '../../lib/types';
   import AgentBadge from '../../components/AgentBadge.svelte';
   import Icon from '../../components/Icon.svelte';
+  import ShowTools from './ShowTools.svelte';
   import { Follow } from '../../lib/follow.svelte';
   import TimelineItem from './TimelineItem.svelte';
 
@@ -16,7 +18,7 @@
   const items = $derived(app.timelines[sub.session] ?? []);
   const running = $derived(sub.status === 'running' || sub.activity.state === 'working');
   let menu = $state(false);
-  let text = $state('');
+  const text = $derived(app.drafts[sub.session] ?? '');
   const follow = new Follow();
   // its own parent, when it was launched by another subagent
   const parentSub = $derived(sub.parent !== agent.session ? agent.subagents.find((s) => s.session === sub.parent) : null);
@@ -24,8 +26,9 @@
   async function send() {
     const t = text.trim();
     if (!t) return;
-    text = '';
-    if ((await app.run('agent.prompt', { session: sub.session, text: t })) === null) text = t;
+    const to = sub.session;
+    app.drafts[to] = '';
+    if ((await app.run('agent.prompt', { session: to, text: t })) === null) app.drafts[to] = t;
   }
   async function copyIt(what: string, value: string) {
     menu = false;
@@ -47,7 +50,7 @@
       <Icon name="chevron-right" size={13} />
       <span class="here">
         <Icon name="sparkle" size={13} />
-        <span class="ellipsis"><span class="faint">{sub.agent || 'Subagent'}:</span> {sub.description || sub.title}</span>
+        <span class="ellipsis"><span class="faint kind">{sub.agent || 'Subagent'}:</span> {sub.description || sub.title}</span>
         <span class="more-wrap">
           <button class="icon-btn" aria-label="Subagent menu" aria-expanded={menu} onclick={() => (menu = !menu)}><Icon name="more" size={15} /></button>
           {#if menu}
@@ -66,8 +69,9 @@
     <span class="meta faint">
       {#if running}<span class="spin" aria-hidden="true"></span> Running{:else}{sub.status === 'completed' ? 'Completed' : sub.status}{/if}
       {#if sub.completed}· {duration(sub.completed - sub.started)}{/if}
-      {#if sub.activity.tokens}· {tokens(sub.activity.tokens)} tok{/if}
+      {#if sub.activity.tokens}<span class="tok">· {tokens(sub.activity.tokens)} tok</span>{/if}
     </span>
+    <ShowTools />
   </header>
 
   <div class="scroll body" use:follow.attach>
@@ -86,17 +90,18 @@
   {:else}
   <form class="box" onsubmit={(e) => (e.preventDefault(), send())}>
     <label class="visually-hidden" for="sub-msg">Message to the subagent</label>
-    <textarea id="sub-msg" rows="1" bind:value={text} placeholder={running ? 'A follow-up: it gets it while it works' : 'A follow-up: it starts another round'} onkeydown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), send())}></textarea>
+    <textarea id="sub-msg" rows="1" bind:value={() => text, (v) => (app.drafts[sub.session] = v)} placeholder={running ? 'A follow-up: it gets it while it works' : 'A follow-up: it starts another round'} onkeydown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), send())}></textarea>
     <button class="send" type="submit" aria-label="Send" disabled={!text.trim()}><Icon name="arrow" size={14} /></button>
   </form>
   {/if}
 </section>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && (menu ? (menu = false) : !(e.target as HTMLElement).closest('textarea, input') && (app.sub = null))} onclick={(e) => menu && !e.composedPath().some((n) => n instanceof HTMLElement && n.classList.contains('more-wrap')) && (menu = false)} />
+<svelte:window onkeydown={(e) => e.key === 'Escape' && !elsewhere(e) && (menu ? (menu = false) : (app.sub = null))} onclick={(e) => menu && !e.composedPath().some((n) => n instanceof HTMLElement && n.classList.contains('more-wrap')) && (menu = false)} />
 
 <style>
   .only {
-    max-width: 768px;
+    width: 100%;
+    max-width: 792px;
     margin: 0 auto;
     padding: 10px 24px 16px;
     font-size: var(--text-sm);
@@ -110,6 +115,7 @@
     text-underline-offset: 2px;
   }
   .sub {
+    container: sub / inline-size;
     display: flex;
     flex-direction: column;
     min-width: 0;
@@ -119,8 +125,9 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 10px 20px;
-    border-bottom: 1px solid var(--line);
+    height: 44px;
+    flex: none;
+    padding: 0 14px;
   }
   .crumbs {
     flex: 1;
@@ -134,11 +141,13 @@
     display: inline-flex;
     align-items: center;
     gap: 7px;
+    flex: 0 1 auto;
+    min-width: 72px;
     max-width: 220px;
     height: 28px;
     padding: 0 8px;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--radius);
     background: transparent;
     color: var(--text-2);
   }
@@ -150,11 +159,9 @@
     display: inline-flex;
     align-items: center;
     gap: 7px;
-    min-width: 0;
+    flex: 0 1 auto;
+    min-width: 96px;
     height: 28px;
-    padding: 0 4px 0 10px;
-    border-radius: 6px;
-    background: var(--raised);
     color: var(--text);
     font-weight: 500;
   }
@@ -167,7 +174,7 @@
     width: 24px;
     height: 24px;
     border: 0;
-    border-radius: 5px;
+    border-radius: var(--radius);
     background: transparent;
     color: var(--text-3);
   }
@@ -194,7 +201,7 @@
     height: 32px;
     padding: 0 10px;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--radius);
     background: transparent;
     color: var(--text);
     text-align: left;
@@ -213,6 +220,7 @@
   }
   .meta {
     display: inline-flex;
+    flex: none;
     align-items: center;
     gap: 6px;
     font-size: var(--text-sm);
@@ -238,13 +246,12 @@
     overflow-x: hidden;
   }
   .inner {
-    max-width: 848px;
+    max-width: 792px;
     margin: 0 auto;
-    padding: 20px 28px 32px;
-  }
-  .inner > :global(*) {
-    min-width: 0;
-    max-width: 100%;
+    padding: 20px 24px 32px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
   }
   .empty {
     padding: 40px 0;
@@ -254,15 +261,16 @@
     display: flex;
     align-items: flex-end;
     gap: 8px;
-    width: min(848px, calc(100% - 56px));
+    width: min(768px, calc(100% - 24px));
     margin: 0 auto 16px;
-    padding: 8px 8px 8px 14px;
-    border-radius: var(--radius-lg);
-    background: var(--raised);
-    box-shadow: inset 0 0 0 1px var(--line-2);
+    padding: 7px 8px 7px 12px;
+    border: 1px solid var(--line-2);
+    border-radius: var(--radius);
+    background: var(--field);
+    transition: border-color var(--dur-1) var(--ease);
   }
   .box:focus-within {
-    box-shadow: inset 0 0 0 1px var(--accent);
+    border-color: var(--accent);
   }
   textarea {
     flex: 1;
@@ -283,10 +291,11 @@
   .send {
     display: grid;
     place-items: center;
-    width: 28px;
-    height: 28px;
+    width: 24px;
+    height: 24px;
+    margin-bottom: 2px;
     border: 0;
-    border-radius: 50%;
+    border-radius: var(--radius-sm);
     background: var(--text);
     color: var(--bg);
     transform: rotate(-90deg);
@@ -294,5 +303,15 @@
   .send:disabled {
     background: var(--bg-4);
     color: var(--text-3);
+  }
+  /* the subagent's name before what is said about it */
+  @container sub (max-width: 560px) {
+    .tok,
+    .kind {
+      display: none;
+    }
+    .crumb {
+      max-width: 120px;
+    }
   }
 </style>

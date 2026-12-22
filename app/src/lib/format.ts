@@ -1,5 +1,10 @@
 // Formatting the UI shares: times, durations, sizes, tokens, money, and JWTs
 
+/** an agent as it is called on screen: its letter and its name (a task's agents carry the number in their name) */
+export function called(a: { letter: string; name: string }): string {
+  return a.name.startsWith(`${a.letter} · `) ? a.name : `${a.letter} · ${a.name}`;
+}
+
 export function ago(ms: number, now = Date.now()): string {
   const s = Math.max(0, Math.round((now - ms) / 1000));
   if (s < 5) return 'now';

@@ -49,6 +49,155 @@ button {
   cursor: default;
 }
 
+/* one look for every choice from a list; the arrow is a gray that reads on both themes */
+select {
+  appearance: none;
+  height: 30px;
+  min-width: 0;
+  padding: 0 28px 0 10px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+  background: var(--bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23858585' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9.5l6 6 6-6'/%3E%3C/svg%3E") no-repeat right 9px center;
+  color: var(--text);
+  text-overflow: ellipsis;
+  transition: border-color var(--dur-1) var(--ease);
+}
+select:hover:not(:disabled) {
+  border-color: var(--line-3);
+}
+select:disabled {
+  color: var(--text-3);
+}
+option,
+optgroup {
+  background: var(--bg-2);
+  color: var(--text);
+}
+
+/* a few choices, one of them on */
+.seg {
+  display: inline-flex;
+  gap: 2px;
+  max-width: 100%;
+  padding: 2px;
+  border-radius: var(--radius);
+  background: var(--raised);
+}
+.seg button {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+.seg button:hover {
+  color: var(--text);
+}
+.seg button.on {
+  background: var(--bg-4);
+  color: var(--text);
+}
+
+/* the field that narrows a list */
+.finder {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  min-width: 0;
+  padding: 0 9px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-3);
+  transition: border-color var(--dur-1) var(--ease);
+}
+.finder:hover {
+  border-color: var(--line-3);
+}
+.finder:focus-within {
+  border-color: var(--accent);
+}
+.finder input,
+.finder input:focus-visible {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  box-shadow: none;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--text-sm);
+}
+
+::placeholder {
+  color: var(--text-3);
+  opacity: 1;
+}
+
+/* on or off */
+.switch {
+  position: relative;
+  flex: none;
+  width: 36px;
+  height: 20px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--bg-4);
+  box-shadow: inset 0 0 0 1px var(--line-3);
+  transition: background var(--dur-2) var(--ease);
+}
+.switch span {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--text-2);
+  transition: transform var(--dur-2) var(--spring), background var(--dur-2) var(--ease);
+}
+.switch[aria-checked='true'] {
+  background: var(--cta);
+  box-shadow: none;
+}
+.switch[aria-checked='true'] span {
+  transform: translateX(16px);
+  background: white;
+}
+.switch:focus-visible {
+  border-radius: 10px;
+  box-shadow: var(--focus);
+}
+
+/* a row that may be wider than its place: it slides, and the side that hides some of it fades (lib/strip.ts) */
+.strip {
+  --l: 0px;
+  --r: 0px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  mask-image: linear-gradient(90deg, transparent, black var(--l), black calc(100% - var(--r)), transparent);
+}
+.strip::-webkit-scrollbar {
+  display: none;
+}
+.strip[data-left] {
+  --l: 28px;
+}
+.strip[data-right] {
+  --r: 28px;
+}
+
 :focus-visible {
   outline: none;
   box-shadow: var(--focus);
@@ -115,7 +264,7 @@ kbd,
   font-size: 10.5px;
   line-height: 16px;
   padding: 0 5px;
-  border-radius: 4px;
+  border-radius: var(--radius);
   border: 1px solid var(--line-2);
   border-bottom-width: 2px;
   color: var(--text-3);
@@ -166,13 +315,14 @@ kbd,
   }
 }
 
-/* Appearance: motion left out on request, whatever the system says */
+/* Appearance: motion left out on request, whatever the system says. Transitions are off, not short: a duration alone
+   gives one to every property of every element, and inherited colors then stay behind when the theme changes */
 :root[data-motion='reduce'] *,
 :root[data-motion='reduce'] *::before,
 :root[data-motion='reduce'] *::after {
   animation-duration: 1ms !important;
   animation-iteration-count: 1 !important;
-  transition-duration: 1ms !important;
+  transition: none !important;
   scroll-behavior: auto !important;
 }
 
@@ -198,7 +348,7 @@ kbd,
   :root:not([data-motion='full']) *::after {
     animation-duration: 1ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 1ms !important;
+    transition: none !important;
     scroll-behavior: auto !important;
   }
 }

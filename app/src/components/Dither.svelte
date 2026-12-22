@@ -77,7 +77,10 @@
     const ro = new ResizeObserver(() => (size(), draw(performance.now())));
     ro.observe(c);
     if (!stopped) raf = requestAnimationFrame(frame);
-    return () => (cancelAnimationFrame(raf), ro.disconnect());
+    // still ones are drawn again when the colors change
+    const theme = new MutationObserver(() => draw(last));
+    theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'style'] });
+    return () => (cancelAnimationFrame(raf), ro.disconnect(), theme.disconnect());
   });
 </script>
 
@@ -89,10 +92,9 @@
     inset: 0;
     width: 100%;
     height: 100%;
-    color: #3a3a3a;
+    color: var(--line-3);
+    /* they thin out behind what is read */
+    mask-image: radial-gradient(ellipse 460px 340px at 50% 47%, rgb(0 0 0 / 0.12) 55%, #000 100%);
     pointer-events: none;
-  }
-  :global([data-theme='light']) .dither {
-    color: #c9c9c9;
   }
 </style>

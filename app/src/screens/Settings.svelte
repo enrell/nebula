@@ -2,6 +2,7 @@
   // Settings, as a page of its own: how nebula reaches opencode, the look, defaults, the tools it can use (gh, glab,
   // ssh), the machines reached over SSH, archived agents, playbooks, skills, keys. The larger sections are in settings/. Changes save as they are made,
   // except the opencode command, which has its own Save.
+  import { onMount } from 'svelte';
   import { fly } from '../lib/motion';
   import { cubicOut } from 'svelte/easing';
   import { app, TOOLS } from '../lib/app.svelte';
@@ -11,6 +12,7 @@
   import type { SessionRow, Settings, ClaudeSettings } from '../lib/types';
   import { engineName } from '../lib/engine';
   import { MODES } from './agents/ModePicker.svelte';
+  import { MODE_INFO } from '../lib/modes';
   import type { Look } from '../lib/look';
   import { setHomeImage } from '../lib/homeImage';
   import Icon from '../components/Icon.svelte';
@@ -44,6 +46,14 @@
     { group: 'nebula', items: [{ id: 'about', label: 'About', icon: 'note', words: 'version license' }] },
   ];
 
+  // the window behind is out of reach meanwhile: the focus comes here, and goes back where it was
+  let nav: HTMLElement | undefined = $state();
+  onMount(() => {
+    const before = document.activeElement;
+    nav?.querySelector<HTMLElement>('[aria-current]')?.focus({ preventScroll: true });
+    return () => setTimeout(() => before instanceof HTMLElement && before.isConnected && document.activeElement === document.body && before.focus());
+  });
+
   const section = $derived(app.settingsSection as Section);
   let q = $state('');
   const shown = $derived(
@@ -61,12 +71,15 @@
   let command = $state('');
   let url = $state('');
   let password = $state('');
+  // filled from what is saved, and again only when that changes: another setting saved below must not undo what is typed
+  const saved = $derived(JSON.stringify(s?.opencode ?? null));
   $effect(() => {
-    if (!s) return;
-    mode = s.opencode.mode === 'attach' ? 'attach' : 'spawn';
-    command = (s.opencode.command ?? ['opencode']).join(' ');
-    url = s.opencode.url ?? '';
-    password = s.opencode.password ?? '';
+    const o = JSON.parse(saved) as Settings['opencode'] | null;
+    if (!o) return;
+    mode = o.mode === 'attach' ? 'attach' : 'spawn';
+    command = (o.command ?? ['opencode']).join(' ');
+    url = o.url ?? '';
+    password = o.password ?? '';
   });
   async function saveOpencode() {
     await save({ opencode: mode === 'attach' ? { mode: 'attach', url: url.trim(), password } : { mode: 'spawn', command: command.trim().split(/\s+/).filter(Boolean), env: s?.opencode.env ?? [] } });
@@ -152,37 +165,43 @@
     void loadHistory();
   }
 
-  const KEYS: [string, string][] = $derived([
-    ['Ctrl K', 'Search and run anything'],
-    ['Ctrl N', 'New agent: type its task on the start screen'],
-    ['Ctrl Shift N', 'New agent with a name, goal, model and skills'],
-    ['Alt 1 … 8', 'An agent by its place'],
-    ['Ctrl J', 'The next agent waiting for you'],
-    ['Ctrl 1', 'The agent in view'],
-    ['Ctrl 2 … 5', `In ${app.info.label}: ${app.info.keys.slice(1).map((k) => TOOLS.find((t) => t.id === k)?.label).join(', ')}`],
-    ['Ctrl Shift 1 … 4', 'Code, Investigation, General, Games'],
-    ['Ctrl \\', 'Show or hide the panel'],
-    ['Ctrl P', 'Go to a file of the workspace'],
-    ['Ctrl `', 'A terminal in the workspace'],
-    ['Ctrl Shift B', 'A page beside the agent'],
-    ['Ctrl Alt S', 'Side chat about the agent'],
-    ['Ctrl .', 'Stop the agent'],
-    ['Y / N', 'Answer a permission'],
-    ['/', 'Write to the agent'],
-    ['Esc', 'Back from a subagent'],
-    ['Ctrl ,', 'Settings'],
-    ['Ctrl + / Ctrl −', 'Zoom in, zoom out'],
-    ['Ctrl 0', 'Zoom back to 100%'],
-    ['↑ in an empty message', 'What you sent before, the latest first'],
-    ['@ in a message', 'A file of the workspace, or another agent'],
-    ['/ in a message', "One of its engine's commands, at the start of it"],
+  const KEYS: { group: string; keys: [string, string][] }[] = $derived([
+    { group: 'Anywhere', keys: [
+      ['Ctrl K', 'Search and run anything'],
+      ['Ctrl N', `New ${app.info.agent}: type its task on the start screen`],
+      ['Ctrl Shift N', 'New agent with a name, goal, model and skills'],
+      ['Ctrl J', 'The next agent waiting for you'],
+      ['Alt 1 … 8', 'An agent by its place'],
+      ['Ctrl Shift 1 … 4', MODE_INFO.map((m) => m.label).join(', ')],
+      ['Ctrl ,', 'Settings'],
+      ['Ctrl + / Ctrl −', 'Zoom in, zoom out'],
+      ['Ctrl 0', 'Zoom back to 100%'],
+    ] },
+    { group: 'The panel', keys: [
+      ['Ctrl 1', 'The agent in view'],
+      ...MODE_INFO.map((m): [string, string] => ['Ctrl 2 … 5', `In ${m.label}: ${m.keys.slice(1).map((k) => (k === 'board' ? 'Board' : TOOLS.find((t) => t.id === k)?.label)).join(', ')}`]),
+      ['Ctrl \\', 'Show or hide it'],
+      ['Ctrl P', 'Go to a file of the workspace'],
+      ['Ctrl `', 'A terminal in the workspace'],
+      ['Ctrl Shift B', 'A page beside the agent'],
+      ['Ctrl Alt S', 'Side chat about the agent'],
+    ] },
+    { group: 'The conversation', keys: [
+      ['/', 'Write to the agent'],
+      ['Ctrl .', 'Stop the agent'],
+      ['Y / N', 'Answer a permission'],
+      ['↑', 'In an empty message: what you sent before, the latest first'],
+      ['@', 'In a message: a file of the workspace, or another agent'],
+      ['/', "At the start of a message: one of its engine's commands"],
+      ['Esc', 'Back from a subagent'],
+    ] },
   ]);
 </script>
 
 <div class="settings" in:fly={{ y: 6, duration: 200, easing: cubicOut }}>
-  <nav class="snav" aria-label="Settings">
+  <nav class="snav" aria-label="Settings" bind:this={nav}>
     <button class="back" onclick={() => (app.settingsPage = false)}><Icon name="chevron-right" size={13} /> Back to nebula</button>
-    <label class="search">
+    <label class="finder">
       <Icon name="search" size={13} />
       <span class="visually-hidden">Search settings</span>
       <input bind:value={q} placeholder="Search settings" />
@@ -190,8 +209,10 @@
     {#each shown as g (g.group)}
       <div class="glabel">{g.group}</div>
       {#each g.items as i (i.id)}
-        <button class="sitem" class:on={section === i.id} onclick={() => (app.settingsSection = i.id)}><Icon name={i.icon} size={14} /> {i.label}</button>
+        <button class="sitem" class:on={section === i.id} aria-current={section === i.id ? 'page' : undefined} onclick={() => (app.settingsSection = i.id)}><Icon name={i.icon} size={14} /> {i.label}</button>
       {/each}
+    {:else}
+      <p class="nomatch faint small">No setting matches “{q.trim()}”.</p>
     {/each}
   </nav>
 
@@ -224,7 +245,7 @@
             <div class="rl">
               <div class="rn">Claude agents</div>
               <div class="rd">
-                {#if claude?.status === 'ready'}Ready{claude.plan ? `, on ${claude.plan}` : ''}.
+                {#if claude?.status === 'ready'}Ready{claude.plan ? `, on ${claude.plan}` : ''}.{#if claude.note}<br /><span class="told">{claude.note}</span>{/if}
                 {:else if claude?.status === 'starting'}Starting…
                 {:else if claude?.status === 'signed-out'}Signed out. Run <span class="mono">claude auth login</span> in a terminal{app.remote ? ` on ${app.remote}` : ''}, then check again.
                 {:else if claude?.status === 'failed'}{claude.error || 'It did not start.'}
@@ -255,9 +276,9 @@
         </div>
 
         <h2>Agents</h2>
-        <div class="table">
-          <div class="tr">
-            <div class="tc grow"><div class="tname">Summaries</div><div class="faint small">After an opencode agent works, its model writes the lines the sidebar shows (a short extra request, at most once a minute). A Claude agent's line is its own last answer, with no extra request.</div></div>
+        <div class="rows">
+          <div class="row">
+            <div class="rl"><div class="rn">Summaries</div><div class="rd">After an opencode agent works, its model writes the lines the sidebar shows: a short extra request, at most once a minute. A Claude agent's line is its own last answer, with no extra request.</div></div>
             <button class="switch" role="switch" aria-checked={!!s?.summaries} aria-label="Summaries" onclick={() => save({ summaries: !s?.summaries })}><span></span></button>
           </div>
         </div>
@@ -266,7 +287,7 @@
         <p class="lead">How nebula looks: the theme, colors, type, how much of each tool call shows, and how diffs read. <span class="mono">Ctrl +</span> and <span class="mono">Ctrl −</span> zoom the whole window ({Math.round(app.zoom * 100)}% now).</p>
         <div class="rows">
           <div class="row">
-            <div class="rl"><div class="rn">Appearance</div><div class="rd">Light or dark colors, or the system's setting.</div></div>
+            <div class="rl"><div class="rn">Theme</div><div class="rd">Light or dark colors, or the system's setting.</div></div>
             <div class="themes small-themes">
               {#each [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']] as [id, label] (id)}
                 <button class="theme t-{id}" class:on={s?.theme === id} onclick={() => save({ theme: id as Settings['theme'] })} aria-pressed={s?.theme === id} title={label} aria-label={label}>
@@ -412,11 +433,11 @@
         <p class="lead">Machines this window opened workspaces on, over SSH, with your keys. nebula-core runs there (<span class="mono">just app-remote-install HOST</span> puts it in place).</p>
         <div class="table">
           <div class="th mono"><span class="grow">Host</span><span class="w-cat">State</span><span class="w-act"></span></div>
-          <div class="tr"><span class="grow tname"><Icon name="display" size={14} /> This machine</span><span class="w-cat faint small">{app.remote ? '' : 'in use'}</span><span class="w-act">{#if app.remote}<button class="mini" onclick={() => app.disconnectRemote()}>Use</button>{/if}</span></div>
+          <div class="tr"><span class="grow tname"><Icon name="display" size={14} /> This machine</span><span class="w-cat faint small">{app.remote ? '' : 'In use'}</span><span class="w-act">{#if app.remote}<button class="mini" onclick={() => app.disconnectRemote()}>Use</button>{/if}</span></div>
           {#each app.remoteHosts as h (h)}
             <div class="tr">
               <span class="grow tname mono"><Icon name="terminal" size={14} /> {h}</span>
-              <span class="w-cat faint small">{app.remote === h ? 'connected' : ''}</span>
+              <span class="w-cat faint small">{app.remote === h ? 'Connected' : ''}</span>
               <span class="w-act">
                 {#if app.remote !== h && inTauri()}<button class="mini" onclick={() => app.connectRemote(h)} disabled={!!app.connecting}>Connect</button>{/if}
                 <button class="mini" onclick={() => forget(h)} aria-label="Forget {h}" title="Forget"><Icon name="x" size={11} /></button>
@@ -429,6 +450,8 @@
             <input class="mono" bind:value={newHost} placeholder="A host from your SSH config, or user@host" aria-label="New SSH host" />
             <Button variant="quiet" type="submit" disabled={!newHost.trim()}>Connect</Button>
           </form>
+        {:else}
+          <p class="note faint below">Another machine is added from nebula's own window. This is its page in a browser, which cannot open an SSH connection.</p>
         {/if}
       {:else if section === 'history'}
         <h1>Session history</h1>
@@ -441,8 +464,8 @@
             <button role="tab" aria-selected={histTab === 'archived'} class:on={histTab === 'archived'} onclick={() => (histTab = 'archived')}>Archived</button>
           </div>
           <div class="hbar">
-            <label class="hsearch"><Icon name="search" size={13} /><span class="visually-hidden">Search sessions</span><input bind:value={histQuery} oninput={histTyped} placeholder="Search sessions by title" /></label>
-            <div class="seg tight" role="radiogroup" aria-label="Where">
+            <label class="finder grow"><Icon name="search" size={13} /><span class="visually-hidden">Search sessions</span><input bind:value={histQuery} oninput={histTyped} placeholder="Search sessions by title" /></label>
+            <div class="seg" role="radiogroup" aria-label="Where">
               <button role="radio" aria-checked={!histAll} class:on={!histAll} onclick={() => (histAll = false)}>{app.ws.name}</button>
               <button role="radio" aria-checked={histAll} class:on={histAll} onclick={() => (histAll = true)}>Every folder</button>
             </div>
@@ -484,7 +507,7 @@
         <div class="table">
           <div class="th mono"><span class="grow">Playbook</span><span class="w-desc">Description</span><span class="w-cat">Steps</span></div>
           {#each app.ws?.playbooks ?? [] as p (p.id)}
-            <div class="tr"><span class="grow tname">{p.name}{#if p.danger}<span class="prod">prod</span>{/if}</span><span class="w-desc faint small ellipsis">{p.description}</span><span class="w-cat mono small">{p.steps.length}</span></div>
+            <div class="tr"><span class="grow tname">{p.name}{#if p.danger}<span class="prod">prod</span>{/if}</span><span class="w-desc faint small">{p.description}</span><span class="w-cat mono small">{p.steps.length}</span></div>
           {:else}
             <div class="tr faint small">Open a workspace to see its playbooks.</div>
           {/each}
@@ -495,7 +518,7 @@
         <div class="table">
           <div class="th mono"><span class="grow">Skill</span><span class="w-desc wide">Description</span></div>
           {#each app.ws?.skills ?? [] as k (k.id)}
-            <div class="tr"><span class="grow tname">{k.name}</span><span class="w-desc wide faint small ellipsis" title={k.description}>{k.description}</span></div>
+            <div class="tr"><span class="grow tname">{k.name}</span><span class="w-desc wide faint small">{k.description}</span></div>
           {:else}
             <div class="tr faint small">{app.ws ? 'opencode reported no skills.' : 'Open a workspace to see its skills.'}</div>
           {/each}
@@ -503,11 +526,14 @@
       {:else if section === 'keyboard'}
         <h1>Keyboard</h1>
         <p class="lead">Every shortcut. They work from anywhere in the window, the terminal included.</p>
-        <div class="table">
-          {#each KEYS as [k, what] (k)}
-            <div class="tr"><span class="grow">{what}</span><kbd>{k}</kbd></div>
-          {/each}
-        </div>
+        {#each KEYS as g (g.group)}
+          <h2>{g.group}</h2>
+          <div class="table keys">
+            {#each g.keys as [k, what] (what)}
+              <div class="tr"><span class="grow">{what}</span><kbd>{k}</kbd></div>
+            {/each}
+          </div>
+        {/each}
       {:else}
         <h1>About</h1>
         <p class="lead">nebula {app.snap?.version}: a workspace for agents running on opencode and Claude Code. It is not made or endorsed by Anthropic.</p>
@@ -522,7 +548,7 @@
   </main>
 </div>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && !(e.target as HTMLElement).closest('input, textarea, select') && (app.settingsPage = false)} />
+<svelte:window onkeydown={(e) => e.key === 'Escape' && !(e.target as HTMLElement).closest('input, textarea, select') && (e.preventDefault(), (app.settingsPage = false))} />
 
 <style>
   .settings {
@@ -561,27 +587,8 @@
     background: var(--hover);
     color: var(--text);
   }
-  .search {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    height: 30px;
+  .snav .finder {
     margin: 8px 0 14px;
-    padding: 0 9px;
-    border-radius: var(--radius);
-    background: var(--raised);
-    color: var(--text-3);
-  }
-  .search input {
-    flex: 1;
-    min-width: 0;
-    border: 0;
-    outline: none;
-    background: transparent;
-    color: var(--text);
-  }
-  .search input:focus-visible {
-    box-shadow: none;
   }
   .glabel {
     padding: 10px 10px 4px;
@@ -674,6 +681,10 @@
       gap: 9px;
       font-weight: 500;
     }
+    /* one line that ends in dots: a flex row would cut it */
+    .tname.ellipsis {
+      display: block;
+    }
     .w-desc {
       width: 40%;
       color: var(--text);
@@ -692,6 +703,19 @@
       display: flex;
       justify-content: flex-end;
       gap: 6px;
+    }
+    @media (max-width: 900px) {
+      .row select,
+      .row > input,
+      .color {
+        width: 200px;
+      }
+      .w-cat {
+        width: 76px;
+      }
+      .w-act {
+        width: 110px;
+      }
     }
     .cat {
       padding: 2px 7px;
@@ -735,7 +759,7 @@
     }
     .prod {
       padding: 0 5px;
-      border-radius: 3px;
+      border-radius: var(--radius);
       background: var(--bad-bg);
       color: var(--bad);
       font-size: 10.5px;
@@ -765,52 +789,11 @@
     .actions {
       margin-bottom: 8px;
     }
-    .seg {
-      display: inline-flex;
-      gap: 2px;
+    .page > .seg {
       margin-bottom: 14px;
-      padding: 2px;
-      border-radius: var(--radius);
-      background: var(--raised);
     }
-    .seg button {
-      height: 28px;
-      padding: 0 12px;
-      border: 0;
-      border-radius: var(--radius-sm);
-      background: transparent;
-      color: var(--text-2);
-    }
-    .seg button.on {
-      background: var(--bg-4);
-      color: var(--text);
-    }
-    .switch {
-      position: relative;
-      width: 36px;
-      height: 20px;
-      border: 0;
-      border-radius: 10px;
-      background: var(--bg-4);
-      transition: background var(--dur-2) var(--ease);
-      flex: none;
-    }
-    .switch span {
-      position: absolute;
-      top: 3px;
-      left: 3px;
-      width: 14px;
-      height: 14px;
-      border-radius: 50%;
-      background: var(--text-2);
-      transition: transform var(--dur-2) var(--spring), background var(--dur-2) var(--ease);
-    }
-    .switch[aria-checked='true'] {
-      background: var(--cta);
-    }
-    .switch[aria-checked='true'] span {
-      transform: translateX(16px);
-      background: white;
+    .note.below {
+      margin: 12px 0 0;
     }
     .rows {
       display: flex;
@@ -818,14 +801,15 @@
     }
     .row {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
-      gap: 24px;
+      gap: 8px 24px;
       min-height: 56px;
       padding: 10px 0;
       border-bottom: 1px solid var(--line);
     }
     .rl {
-      flex: 1;
+      flex: 1 1 180px;
       min-width: 0;
     }
     .rn {
@@ -836,12 +820,17 @@
       color: var(--text-3);
       font-size: var(--text-sm);
     }
-    .row select,
+    .told {
+      color: var(--warn);
+    }
+    .row select {
+      width: 250px;
+    }
     .row > input,
     .color {
       height: 30px;
-      min-width: 200px;
-      padding: 0 8px;
+      width: 250px;
+      padding: 0 10px;
       border: 1px solid var(--line-2);
       border-radius: var(--radius);
       background: var(--bg);
@@ -853,14 +842,14 @@
       gap: 8px;
     }
     .ctl select {
-      min-width: 120px;
+      width: 120px;
     }
   }
   .color {
     display: flex;
     align-items: center;
     gap: 8px;
-    min-width: 170px;
+    width: 170px;
   }
   .color input[type='color'] {
     width: 16px;
@@ -888,7 +877,7 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    width: 220px;
+    width: 250px;
   }
   .range input {
     flex: 1;
@@ -955,25 +944,25 @@
   .bgp {
     height: 72px;
     border-radius: var(--radius);
-    background-color: #0a0a0a;
+    background-color: var(--bg);
     box-shadow: 0 0 0 1px var(--line-2);
   }
   .bg.on .bgp {
     box-shadow: 0 0 0 2px var(--cta);
   }
   .b-dots .bgp {
-    background-image: radial-gradient(#3a3a3a 1px, transparent 1px);
+    background-image: radial-gradient(var(--line-3) 1px, transparent 1px);
     background-size: 4px 4px;
   }
   .b-grid .bgp {
-    background-image: linear-gradient(#262626 1px, transparent 1px), linear-gradient(90deg, #262626 1px, transparent 1px);
+    background-image: linear-gradient(var(--line-2) 1px, transparent 1px), linear-gradient(90deg, var(--line-2) 1px, transparent 1px);
     background-size: 12px 12px;
   }
   .b-glow .bgp {
     background-image: radial-gradient(ellipse 70% 60% at 50% 110%, color-mix(in srgb, var(--cta) 45%, transparent), transparent 70%);
   }
   .b-image .bgp {
-    background-image: linear-gradient(135deg, #1c1c1c 25%, transparent 25%, transparent 50%, #1c1c1c 50%, #1c1c1c 75%, transparent 75%);
+    background-image: linear-gradient(135deg, var(--raised-2) 25%, transparent 25%, transparent 50%, var(--raised-2) 50%, var(--raised-2) 75%, transparent 75%);
     background-size: 12px 12px;
   }
   .upload {
@@ -1020,31 +1009,17 @@
     height: 2px;
     background: var(--cta);
   }
+  .nomatch {
+    margin: 4px 10px;
+  }
+  .keys .tr {
+    min-height: 40px;
+  }
   .hbar {
     display: flex;
+    align-items: center;
     gap: 10px;
     margin-bottom: 10px;
-  }
-  .hsearch {
-    flex: 1;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    height: 30px;
-    padding: 0 9px;
-    border: 1px solid var(--line-2);
-    border-radius: var(--radius);
-    color: var(--text-3);
-  }
-  .hsearch input {
-    flex: 1;
-    border: 0;
-    outline: none;
-    background: transparent;
-    color: var(--text);
-  }
-  .seg.tight {
-    margin: 0;
   }
   .htable .tr {
     min-height: 52px;

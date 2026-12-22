@@ -3,6 +3,7 @@
   import { slide } from '../lib/motion';
   import { app } from '../lib/app.svelte';
   import { duration } from '../lib/format';
+  import Empty from '../components/Empty.svelte';
   import Icon from '../components/Icon.svelte';
 
   const agent = $derived(app.agent);
@@ -40,7 +41,7 @@
       </ul>
     {/if}
   {:else}
-    <p class="empty faint">{agent ? `${agent.name} launched no subagent yet. Ask it to split the work: “use subagents to…”.` : 'Open an agent to see its subagents.'}</p>
+    <Empty icon="branch" title="No subagents yet">When {agent?.name ?? 'the agent'} splits its work, each part shows here with its own conversation. You can ask for it: “use subagents to…”.</Empty>
   {/each}
 </div>
 
@@ -114,10 +115,5 @@
     to {
       transform: rotate(360deg);
     }
-  }
-  .empty {
-    padding: 24px 12px;
-    font-size: var(--text-sm);
-    text-align: center;
   }
 </style>

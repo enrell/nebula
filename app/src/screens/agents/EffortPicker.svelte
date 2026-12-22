@@ -40,6 +40,7 @@
 <style>
   .effort {
     position: relative;
+    flex: none;
   }
   .trigger {
     display: flex;
@@ -87,5 +88,15 @@
   }
   .pop button.on {
     background: var(--bg-4);
+  }
+  @container composer (max-width: 600px) {
+    .effort {
+      position: static;
+    }
+    .pop {
+      right: 8px;
+      bottom: 40px;
+      max-width: calc(100% - 16px);
+    }
   }
 </style>

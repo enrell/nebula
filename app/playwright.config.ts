@@ -11,6 +11,8 @@ export default defineConfig({
   reporter: [['list']],
   globalSetup: './tests/e2e/setup.ts',
   use: {
+    // one that is not there says so before the whole test runs out
+    actionTimeout: 15_000,
     channel: 'chrome',
     viewport: { width: 1480, height: 920 },
     colorScheme: 'dark',

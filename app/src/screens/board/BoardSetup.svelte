@@ -1,6 +1,7 @@
 <script lang="ts">
   // What the board runs and who works on it: this project's checks (nebula's suggestions until the person saves them),
   // then the roles and limits, which are the same in every project
+  import { untrack } from 'svelte';
   import { app } from '../../lib/app.svelte';
   import type { BoardConfig, BoardSettings, Role, Settings } from '../../lib/types';
   import Button from '../../components/Button.svelte';
@@ -17,7 +18,10 @@
   let loading = $state(true);
 
   $effect(() => {
-    if (!open) return;
+    // filled when it opens, and only then: a board that moves on must not undo what is typed
+    if (open) untrack(fill);
+  });
+  function fill() {
     const kept = $state.snapshot(app.ws!.board.config);
     error = '';
     loading = true;
@@ -29,7 +33,7 @@
       branch = r?.repo?.branch ?? '';
       loading = false;
     });
-  });
+  }
 
   async function save() {
     error = '';
@@ -158,8 +162,10 @@
     margin: 0;
     color: var(--text-2);
   }
-  input,
-  select {
+  .who select {
+    font-size: var(--text-sm);
+  }
+  input {
     height: 30px;
     padding: 0 9px;
     border: 1px solid var(--line-2);
@@ -188,9 +194,12 @@
     background: var(--hover);
     color: var(--text);
   }
+  .gates + p {
+    margin-bottom: 12px;
+  }
   .field {
     display: grid;
-    grid-template-columns: 250px 1fr;
+    grid-template-columns: minmax(0, 250px) minmax(0, 1fr);
     align-items: center;
     gap: 10px;
     margin-top: 6px;
@@ -203,7 +212,7 @@
   }
   .who {
     display: grid;
-    grid-template-columns: 1fr 290px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 290px);
     align-items: center;
     gap: 14px;
     padding: 8px 0;

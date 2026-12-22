@@ -5,6 +5,7 @@
   import { cubicOut } from 'svelte/easing';
   import { untrack } from 'svelte';
   import { app } from '../../lib/app.svelte';
+  import { elsewhere } from '../../lib/keys';
   import { openOutside } from '../../lib/open';
   import type { Agent, Permission, Question } from '../../lib/types';
   import Button from '../../components/Button.svelte';
@@ -12,28 +13,25 @@
 
   let { agent, permission }: { agent: Agent; permission: Permission } = $props();
   const questions = $derived(permission.questions ?? []);
-  let at = $state(0);
-  let chosen = $state<string[][]>([]);
-  let own = $state<string[]>([]);
   let busy = $state(false);
-  // the card is made for one request, and a new request gets a new card (Session keys it)
-  untrack(() => {
-    chosen = questions.map(() => []);
-    own = questions.map(() => '');
-  });
-  const q = $derived(questions[at] as Question | undefined);
-  const last = $derived(at === questions.length - 1);
-  const answered = (i: number) => !!chosen[i]?.length || !!own[i]?.trim() || !!questions[i]?.url;
+  // the card is made for one request, and a new request gets a new card (Session keys it); what was chosen in it stays
+  // while another agent is looked at
+  const id = untrack(() => permission.id);
+  untrack(() => (app.answers[id] ??= { at: 0, chosen: questions.map(() => []), own: questions.map(() => '') }));
+  const a = app.answers[id];
+  const q = $derived(questions[a.at] as Question | undefined);
+  const last = $derived(a.at === questions.length - 1);
+  const answered = (i: number) => !!a.chosen[i]?.length || !!a.own[i]?.trim() || !!questions[i]?.url;
 
   function toggle(label: string) {
     if (!q) return;
-    if (q.multiSelect) chosen[at] = chosen[at].includes(label) ? chosen[at].filter((x) => x !== label) : [...chosen[at], label];
+    if (q.multiSelect) a.chosen[a.at] = a.chosen[a.at].includes(label) ? a.chosen[a.at].filter((x) => x !== label) : [...a.chosen[a.at], label];
     else {
-      chosen[at] = [label];
-      own[at] = '';
+      a.chosen[a.at] = [label];
+      a.own[a.at] = '';
       // one question with one answer: choosing is answering
       if (questions.length === 1) void send();
-      else if (!last) at++;
+      else if (!last) a.at++;
     }
   }
 
@@ -42,10 +40,10 @@
     busy = true;
     const answers: Record<string, unknown> = {};
     questions.forEach((x, i) => {
-      const words = [...chosen[i], ...(own[i].trim() ? [own[i].trim()] : [])];
+      const words = [...a.chosen[i], ...(a.own[i].trim() ? [a.own[i].trim()] : [])];
       if (!permission.form) answers[x.question] = words.join(', ');
       else if (!x.url) {
-        const values = [...chosen[i].map((l) => x.options.find((o) => o.label === l)?.value ?? l), ...(own[i].trim() ? [own[i].trim()] : [])];
+        const values = [...a.chosen[i].map((l) => x.options.find((o) => o.label === l)?.value ?? l), ...(a.own[i].trim() ? [a.own[i].trim()] : [])];
         answers[x.key!] = x.multiSelect ? values : x.type === 'number' || x.type === 'integer' ? Number(values[0]) : values[0];
       }
     });
@@ -58,11 +56,10 @@
     busy = false;
   }
   function key(e: KeyboardEvent) {
-    const t = e.target as HTMLElement;
-    if (busy || !q || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (busy || !q || elsewhere(e)) return;
     const n = Number(e.key);
     if (n >= 1 && n <= q.options.length) (e.preventDefault(), toggle(q.options[n - 1].label));
-    else if (e.key === 'Enter' && answered(at) && !(t instanceof HTMLButtonElement)) (e.preventDefault(), last ? send() : at++);
+    else if (e.key === 'Enter' && answered(a.at) && !(e.target instanceof HTMLButtonElement)) (e.preventDefault(), last ? send() : a.at++);
   }
 </script>
 
@@ -73,11 +70,11 @@
     <div class="head">
       <span class="who"><strong>{agent.name}</strong> asks</span>
       {#if questions.length > 1}
-        <span class="steps">{#each questions as x, i (i)}<button class:on={i === at} class:done={answered(i)} aria-label="Question {i + 1}{x.header ? `: ${x.header}` : ''}" title={x.header || x.question} onclick={() => (at = i)}></button>{/each}</span>
+        <span class="steps">{#each questions as x, i (i)}<button class:on={i === a.at} class:done={answered(i)} aria-label="Question {i + 1}{x.header ? `: ${x.header}` : ''}" title={x.header || x.question} onclick={() => (a.at = i)}></button>{/each}</span>
       {/if}
       <button class="x" aria-label="Close without answering" title="Close without answering: the agent is told" disabled={busy} onclick={close}><Icon name="x" size={14} /></button>
     </div>
-    {#key at}
+    {#key a.at}
       <div class="body" in:fly={{ x: 8, duration: 160, easing: cubicOut }}>
         <p class="q selectable">{q.question}</p>
         {#if q.description}<p class="faint d">{q.description}</p>{/if}
@@ -86,7 +83,7 @@
         {/if}
         <div class="opts" role={q.multiSelect ? 'group' : 'radiogroup'} aria-label={q.question}>
           {#each q.options as o, i (o.label)}
-            {@const on = chosen[at].includes(o.label)}
+            {@const on = a.chosen[a.at].includes(o.label)}
             <button role={q.multiSelect ? 'checkbox' : 'radio'} aria-checked={on} class:on disabled={busy} onclick={() => toggle(o.label)}>
               <kbd>{i + 1}</kbd>
               <span class="ot"><span class="ol">{o.label}</span>{#if o.description}<span class="od">{o.description}</span>{/if}</span>
@@ -95,15 +92,15 @@
           {/each}
         </div>
         {#if q.custom !== false && !q.url}
-          <input bind:value={own[at]} placeholder={q.options.length ? 'Or an answer of your own' : 'Your answer'} aria-label="An answer of your own" oninput={() => own[at] && !q.multiSelect && (chosen[at] = [])} onkeydown={(e) => e.key === 'Enter' && !e.isComposing && answered(at) && (e.preventDefault(), last ? send() : at++)} />
+          <input bind:value={a.own[a.at]} placeholder={q.options.length ? 'Or an answer of your own' : 'Your answer'} aria-label="An answer of your own" oninput={() => a.own[a.at] && !q.multiSelect && (a.chosen[a.at] = [])} onkeydown={(e) => e.key === 'Enter' && !e.isComposing && answered(a.at) && (e.preventDefault(), last ? send() : a.at++)} />
         {/if}
       </div>
     {/key}
-    {#if questions.length > 1 || q.multiSelect || own[at]?.trim() || q.url}
+    {#if questions.length > 1 || q.multiSelect || a.own[a.at]?.trim() || q.url}
       <div class="foot">
-        {#if at > 0}<Button size="sm" variant="ghost" onclick={() => at--}>Back</Button>{/if}
+        {#if a.at > 0}<Button size="sm" variant="ghost" onclick={() => a.at--}>Back</Button>{/if}
         {#if last}<Button size="sm" variant="primary" disabled={busy || !questions.every((_, i) => answered(i))} onclick={send}>Answer</Button>
-        {:else}<Button size="sm" disabled={!answered(at)} onclick={() => at++}>Next</Button>{/if}
+        {:else}<Button size="sm" disabled={!answered(a.at)} onclick={() => a.at++}>Next</Button>{/if}
       </div>
     {/if}
   </div>
@@ -112,7 +109,7 @@
 <style>
   .ask {
     max-width: 768px;
-    width: calc(100% - 48px);
+    width: calc(100% - 24px);
     margin: 0 auto 8px;
     padding: 12px 14px;
     border-radius: var(--radius-lg);

@@ -86,12 +86,13 @@
 <style>
   .picker {
     position: relative;
+    min-width: 0;
   }
   .trigger {
     display: flex;
     align-items: center;
     gap: 6px;
-    max-width: 220px;
+    max-width: min(220px, 100%);
     height: 28px;
     padding: 0 9px;
     border: 1px solid var(--line-2);
@@ -139,6 +140,9 @@
     background: transparent;
     outline: none;
   }
+  input:focus-visible {
+    box-shadow: none;
+  }
   ul {
     list-style: none;
     margin: 0;
@@ -177,11 +181,14 @@
   .prov {
     white-space: nowrap;
   }
+  .on .prov {
+    color: var(--text-2);
+  }
   .free {
     font-size: 10px;
     font-weight: 600;
     padding: 0 5px;
-    border-radius: 6px;
+    border-radius: var(--radius);
     color: var(--ok);
     background: var(--ok-bg);
   }
@@ -192,5 +199,17 @@
   .none {
     padding: 10px;
     font-size: var(--text-sm);
+  }
+  @container composer (max-width: 600px) {
+    .picker {
+      position: static;
+    }
+    .pop {
+      right: 8px;
+      max-width: calc(100% - 16px);
+    }
+    .bare .pop {
+      bottom: 40px;
+    }
   }
 </style>

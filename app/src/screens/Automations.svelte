@@ -8,6 +8,7 @@
   import type { Automation, Schedule } from '../lib/types';
   import Icon from '../components/Icon.svelte';
   import Button from '../components/Button.svelte';
+  import Empty from '../components/Empty.svelte';
   import Dialog from '../components/Dialog.svelte';
 
   let all = $state<Automation[]>([]);
@@ -103,20 +104,16 @@
       <Button variant="cta" icon="plus" onclick={() => edit()} disabled={!app.ws}>New automation</Button>
     </header>
 
-    <div class="banner">
-      <Icon name="alert" size={15} />
-      <span>Automations run while nebula is open, in their own workspace: each run opens an agent there with its task.</span>
-      {#if !app.ws}<Button size="sm" variant="quiet" onclick={() => app.showHome()}>Open a workspace</Button>{/if}
-    </div>
+    <p class="lead">They run while nebula is open, each in its own workspace: a run opens an agent there with its task.{#if !app.ws}{' '}<button class="link" onclick={() => app.showHome()}>Open a workspace</button> to add one.{/if}</p>
 
     <nav class="tabs" aria-label="Which automations">
       <button class:on={tab === 'here'} onclick={() => (tab = 'here')}><span>{app.mode === 'general' ? 'These conversations' : `This ${app.info.one}`}</span> <span class="n mono">{here.length}</span></button>
       <button class:on={tab === 'all'} onclick={() => (tab = 'all')}>All <span class="n mono">{all.length}</span></button>
     </nav>
 
-    <div class="tools">
-      <label class="search"><Icon name="search" size={13} /><span class="visually-hidden">Search automations</span><input bind:value={q} placeholder="Search automations" /></label>
-    </div>
+    {#if all.length}<div class="tools">
+      <label class="finder"><Icon name="search" size={13} /><span class="visually-hidden">Search automations</span><input bind:value={q} placeholder="Search automations" /></label>
+    </div>{/if}
 
     {#if list.length}
       <ul class="list">
@@ -142,14 +139,15 @@
         {/each}
       </ul>
     {:else}
-      <div class="empty">
-        <h2>{q.trim() ? 'No automation matches' : 'No automations yet'}</h2>
-        <p class="faint">Start from a template, or describe the job and an agent sets it up with you.</p>
-        <div class="row-btns">
-          <Button variant="quiet" onclick={() => (pickTemplate = true)} disabled={!app.ws}>Browse templates</Button>
-          <Button variant="quiet" onclick={withAgent} disabled={!app.ws}>Create with an agent</Button>
-        </div>
-      </div>
+      <Empty icon={q.trim() ? 'search' : 'refresh'} title={q.trim() ? 'No automation matches' : 'No automations yet'}>
+        {q.trim() ? 'Try fewer words.' : 'Start from a template, or describe the job and an agent sets it up with you.'}
+        {#snippet actions()}
+          {#if !q.trim()}
+            <Button variant="quiet" onclick={() => (pickTemplate = true)} disabled={!app.ws}>Browse templates</Button>
+            <Button variant="quiet" onclick={withAgent} disabled={!app.ws}>Create with an agent</Button>
+          {/if}
+        {/snippet}
+      </Empty>
     {/if}
   </div>
 </div>
@@ -164,7 +162,7 @@
 
 {#if editing}
   <Dialog open={true} onclose={() => (editing = null)} title={editing.id ? 'Edit automation' : 'New automation'} width={560}>
-    <form class="form" onsubmit={(e) => (e.preventDefault(), save())}>
+    <form id="au-form" class="form" onsubmit={(e) => (e.preventDefault(), save())}>
       <div class="field"><label for="au-name">Name</label><input id="au-name" bind:value={editing.name} placeholder="Morning recap" /></div>
       <div class="field"><label for="au-task">Task <span class="faint">the first message of the agent each run opens</span></label><textarea id="au-task" rows="5" bind:value={editing.prompt} placeholder="Read the case catalog and write a recap of what changed…"></textarea></div>
       <div class="field">
@@ -181,11 +179,11 @@
         {/if}
       </div>
       <p class="faint small">Runs in {name(editing.workspace)}, while nebula has it open.</p>
-      <div class="actions">
-        <Button variant="ghost" onclick={() => (editing = null)}>Cancel</Button>
-        <Button variant="cta" type="submit" disabled={!editing.name.trim() || !editing.prompt.trim()}>Save</Button>
-      </div>
     </form>
+    {#snippet footer()}
+      <Button variant="ghost" onclick={() => (editing = null)}>Cancel</Button>
+      <Button variant="primary" type="submit" form="au-form" disabled={!editing?.name.trim() || !editing?.prompt.trim()}>Save</Button>
+    {/snippet}
   </Dialog>
 {/if}
 
@@ -203,13 +201,13 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    margin-bottom: 20px;
+    margin-bottom: 6px;
   }
   h1 {
     margin: 0;
-    font-size: 20px;
+    font-size: 28px;
     font-weight: 400;
-    letter-spacing: -0.01em;
+    letter-spacing: -0.02em;
   }
   .grow {
     flex: 1;
@@ -226,23 +224,6 @@
   }
   .icon:hover {
     background: var(--hover);
-  }
-  .banner {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 12px 14px;
-    border-radius: var(--radius);
-    background: color-mix(in srgb, var(--cta) 6%, var(--bg));
-    color: var(--text);
-    font-size: 12.5px;
-    font-weight: 600;
-  }
-  .banner :global(.icon) {
-    color: var(--cta);
-  }
-  .banner span {
-    flex: 1;
   }
   .tabs {
     display: flex;
@@ -276,34 +257,26 @@
     font-size: 11px;
     color: var(--text-3);
   }
+  .lead {
+    margin: 0;
+    color: var(--text-2);
+  }
+  .link {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--accent);
+  }
+  .link:hover {
+    text-decoration: underline;
+  }
+  .finder {
+    width: 300px;
+  }
   .tools {
     display: flex;
     gap: 8px;
     margin-bottom: 18px;
-  }
-  .search {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    width: 300px;
-    height: 26px;
-    padding: 0 9px;
-    border: 1px solid var(--line-2);
-    border-radius: var(--radius-sm);
-    background: transparent;
-    color: var(--text-3);
-  }
-  .search input {
-    flex: 1;
-    min-width: 0;
-    border: 0;
-    outline: none;
-    background: transparent;
-    color: var(--text);
-    font-size: var(--text-sm);
-  }
-  .search input:focus-visible {
-    box-shadow: none;
   }
   .list {
     list-style: none;
@@ -321,8 +294,8 @@
   .row + .row {
     border-top: 1px solid var(--line);
   }
-  .row.off .main {
-    opacity: 0.55;
+  .row.off .name {
+    color: var(--text-3);
   }
   .main {
     flex: 1;
@@ -367,51 +340,6 @@
   }
   .mini:disabled {
     opacity: 0.45;
-  }
-  .switch {
-    position: relative;
-    width: 34px;
-    height: 18px;
-    border: 0;
-    border-radius: 9px;
-    background: var(--bg-4);
-    flex: none;
-  }
-  .switch span {
-    position: absolute;
-    top: 3px;
-    left: 3px;
-    width: 12px;
-    height: 12px;
-    border-radius: 50%;
-    background: var(--text-2);
-    transition: transform var(--dur-2) var(--spring);
-  }
-  .switch[aria-checked='true'] {
-    background: var(--cta);
-  }
-  .switch[aria-checked='true'] span {
-    transform: translateX(16px);
-    background: white;
-  }
-  .empty {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    padding: 48px 0;
-    text-align: center;
-  }
-  .empty h2 {
-    margin: 0 0 6px;
-    font-size: var(--text-lg);
-    font-weight: 500;
-  }
-  .empty p {
-    margin: 0 0 16px;
-  }
-  .row-btns {
-    display: flex;
-    gap: 8px;
   }
   .tpls {
     list-style: none;
@@ -469,25 +397,8 @@
     background: var(--bg);
     resize: vertical;
   }
-  .seg {
-    display: inline-flex;
+  .field .seg {
     align-self: flex-start;
-    gap: 2px;
-    padding: 2px;
-    border-radius: var(--radius);
-    background: var(--raised);
-  }
-  .seg button {
-    height: 26px;
-    padding: 0 10px;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: transparent;
-    color: var(--text-2);
-  }
-  .seg button.on {
-    background: var(--bg-4);
-    color: var(--text);
   }
   .inline {
     display: flex !important;
@@ -501,10 +412,5 @@
   .small {
     margin: 0;
     font-size: var(--text-sm);
-  }
-  .actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
   }
 </style>

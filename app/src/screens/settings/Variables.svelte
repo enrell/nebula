@@ -51,10 +51,10 @@
 <p class="lead">Keys and other values kept in your environment on {app.remote ?? 'this machine'}. An agent that needs one asks for it: you paste it in the box nebula shows, and the agent is told only that it is there.</p>
 
 <div class="table">
-  <div class="th mono"><span class="grow">Name</span><span class="val">Value</span><span class="act"></span></div>
+  <div class="th mono"><span class="var">Name</span><span class="val">Value</span><span class="act"></span></div>
   {#each list ?? [] as v (v.name)}
     <div class="tr">
-      <span class="grow mono selectable">{v.name}</span>
+      <span class="var mono selectable">{v.name}</span>
       <span class="val mono {v.name in shown ? 'selectable' : 'faint'}">{v.name in shown ? shown[v.name] : `••••••••${v.hint}`}</span>
       <span class="act">
         {#if v.name in shown}<button class="mini" aria-label="Copy the value of {v.name}" title="Copy" onclick={async () => app.toast((await copy(shown[v.name])) ? 'ok' : 'error', 'Copied')}><Icon name="copy" size={12} /></button>{/if}
@@ -72,13 +72,19 @@
 <form onsubmit={(e) => (e.preventDefault(), name.trim() && value && set())}>
   <input class="mono" bind:value={name} placeholder="HIGGSFIELD_API_KEY" aria-label="Variable name" autocomplete="off" spellcheck="false" />
   <input class="mono" type="password" bind:value bind:this={box} placeholder="Value" aria-label="Variable value" autocomplete="off" />
-  <Button variant="cta" type="submit" disabled={!name.trim() || !value || busy}>{there ? 'Replace' : 'Add'}</Button>
+  <Button variant="primary" type="submit" disabled={!name.trim() || !value || busy}>{there ? 'Replace' : 'Add'}</Button>
 </form>
 <p class="faint small">New terminals and programs see it, and so do agents that start from now on. Any program you run can read these, an agent with a shell included: they stay out of conversations, not out of reach.</p>
 
 <style>
+  .var {
+    flex: 1 1 150px;
+    min-width: 90px;
+    overflow-wrap: anywhere;
+  }
   .val {
-    width: 300px;
+    flex: 0 1 300px;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -91,7 +97,8 @@
     display: flex;
     justify-content: flex-end;
     gap: 6px;
-    width: 150px;
+    flex: none;
+    width: 126px;
   }
   .sure {
     border-color: var(--bad);
@@ -99,11 +106,13 @@
   }
   form {
     display: flex;
+    align-items: center;
     gap: 8px;
     margin-bottom: 12px;
   }
   form input {
     flex: 1;
+    min-width: 0;
     height: 32px;
     padding: 0 10px;
     border: 1px solid var(--line-2);

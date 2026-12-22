@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { fade } from '../lib/motion';
   import { app } from '../lib/app.svelte';
+  import { elsewhere } from '../lib/keys';
   import type { DiffFile } from '../lib/types';
   import Icon from '../components/Icon.svelte';
   import AgentBadge from '../components/AgentBadge.svelte';
   import Button from '../components/Button.svelte';
   import DiffView from '../components/DiffView.svelte';
+  import Empty from '../components/Empty.svelte';
 
   let loading = $state(false);
   let current = $state<{ session: string; file: string } | null>(null);
@@ -41,8 +42,7 @@
     current = { session: n.session, file: n.f.file };
   }
   function key(e: KeyboardEvent) {
-    const t = e.target as HTMLElement;
-    if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || app.palette) return;
+    if (elsewhere(e)) return;
     if (e.key === 'j' || e.key === 'ArrowDown') (e.preventDefault(), next(1));
     else if (e.key === 'k' || e.key === 'ArrowUp') (e.preventDefault(), next(-1));
     else if (e.key === 'r' && sel) (e.preventDefault(), mark(sel.session, sel.f));
@@ -55,6 +55,12 @@
 
 <svelte:window onkeydown={key} />
 
+{#if !groups.length}
+  <Empty icon="diff" title={loading ? 'Reading the changes…' : 'No changes to review'}>
+    {#if !loading}Files the agents change in this folder show up here, each with what changed.{/if}
+    {#snippet actions()}{#if !loading}<Button size="sm" icon="refresh" onclick={load}>Look again</Button>{/if}{/snippet}
+  </Empty>
+{:else}
 <div class="screen">
   <aside class="files">
     <header>
@@ -71,17 +77,15 @@
         </div>
         <ul>
           {#each g.files as f (f.file)}
-            <li>
-              <button class="file" class:on={current?.session === g.agent.session && current?.file === f.file} class:done={f.reviewed} onclick={() => (current = { session: g.agent.session, file: f.file })}>
-                <input type="checkbox" checked={f.reviewed} onclick={(e) => (e.stopPropagation(), mark(g.agent.session, f, (e.target as HTMLInputElement).checked))} aria-label="Reviewed {f.file}" />
+            <li class="fitem" class:on={current?.session === g.agent.session && current?.file === f.file}>
+              <input type="checkbox" checked={f.reviewed} onchange={(e) => mark(g.agent.session, f, e.currentTarget.checked)} aria-label="Reviewed {f.file}" title="Reviewed" />
+              <button class="file" class:done={f.reviewed} aria-current={current?.session === g.agent.session && current?.file === f.file} onclick={() => (current = { session: g.agent.session, file: f.file })}>
                 <span class="fname mono ellipsis" title={f.file}>{f.file.split('/').pop()}<span class="dir faint">{f.file.includes('/') ? ` ${f.file.slice(0, f.file.lastIndexOf('/'))}` : ''}</span></span>
                 <span class="add mono">+{f.additions}</span><span class="del mono">−{f.deletions}</span>
               </button>
             </li>
           {/each}
         </ul>
-      {:else}
-        <p class="empty faint" in:fade>{loading ? 'Reading the changes…' : 'No agent changed a file yet.'}</p>
       {/each}
     </div>
     <footer class="faint"><kbd>J</kbd> <kbd>K</kbd> move · <kbd>R</kbd> reviewed</footer>
@@ -91,12 +95,13 @@
     {#if sel}
       <header class="dh">
         {#if selAgent}<AgentBadge letter={selAgent.letter} color={selAgent.color} size={20} />{/if}
-        <span class="mono path selectable">{sel.f.file}</span>
+        <span class="mono path ellipsis selectable" title={sel.f.file}>{sel.f.file}</span>
         <span class="status s-{sel.f.status}">{sel.f.status}</span>
         <span class="add mono">+{sel.f.additions}</span><span class="del mono">−{sel.f.deletions}</span>
-        <span class="grow"></span>
+        <span class="acts">
         <Button size="sm" variant="ghost" icon="send2" onclick={ask}>Ask {selAgent?.letter}</Button>
         <Button size="sm" variant={sel.f.reviewed ? 'quiet' : 'primary'} icon="check" kbd="R" onclick={() => mark(sel.session, sel.f)}>{sel.f.reviewed ? 'Reviewed' : 'Mark reviewed'}</Button>
+        </span>
       </header>
       <DiffView
         file={sel.f.file}
@@ -105,11 +110,10 @@
         asklabel="Ask {selAgent?.letter} about this"
         onask={(hunk) => void app.ask(sel.session, `About this part of your change to ${sel.f.file}:\n\`\`\`diff\n${hunk}\n\`\`\`\n`)}
       />
-    {:else}
-      <div class="none faint">Nothing to show.</div>
     {/if}
   </section>
 </div>
+{/if}
 
 <style>
   .screen {
@@ -177,8 +181,15 @@
     margin: 0;
     padding: 0;
   }
+  .fitem {
+    display: flex;
+    align-items: center;
+    padding-left: 8px;
+    border-radius: var(--radius);
+  }
   .file {
-    width: 100%;
+    flex: 1;
+    min-width: 0;
     display: flex;
     align-items: center;
     gap: 8px;
@@ -188,16 +199,16 @@
     background: transparent;
     text-align: left;
   }
-  .file:hover {
+  .fitem:hover {
     background: var(--bg-2);
   }
-  .file.on {
+  .fitem.on {
     background: var(--bg-3);
   }
   .file.done .fname {
     color: var(--text-3);
   }
-  .file input {
+  .fitem input {
     margin: 0;
     accent-color: var(--ok);
   }
@@ -225,10 +236,6 @@
     align-items: center;
     border-top: 1px solid var(--line);
   }
-  .empty {
-    padding: 12px 8px;
-    font-size: var(--text-sm);
-  }
   .diff {
     display: flex;
     flex-direction: column;
@@ -243,16 +250,17 @@
     font-size: 12.5px;
     font-weight: 600;
     min-width: 0;
-    overflow-wrap: anywhere;
   }
-  .grow {
-    flex: 1;
+  .acts {
+    display: flex;
+    gap: 4px;
+    margin-left: auto;
   }
   .status {
     font-size: 10.5px;
     font-weight: 600;
     padding: 0 6px;
-    border-radius: 5px;
+    border-radius: var(--radius);
     line-height: 17px;
     background: var(--bg-4);
     color: var(--text-2);
@@ -265,7 +273,22 @@
     color: var(--bad);
     background: var(--bad-bg);
   }
-  .none {
-    margin: auto;
+  /* beside the agent: the files over the change they show */
+  @container tool (max-width: 760px) {
+    .screen {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: minmax(120px, 34%) minmax(0, 1fr);
+    }
+    .files {
+      border-right: 0;
+      border-bottom: 1px solid var(--line);
+    }
+    .files footer {
+      display: none;
+    }
+    .dh {
+      flex-wrap: wrap;
+      padding: 8px 12px;
+    }
   }
 </style>
