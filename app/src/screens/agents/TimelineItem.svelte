@@ -13,8 +13,10 @@
   import { app } from '../../lib/app.svelte';
   import { mediaPaths } from '../../lib/media';
   import Media from '../../components/media/Media.svelte';
+  import HeldHint from './HeldHint.svelte';
 
-  let { item, color, session = '' }: { item: Item; color: number; session?: string } = $props();
+  // held: the agent waits for it, and it can go on in the background instead
+  let { item, color, session = '', held = false }: { item: Item; color: number; session?: string; held?: boolean } = $props();
   let textEl: HTMLDivElement | undefined = $state();
 
   // an answer (or the part of it you selected) quoted into another agent's draft
@@ -109,16 +111,20 @@
     {/if}
   </div>
 {:else if item.kind === 'reasoning'}
-  <div class="reasoning">
-    <button class="row" onclick={() => (open = !open)} aria-expanded={open}>
-      <span class="tw" class:shine={item.streaming}>{item.streaming ? 'Thinking…' : 'Thought'}</span>
-      {#if took}<span class="faint">for {took}</span>{/if}
-      <Icon name={open ? 'chevron-down' : 'chevron-right'} size={13} class="chev" />
-    </button>
-    {#if open || item.streaming}
-      <div class="thought" class:now={item.streaming && !open} bind:this={thought} transition:slide={{ duration: 180, easing: cubicOut }}>{#if live}<Streamed text={item.text ?? ''} streaming={!!item.streaming} plain onend={() => (live = false)} />{:else}{item.text}{/if}</div>
-    {/if}
-  </div>
+  <!-- a model can keep its thinking to itself: then there is how long it took, and nothing to open -->
+  {@const words = !!(item.text ?? '').trim()}
+  {#if words || item.streaming || (item.ended ?? 0) - item.time >= 1000}
+    <div class="reasoning">
+      <button class="row" onclick={() => (open = !open)} aria-expanded={words ? open : undefined} disabled={!words} title={words || item.streaming ? undefined : 'The model did not share what it thought'}>
+        <span class="tw" class:shine={item.streaming}>{item.streaming ? 'Thinking…' : 'Thought'}</span>
+        {#if took}<span class="faint">for {took}</span>{/if}
+        {#if words}<Icon name={open ? 'chevron-down' : 'chevron-right'} size={13} class="chev" />{/if}
+      </button>
+      {#if words && (open || item.streaming)}
+        <div class="thought" class:now={item.streaming && !open} bind:this={thought} transition:slide={{ duration: 180, easing: cubicOut }}>{#if live}<Streamed text={item.text ?? ''} streaming={!!item.streaming} plain onend={() => (live = false)} />{:else}{item.text}{/if}</div>
+      {/if}
+    </div>
+  {/if}
 {:else if item.kind === 'tool' && isSubagent(item.name)}
   <!-- a subagent it launched: its state, and a click opens its conversation -->
   {@const inp = (item.input ?? {}) as { description?: string; agent?: string; subagent_type?: string }}
@@ -135,6 +141,7 @@
       <span class="subtitle"><span class="ellipsis">{inp.description || found?.sub.title || 'Subagent'}</span><span class="faint kind">{found?.sub.agent || inp.agent || inp.subagent_type || 'subagent'}</span></span>
       <span class="faint substate">{st === 'completed' ? 'Completed' : st === 'running' || st === 'starting' ? 'Running' : st === 'cancelled' ? 'Cancelled' : 'Failed'}{#if item.error} · {item.error}{/if}</span>
     </span>
+    {#if held}<HeldHint />{/if}
     {#if spent > 0}<span class="took faint mono">{duration(spent)}</span>{/if}
   </button>
 {:else if item.kind === 'context' && (item.text ?? '').startsWith('<background-result')}
@@ -169,7 +176,8 @@
       </span>
       <span class="tname">{item.kind === 'shell' ? 'shell' : shortName(item.name)}</span>
       <span class="ttitle mono ellipsis">{item.title || (st === 'streaming' ? 'preparing…' : '')}</span>
-      {#if took}<span class="took faint mono">{took}</span>{/if}
+      {#if held}<HeldHint />{/if}
+      {#if took || (st === 'streaming' && item.text)}<span class="took faint mono">{took || item.text}</span>{/if}
       <Icon name={open ? 'chevron-down' : 'chevron-right'} size={13} class="chev" />
     </button>
     {#if open}

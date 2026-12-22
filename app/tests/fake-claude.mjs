@@ -4,6 +4,9 @@
 // FAKE_CLAUDE_LOG, one JSON object a line, so a test can check it.
 //   "needs permission"  asks to run git push         "ask me"     asks a question with options
 //   "subagent"          launches a subagent          "background" leaves a command running
+//   "two at once"       asks to run two commands together
+//   "think"             thinks before it answers, its words all at the end; "think quietly" without words
+//   "write it all"      takes a while to write a long command
 //   "slowly"            works until it is interrupted "fail"      ends in an error        "plan" presents a plan
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -78,6 +81,22 @@ async function text(words, parent = null) {
   if (!parent) keep('assistant', message);
 }
 
+/** what a message streams before it is whole: thinking (its words come at the end, as the real one sends them) or a long input */
+async function stream(blocks) {
+  const id = `msg_${randomUUID().slice(0, 8)}`;
+  const ev = (event) => say({ type: 'stream_event', event, parent_tool_use_id: null });
+  ev({ type: 'message_start', message: { id, role: 'assistant', content: [] } });
+  for (const [index, b] of blocks.entries()) {
+    ev({ type: 'content_block_start', index, content_block: b.start });
+    for (const [ms, delta] of b.deltas) {
+      await sleep(ms);
+      if (delta) ev({ type: 'content_block_delta', index, delta });
+    }
+    ev({ type: 'content_block_stop', index });
+  }
+  ev({ type: 'message_stop' });
+}
+
 async function tool(name, input, result, { parent = null, id = `toolu_${randomUUID().slice(0, 8)}`, error = false, before } = {}) {
   const message = { id: `msg_${randomUUID().slice(0, 8)}`, role: 'assistant', model, content: [{ type: 'tool_use', id, name, input }] };
   say({ type: 'assistant', message, parent_tool_use_id: parent });
@@ -124,6 +143,22 @@ async function turn(content) {
       },
     });
     await text(allowed ? 'Pushed.' : 'I did not push.');
+  } else if (/two at once/.test(said)) {
+    const one = (command) => tool('Bash', { command }, '', { before: async (id) => ((await ask('Bash', { command }, { id })).behavior === 'allow' ? { result: 'ok' } : { result: 'no', error: true }) });
+    await Promise.all([one('make first'), one('make second')]);
+    await text('Both are done.');
+  } else if (/think/.test(said)) {
+    const words = /quietly/.test(said) ? null : { type: 'thinking_delta', thinking: 'The rounding is off by one.' };
+    await stream([{ start: { type: 'thinking', thinking: '' }, deltas: [[1200, words]] }]);
+    await text('I thought about it.');
+  } else if (/write it all/.test(said)) {
+    const id = `toolu_${randomUUID().slice(0, 8)}`;
+    const command = `cat > long.txt <<EOF\n${'a line of it\n'.repeat(300)}EOF`;
+    const json = JSON.stringify({ command });
+    const parts = json.match(/[^]{1,700}/g);
+    await stream([{ start: { type: 'tool_use', id, name: 'Bash', input: {} }, deltas: parts.map((partial_json) => [250, { type: 'input_json_delta', partial_json }]) }]);
+    await tool('Bash', { command }, 'ok', { id });
+    await text('Written.');
   } else if (/ask me/.test(said)) {
     const questions = [{ question: 'Which database should it use?', header: 'Database', multiSelect: false, options: [{ label: 'SQLite', description: 'One file, no server' }, { label: 'Postgres', description: 'A server of its own' }] }];
     let answer = '';

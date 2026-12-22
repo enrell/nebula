@@ -151,7 +151,26 @@ test('permissions, questions and plans wait for the examiner', async () => {
   expect(w.activity.permission.plan).toContain('Read the parser');
   await call('agent.permission', { session: a, request: w.activity.permission.id, decision: 'once' });
   await settled(a);
-  expect(call('agent.mode', { session: a, mode: 'bypassPermissions' })).rejects.toThrow('unknown mode');
+  // two at once: the second waits behind the first, and answering one leaves the other
+  await call('agent.mode', { session: a, mode: 'default' });
+  await call('agent.prompt', { session: a, text: 'two at once' });
+  w = await settled(a, 'waiting');
+  const first = w.activity.permission.id;
+  await call('agent.permission', { session: a, request: first, decision: 'once' });
+  await Bun.sleep(100);
+  w = await settled(a, 'waiting');
+  expect(w.activity.permission.id).not.toBe(first);
+  await call('agent.permission', { session: a, request: w.activity.permission.id, decision: 'once' });
+  await settled(a);
+  expect((await items(a)).at(-1)!.text).toBe('Both are done.');
+  await call('agent.mode', { session: a, mode: 'bypassPermissions' });
+  await call('agent.mode', { session: a, mode: 'plan' });
+  expect(call('agent.mode', { session: a, mode: 'whatever' })).rejects.toThrow('unknown mode');
+  // one made from a template has a role too, and is still the person's own
+  const study = await call('agent.create', { template: 'study', model: { id: 'haiku', providerID: 'claude' }, mode: 'bypassPermissions' });
+  await call('agent.mode', { session: study.session, mode: 'default' });
+  await call('agent.mode', { session: study.session, mode: 'bypassPermissions' });
+  await call('agent.archive', { session: study.session, archived: true });
 });
 
 test('images, a command, another model; an agent keeps its engine', async () => {

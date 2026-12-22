@@ -17,10 +17,39 @@ export function toolContent(content: unknown): Json[] {
 
 const LAUNCHERS = new Set(['Agent', 'Task']);
 
+interface Block {
+  kind: 'text' | 'reasoning' | 'tool' | 'other';
+  /** its text, or a tool's input as far as it was written */
+  text: string;
+  started: number;
+  /** the tool call it is */
+  id?: string;
+  /** when the window last heard how far the input is */
+  told: number;
+  shown: boolean;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
+/** Thinking shorter than this shows only if it has words */
+const THINKING_MS = 600;
+/** how often the window hears about a tool's input that is still being written */
+const WRITING_MS = 400;
+
+/** What a call will do, from an input still being written: its command, file, address or query */
+export function partialTitle(json: string): string {
+  const m = /"(?:command|file_path|path|url|query|pattern|description)"\s*:\s*"((?:[^"\\]|\\.)*)/.exec(json);
+  if (!m) return '';
+  try {
+    return (JSON.parse(`"${m[1].replace(/\\u[0-9a-fA-F]{0,3}$/, '')}"`) as string).trimStart().split('\n')[0].slice(0, 160);
+  } catch {
+    return '';
+  }
+}
+
 interface Open {
   message: string;
   /** what each block of the message being streamed is, and its text so far */
-  blocks: Map<number, { kind: 'text' | 'reasoning' | 'tool' | 'other'; text: string }>;
+  blocks: Map<number, Block>;
 }
 
 /** Follows one session's messages. `session` is the id the core knows it by. */
@@ -55,6 +84,7 @@ export class Translator {
 
   /** the process is gone: what it was running went with it */
   ended() {
+    for (const s of [...this.streams.keys()]) this.cut(s);
     for (const j of this.jobs.values()) {
       if (j.info.status !== 'running') continue;
       j.info = { ...j.info, status: 'cancelled', time: { ...j.info.time, completed: Date.now() } };
@@ -83,6 +113,7 @@ export class Translator {
 
   private stream(e: Json, sessionID: string) {
     if (e.type === 'message_start') {
+      this.cut(sessionID);
       this.streams.set(sessionID, { message: e.message.id, blocks: new Map() });
       this.streamed.add(e.message.id);
       return;
@@ -93,21 +124,55 @@ export class Translator {
     if (e.type === 'content_block_start') {
       const b = e.content_block as Json;
       const kind = b.type === 'text' ? 'text' : b.type === 'thinking' ? 'reasoning' : b.type === 'tool_use' ? 'tool' : 'other';
-      open.blocks.set(e.index, { kind, text: '' });
+      const block: Block = { kind, text: '', started: Date.now(), id: b.id, told: Date.now(), shown: false };
+      open.blocks.set(e.index, block);
       if (kind === 'tool') this.toolStart(sessionID, b.id, b.name);
-      // reasoning is shown once it has words: a model may keep it to itself
       else if (kind === 'text') this.emit('session.text.started', base);
+      else if (kind === 'reasoning') {
+        // its words come at the end, all at once, or never: that it thinks is worth showing meanwhile
+        block.timer = setTimeout(() => this.thinks(block, base), THINKING_MS);
+        block.timer.unref?.();
+      }
     } else if (e.type === 'content_block_delta') {
       const b = open.blocks.get(e.index);
+      if (b?.kind === 'tool' && e.delta.type === 'input_json_delta') return this.writes(sessionID, b, e.delta.partial_json ?? '');
       const delta: string | undefined = e.delta.type === 'text_delta' ? e.delta.text : e.delta.type === 'thinking_delta' ? e.delta.thinking : undefined;
       if (!b || !delta || (b.kind !== 'text' && b.kind !== 'reasoning')) return;
+      if (b.kind === 'reasoning') this.thinks(b, base);
       b.text += delta;
       this.emit(`session.${b.kind}.delta`, { ...base, delta });
     } else if (e.type === 'content_block_stop') {
       const b = open.blocks.get(e.index);
-      if (b && (b.kind === 'text' || (b.kind === 'reasoning' && b.text))) this.emit(`session.${b.kind}.ended`, { ...base, text: b.text });
+      if (b) clearTimeout(b.timer);
+      if (b && (b.kind === 'text' || (b.kind === 'reasoning' && b.shown))) this.emit(`session.${b.kind}.ended`, { ...base, text: b.text, started: b.started });
+      open.blocks.delete(e.index);
     } else if (e.type === 'message_stop') {
-      this.streams.delete(sessionID);
+      this.cut(sessionID);
+    }
+  }
+
+  private thinks(b: Block, base: Json) {
+    clearTimeout(b.timer);
+    if (b.shown) return;
+    b.shown = true;
+    this.emit('session.reasoning.started', { ...base, started: b.started });
+  }
+
+  /** A long input (a whole file, say) takes a minute to write: what it is for, and how much there is of it */
+  private writes(sessionID: string, b: Block, more: string) {
+    b.text += more;
+    if (Date.now() - b.told < WRITING_MS) return;
+    b.told = Date.now();
+    this.emit('session.tool.input.progress', { sessionID, id: b.id, title: partialTitle(b.text), size: b.text.length });
+  }
+
+  /** The message being streamed is over, whole or not: nothing of it goes on */
+  private cut(sessionID: string) {
+    const open = this.streams.get(sessionID);
+    this.streams.delete(sessionID);
+    for (const [index, b] of open?.blocks ?? []) {
+      clearTimeout(b.timer);
+      if (b.kind === 'reasoning' && b.shown) this.emit('session.reasoning.ended', { sessionID, assistantMessageID: open!.message, ordinal: index, text: b.text, started: b.started });
     }
   }
 
@@ -149,6 +214,7 @@ export class Translator {
 
   private result(m: Json) {
     const sessionID = this.session;
+    for (const s of [...this.streams.keys()]) this.cut(s);
     const u = (m.usage ?? {}) as Json;
     // the total is the process's: the core adds up what each turn cost
     const total = m.total_cost_usd ?? this.lastCost;

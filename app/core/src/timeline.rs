@@ -393,6 +393,8 @@ impl Timeline {
         let msg = s(&d, "assistantMessageID");
         let ord = d.get("ordinal").and_then(Value::as_i64).unwrap_or(0);
         let now = now_ms();
+        // when it says so: thinking can take long before its first word comes
+        let started = d.get("started").and_then(Value::as_f64).unwrap_or(now);
         let mut out = Vec::new();
         match ty {
             "session.inbox.enqueued" => {
@@ -429,7 +431,7 @@ impl Timeline {
             "session.text.started" | "session.reasoning.started" => {
                 let r = ty.contains("reasoning");
                 let id = format!("{msg}:{}{ord}", if r { "r" } else { "t" });
-                out.push(self.put(Item { id, kind: if r { "reasoning" } else { "text" }.into(), time: now, streaming: true, ..Default::default() }));
+                out.push(self.put(Item { id, kind: if r { "reasoning" } else { "text" }.into(), time: started, streaming: true, ..Default::default() }));
             }
             "session.text.delta" | "session.reasoning.delta" => {
                 let r = ty.contains("reasoning");
@@ -447,7 +449,7 @@ impl Timeline {
                 let r = ty.contains("reasoning");
                 let id = format!("{msg}:{}{ord}", if r { "r" } else { "t" });
                 let text = s(&d, "text");
-                out.push(self.upsert_with(&id, || Item { id: id.clone(), kind: if r { "reasoning" } else { "text" }.into(), time: now, ..Default::default() }, |it| {
+                out.push(self.upsert_with(&id, || Item { id: id.clone(), kind: if r { "reasoning" } else { "text" }.into(), time: started, ..Default::default() }, |it| {
                     if !text.is_empty() {
                         it.text = text;
                     }
@@ -463,6 +465,15 @@ impl Timeline {
                     it.status = Some("streaming".into());
                 }));
             }
+            // its input is still being written: what it is for so far, and how much of it there is
+            "session.tool.input.progress" => {
+                let (title, size) = (s(&d, "title"), d.get("size").and_then(Value::as_u64).unwrap_or(0));
+                if let Some(it) = self.get_mut(&s(&d, "id")).filter(|i| i.status.as_deref() == Some("streaming")) {
+                    it.title = Some(title).filter(|t| !t.is_empty()).or(it.title.take());
+                    it.text = if size < 1000 { String::new() } else { format!("{:.1} KB", size as f64 / 1000.0) };
+                    out.push(Change::Upsert { item: it.clone() });
+                }
+            }
             "session.tool.called" => {
                 let id = s(&d, "id");
                 let input = d.get("input").cloned().unwrap_or(Value::Null);
@@ -471,6 +482,7 @@ impl Timeline {
                     it.child = child.or(it.child.take());
                     let name = it.name.clone().unwrap_or_default();
                     it.title = Some(tool_title(&name, &input));
+                    it.text.clear();
                     it.input = Some(input);
                     it.status = Some("running".into());
                 }));
@@ -540,6 +552,9 @@ pub struct Activity {
     pub since: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub permission: Option<Value>,
+    /// what else it asked at the same time, in order: each takes its place when the one before is answered
+    #[serde(skip)]
+    asks: Vec<Value>,
     /// waiting because its last answer asked the examiner something
     #[serde(skip_serializing_if = "is_false")]
     pub question: bool,
@@ -563,6 +578,18 @@ pub struct Activity {
 impl Activity {
     pub fn idle() -> Activity {
         Activity { state: "idle".into(), since: now_ms(), ..Default::default() }
+    }
+
+    /// An agent that calls several tools at once can ask for each: the one on screen stays, the others wait behind it
+    fn ask(&mut self, ask: Value) {
+        let id = s(&ask, "id");
+        match &mut self.permission {
+            Some(p) if s(p, "id") != id => {
+                self.asks.retain(|a| s(a, "id") != id);
+                self.asks.push(ask);
+            }
+            p => *p = Some(ask),
+        }
     }
 
     /// Applies an event; true when something the UI shows changed
@@ -593,29 +620,34 @@ impl Activity {
                 }
                 return false;
             }
-            "session.execution.succeeded" | "session.idle" => {
+            "session.execution.succeeded" | "session.idle" | "session.execution.interrupted" => {
                 set(self, "idle");
                 self.permission = None;
-            }
-            "session.execution.interrupted" => {
-                set(self, "idle");
-                self.permission = None;
+                self.asks.clear();
             }
             "session.execution.failed" => {
                 set(self, "error");
+                self.permission = None;
+                self.asks.clear();
                 self.error = d.pointer("/error/message").and_then(Value::as_str).or_else(|| d.get("error").and_then(Value::as_str)).map(str::to_string);
             }
             "permission.asked" => {
                 set(self, "waiting");
-                self.permission = Some(d);
+                self.ask(d);
             }
             "form.created" => {
                 set(self, "waiting");
-                self.permission = Some(form_questions(d.get("form").unwrap_or(&d)));
+                self.ask(form_questions(d.get("form").unwrap_or(&d)));
             }
             "permission.replied" | "form.replied" | "form.cancelled" => {
-                self.permission = None;
-                set(self, "working");
+                let id = [s(&d, "requestID"), s(&d, "id")].into_iter().find(|i| !i.is_empty()).unwrap_or_default();
+                self.asks.retain(|a| s(a, "id") != id);
+                if id.is_empty() || self.permission.as_ref().is_some_and(|p| s(p, "id") == id) {
+                    self.permission = if self.asks.is_empty() { None } else { Some(self.asks.remove(0)) };
+                }
+                if self.permission.is_none() {
+                    set(self, "working");
+                }
             }
             "session.step.started" => {
                 if self.step_started.is_none() {
@@ -813,7 +845,15 @@ mod tests {
         a.apply(&ev("permission.asked", json!({"id": "p1", "sessionID": "s", "action": "bash", "resources": ["rm -rf x"]})));
         assert_eq!(a.state, "waiting");
         assert!(a.permission.is_some());
+        // two at once: both are answered, the first first, and an answer to one is not an answer to the other
+        a.apply(&ev("permission.asked", json!({"id": "p2", "sessionID": "s", "action": "read"})));
+        a.apply(&ev("permission.asked", json!({"id": "p3", "sessionID": "s", "action": "read"})));
+        assert_eq!(a.permission.as_ref().unwrap()["id"], "p1");
+        a.apply(&ev("permission.replied", json!({"sessionID": "s", "requestID": "p2", "reply": "once"})));
+        assert_eq!((a.state.as_str(), &a.permission.as_ref().unwrap()["id"]), ("waiting", &json!("p1")));
         a.apply(&ev("permission.replied", json!({"sessionID": "s", "requestID": "p1", "reply": "once"})));
+        assert_eq!((a.state.as_str(), &a.permission.as_ref().unwrap()["id"]), ("waiting", &json!("p3")));
+        a.apply(&ev("permission.replied", json!({"sessionID": "s", "requestID": "p3", "reply": "once"})));
         assert_eq!(a.state, "working");
         a.apply(&ev("session.step.ended", json!({"cost": 0.25, "tokens": {"input": 100, "output": 20, "reasoning": 5, "cache": {"read": 0, "write": 0}}})));
         assert_eq!(a.tokens, 125);

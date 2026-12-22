@@ -175,7 +175,8 @@ test('every screen holds together', async ({ page }) => {
   // a command that holds the agent, and once it is out of the way
   await box.fill('Wait for the build.');
   await box.press('Enter');
-  await page.getByRole('button', { name: 'Move to background' }).waitFor({ timeout: 20_000 });
+  await page.locator('.tool .hint').waitFor({ timeout: 20_000 });
+  await page.waitForTimeout(2400);
   await see('held');
   await key('Control+b');
   await page.locator('.bg .job .stop').first().waitFor({ timeout: 20_000 });

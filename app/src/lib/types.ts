@@ -56,7 +56,7 @@ export interface ContextUse {
 export type EngineId = 'opencode' | 'claude' | 'antigravity';
 
 /** what an agent of Claude or Antigravity may do without asking */
-export type Mode = 'default' | 'acceptEdits' | 'plan' | 'auto';
+export type Mode = 'default' | 'acceptEdits' | 'plan' | 'auto' | 'bypassPermissions';
 
 export interface Limit {
   utilization?: number;

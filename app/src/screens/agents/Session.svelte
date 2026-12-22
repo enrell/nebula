@@ -20,6 +20,7 @@
   import { holding, isSubagent, toolLabel } from '../../lib/engine';
   import { Follow } from '../../lib/follow.svelte';
   import BackgroundJobs from './BackgroundJobs.svelte';
+  import HeldHint from './HeldHint.svelte';
 
   let { agent }: { agent: Agent } = $props();
 
@@ -195,7 +196,7 @@
         {/if}
         {#each blocks as b (b.key)}
           {#if b.items.length === 1}
-            <div in:enter data-item={b.key} class:found={found === b.key}><TimelineItem item={b.items[0]} color={agent.color} session={agent.session} /></div>
+            <div in:enter data-item={b.key} class:found={found === b.key}><TimelineItem item={b.items[0]} color={agent.color} session={agent.session} held={held.includes(b.items[0])} /></div>
           {:else}
             <!-- Appearance > Tool calls: compact folds a run of tool calls into one row -->
             <div class="fold" in:enter>
@@ -203,12 +204,13 @@
                 <Icon name="bolt" size={12} />
                 <span>{b.running ? 'Using' : 'Used'} {b.items.length} tools</span>
                 <span class="faint ellipsis">{toolNames(b.items)}</span>
+                {#if b.items.some((i) => held.includes(i))}<HeldHint />{/if}
                 {#if b.failed}<span class="fold-bad">{b.failed} failed</span>{/if}
                 <Icon name={unfolded[b.key] ? 'chevron-down' : 'chevron-right'} size={13} />
               </button>
               {#if unfolded[b.key]}
                 <div class="fold-items">
-                  {#each b.items as item (item.id)}<TimelineItem {item} color={agent.color} session={agent.session} />{/each}
+                  {#each b.items as item (item.id)}<TimelineItem {item} color={agent.color} session={agent.session} held={held.includes(item)} />{/each}
                 </div>
               {/if}
             </div>
@@ -241,7 +243,7 @@
     <div class="error-bar" transition:fly={{ y: 6, duration: 160 }}><Icon name="alert" size={14} /> <span class="selectable">{agent.activity.error}</span></div>
   {/if}
 
-  {#if agent.jobs?.length || held.length}<div class="jobs" data-act><BackgroundJobs {agent} {held} onbackground={background} /></div>{/if}
+  {#if agent.jobs?.length}<div class="jobs" data-act><BackgroundJobs {agent} /></div>{/if}
   <Composer {agent} onsend={() => follow.end()} />
 </section>
 

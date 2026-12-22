@@ -380,16 +380,21 @@ test('a whole investigation', async ({ page }) => {
   await dSession.locator('.bg .more').click();
   await expect(dSession.locator('.bg .job').first()).toContainText('stopped');
   // one whose opencode died: opencode has it as running for ever and a cancel does nothing; Stop says what is true
-  // --- a command that holds the agent: Ctrl+B, or the button, and it goes on by itself while the agent does too
-  const waiting = dSession.getByLabel('What the agent waits for');
-  const go = waiting.getByRole('button', { name: 'Move to background' });
-  for (const how of ['key', 'button']) {
+  // --- a command that holds the agent: a hint beside it, only while it runs; Ctrl+B, or the palette, and it goes on by
+  // itself while the agent does too
+  const waiting = dSession.locator('.tool.s-running', { has: page.locator('.hint') });
+  await expect(waiting).toHaveCount(0);
+  for (const how of ['key', 'palette']) {
     await dBox.fill('Wait for the build.');
     await dBox.press('Enter');
-    await expect(waiting).toContainText('Waiting for a command', { timeout: 15_000 });
-    await expect(waiting.locator('.cmd')).toContainText('make -C firmware all');
+    await expect(waiting.locator('.hint')).toHaveText('Ctrl+B to background', { timeout: 15_000 });
+    await expect(waiting.locator('.ttitle')).toContainText('make -C firmware all');
     if (how === 'key') await dBox.press('Control+b');
-    else await go.click();
+    else {
+      await page.keyboard.press('Control+k');
+      await page.getByPlaceholder(/./).last().fill('waits for');
+      await page.keyboard.press('Enter');
+    }
     await expect(waiting).toHaveCount(0);
     await expect(dSession.locator('.text').last()).toContainText('The build goes on by itself');
     await expect(dSession.locator('.notice').last()).toContainText('You moved what it was waiting for to the background');

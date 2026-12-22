@@ -244,7 +244,8 @@ test('a question waits for the person; what they stop, or nebula closing, waits 
 
 test('opencode implements and Claude reviews, in the same worktree and unable to write', async () => {
   const s = (await call('app.snapshot')).settings;
-  await call('settings.set', { settings: { ...s, board: { ...s.board, roles: { review: { model: 'claude/haiku', variant: '' } } } } });
+  // working without questions is for the person's own agents, even as the way new ones start
+  await call('settings.set', { settings: { ...s, claude: { ...s.claude, mode: 'bypassPermissions' }, board: { ...s.board, roles: { review: { model: 'claude/haiku', variant: '' } } } } });
   const { config } = await board();
   await call('board.config', { config: { ...config, gates: [] } });
   const n = await approved('one more');
@@ -260,6 +261,8 @@ test('opencode implements and Claude reviews, in the same worktree and unable to
   expect(of('--allowedTools')).toContain('mcp__nebula');
   expect(of('--allowedTools')).not.toContain('Bash');
   expect(args.join(' ')).not.toMatch(/bypass|dangerously/);
+  expect(call('agent.mode', { session: t.reviewer, mode: 'bypassPermissions' })).rejects.toThrow('an agent of the board');
+  await call('settings.set', { settings: { ...(await call('app.snapshot')).settings, claude: s.claude } });
   // nobody has to look at the task's agents to see it: they are not among the ones the person started
   expect(await call('board.agent', { number: n, role: 'review' })).toEqual({ session: t.reviewer });
 }, 20000);

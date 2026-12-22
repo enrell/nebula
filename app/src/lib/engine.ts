@@ -33,6 +33,7 @@ const MODES: ModeInfo[] = [
   { id: 'acceptEdits', label: 'Edit files', what: 'It changes files in this folder freely, and asks before the rest' },
   { id: 'plan', label: 'Plan', what: 'It reads and thinks, and shows a plan before it changes anything' },
   { id: 'auto', label: 'Auto', what: 'A classifier of Claude Code lets safe actions through and stops the rest' },
+  { id: 'bypassPermissions', label: 'YOLO', what: 'It never asks: files, commands and connectors, anywhere on this machine' },
 ];
 /** Antigravity writes files without asking in every mode, whatever the mode is called: only commands and tools are asked about */
 const ANTIGRAVITY_MODES: ModeInfo[] = [

@@ -40,7 +40,9 @@ and is not a vulnerability follows from that:
   output. nebula never reads its credentials, has no sign-in for it, and
   removes `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and
   `ANTHROPIC_BASE_URL` from its environment. Its own permission rules decide
-  what asks; nebula never starts it with permissions bypassed.
+  what asks. An agent works with permissions bypassed only when the person
+  picks that mode (YOLO) for it, or for new agents in Settings; the board's
+  agents never do, whatever the settings say.
 - **Antigravity**, for the agents that run on it, is the `agy` installed on
   the machine, unmodified, run as `agy acp`, the interface its maker offers
   other apps, over standard input and output. nebula never reads its

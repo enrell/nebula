@@ -19,7 +19,7 @@
 
 {#if current}
   <div class="mode">
-    <button class="trigger" class:plan={current.id === 'plan'} onclick={() => (open = !open)} aria-expanded={open} aria-label="What it may do: {current.label}" title={current.what}>
+    <button class="trigger" class:plan={current.id === 'plan'} class:yolo={current.id === 'bypassPermissions'} onclick={() => (open = !open)} aria-expanded={open} aria-label="What it may do: {current.label}" title={current.what}>
       <Icon name="shield" size={12} /><span>{current.label}</span><Icon name="chevron-down" size={11} />
     </button>
     {#if open}
@@ -62,6 +62,9 @@
   }
   .trigger.plan {
     color: var(--accent);
+  }
+  .trigger.yolo {
+    color: var(--needs);
   }
   .pop {
     position: absolute;

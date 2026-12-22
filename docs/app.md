@@ -66,9 +66,9 @@ or a key: `Ctrl+Shift+\` the navigation, `Ctrl+\` the tools. The window remember
   happened: stopped, or already ended. A command another opencode runs (yours, in a terminal, on a session you resumed
   here) is marked "in another opencode"; on Linux, Stop ends it too. These commands end with their opencode, so an
   agent that has one running cannot move to another folder until it ends.
-- **Move to background**: when an agent waits for a command (or a subagent) for more than two seconds, the same place
-  shows which one and for how long. **Move to background**, or `Ctrl+B`, lets it keep running among the background work
-  while the agent goes on with the rest; the agent is told when it ends. It works for opencode and Claude, and with
+- **Move to background**: when an agent waits for a command (or a subagent) for more than two seconds, a hint shows
+  beside it. `Ctrl+B` (or the palette) lets it keep running among the background work while the agent goes on with the
+  rest; the agent is told when it ends. It works for opencode and Claude, and with
   several at once all of them move; Antigravity has no way to ask for it. In a terminal, `Ctrl+B` stays with the shell.
 - **Subagents**: when an agent launches subagents, each shows in the session as a row with its state and how long it
   took, and *Received result for …* when its answer comes back. A row opens the subagent's own conversation, with a
@@ -165,7 +165,12 @@ or as the default. Both kinds work side by side, in the same screens and with th
   `ANTHROPIC_BASE_URL` are taken out of its environment, so it does not bill an API account by surprise. At most two
   Claude agents work at the same time (Settings → Claude); the others wait, and all wait once a limit is reached.
 - **What it may do** is picked in the composer: *Ask first*, *Edit files*, *Plan* (it proposes a plan, which you approve
-  or send back) or *Auto* (Claude Code decides what is safe to do). Permissions it asks for show as any other.
+  or send back), *Auto* (Claude Code decides what is safe to do) or *YOLO* (Claude Code's `bypassPermissions`: it never
+  asks, anywhere on the machine; chosen while something waits for your permission, it lets that through too). Questions
+  and plans still wait for you, and so does a connector set to ask before each use. The board's agents never work in
+  YOLO. Permissions it asks for show as any other, one after the other when several come at once.
+- **Its thinking** shows as the summary Anthropic gives of it, which comes when that stretch of thinking ends. When there
+  is none, only how long it took shows.
 - **Its sessions** are Claude Code's, kept by folder: they are listed in **Resume a session** with opencode's, and can
   be resumed in a terminal with `claude --resume`. An agent stays on the engine it started with, and one on Claude does
   not move to another folder.

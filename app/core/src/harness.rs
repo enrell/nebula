@@ -364,8 +364,8 @@ impl Project {
             _ if method.starts_with("board.") => self.board_call(method, &p).await,
             "settings.set" => {
                 let next: Settings = serde_json::from_value(p.get("settings").cloned().unwrap_or_default()).context("settings")?;
-                for mode in Engine::ALL.map(|e| next.engine(e).mode) {
-                    if !engine::MODES.contains(&mode.as_str()) {
+                for (e, mode) in Engine::ALL.map(|e| (e, next.engine(e).mode)) {
+                    if !e.takes_mode(&mode) {
                         bail!("unknown mode {mode:?}");
                     }
                 }
@@ -1721,7 +1721,7 @@ impl Project {
         if let (Some(e), Some("plan" | "review")) = (on.filter(|e| !e.can_only_read()), place.as_ref().map(|at| at.role.as_str())) {
             bail!("{} writes files without asking, so it neither plans nor reviews", e.label());
         }
-        let mode = p.get("mode").and_then(Value::as_str).filter(|m| engine::MODES.contains(m)).map(str::to_string).unwrap_or_else(|| on.map(|e| self.0.sh.settings.lock().engine(e).mode).unwrap_or_default());
+        let mode = p.get("mode").and_then(Value::as_str).filter(|m| on.is_some_and(|e| e.takes_mode(m))).map(str::to_string).unwrap_or_else(|| on.map(|e| self.0.sh.settings.lock().engine(e).mode).unwrap_or_default());
         let mode = place.as_ref().map(|at| at.mode.clone()).unwrap_or(mode);
         if let Some(e) = on {
             // refused here, not at its first message: the program missing or turned off

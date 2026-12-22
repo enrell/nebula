@@ -354,8 +354,11 @@ impl Project {
     }
 
     async fn engine_mode(&self, session: &str, mode: &str) -> Result<Value> {
-        if !engine::MODES.contains(&mode) {
+        if !Engine::of(session).is_some_and(|e| e.takes_mode(mode)) {
             bail!("unknown mode {mode:?}");
+        }
+        if mode == engine::BYPASS && self.with_ws(|ws| Ok(ws.state.agent(session).is_some_and(|a| a.task > 0)))? {
+            bail!("an agent of the board always asks for what its role does not allow");
         }
         if let Some(b) = self.engine_open(session).await {
             b.call("session.configure", json!({"session": session, "mode": mode})).await?;

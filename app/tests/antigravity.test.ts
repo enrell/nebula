@@ -112,6 +112,8 @@ test('an agent: message, reasoning, tool, context, name, and what it is told', a
   expect(a).toStartWith('ag_');
   const v = await settled(a);
   expect(v).toMatchObject({ engine: 'antigravity', name: 'think about the parser', mode: 'acceptEdits', model: { id: 'gemini-4-hydrogen', variant: 'low' } });
+  // its maker leaves working without questions to its own terminal
+  expect(call('agent.mode', { session: a, mode: 'bypassPermissions' })).rejects.toThrow('unknown mode');
   const t = await items(a);
   expect(t.map((i) => i.kind)).toEqual(['user', 'reasoning', 'tool', 'text']);
   expect(t[2]).toMatchObject({ name: 'Bash', status: 'completed', output: 'README.md\n', input: { command: 'ls' } });

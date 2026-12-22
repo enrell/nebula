@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 
-/// How an agent may work: none that asks nothing is among them
+/// How an agent may work, in every engine and on the board: none that asks nothing is among them
 pub const MODES: &[&str] = &["default", "acceptEdits", "plan", "auto"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +28,10 @@ pub struct EngineSettings {
     pub mode: String,
 }
 
+/// Claude Code's own mode without questions, for an agent the person gives it to. The board's agents never have it, nor do
+/// Antigravity's: its terms leave that to its own terminal.
+pub const BYPASS: &str = "bypassPermissions";
+
 impl Engine {
     pub const ALL: [Engine; 2] = [Engine::Claude, Engine::Antigravity];
 
@@ -37,6 +41,11 @@ impl Engine {
             Engine::Claude => crate::claude::PROVIDER,
             Engine::Antigravity => crate::antigravity::PROVIDER,
         }
+    }
+
+    /// Whether its agents can work in this mode
+    pub fn takes_mode(self, mode: &str) -> bool {
+        MODES.contains(&mode) || (self == Engine::Claude && mode == BYPASS)
     }
 
     /// Its agents, as the window calls them
@@ -163,7 +172,9 @@ mod tests {
     }
 
     #[test]
-    fn no_mode_asks_nothing() {
-        assert!(!MODES.contains(&"bypassPermissions"));
+    fn only_claude_can_ask_nothing() {
+        assert!(!MODES.contains(&BYPASS));
+        assert!(Engine::Claude.takes_mode(BYPASS) && Engine::Claude.takes_mode("plan"));
+        assert!(!Engine::Antigravity.takes_mode(BYPASS) && !Engine::Claude.takes_mode("whatever"));
     }
 }

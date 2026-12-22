@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { cleanEnv, versionNote } from '../src/env.ts';
-import { stored, Translator, type Json } from '../src/translate.ts';
+import { partialTitle, stored, Translator, type Json } from '../src/translate.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'nebula-claude-'));
 const dir = join(root, 'lume');
@@ -247,4 +247,69 @@ test('a Claude Code of another kind is told, not guessed at', () => {
   expect(versionNote('1.9.999', '2.1.354')).toContain('claude update');
   expect(versionNote('3.0.0', '2.1.354')).toContain('newer');
   expect(versionNote('', '2.1.354')).toContain('did not say its version');
+});
+
+test('two calls that ask at once each wait for their own answer', async () => {
+  await opened(7);
+  const from = events.length;
+  await call('session.prompt', { session: 'cc7', text: 'two at once' });
+  const first = await until('permission.asked', 'cc7', from, (d) => d.resources[0] === 'make first');
+  const second = await until('permission.asked', 'cc7', from, (d) => d.resources[0] === 'make second');
+  await call('session.reply', { session: 'cc7', request: second.id, decision: 'once' });
+  await until('session.tool.success', 'cc7', from, (d) => d.id === second.id);
+  expect(events.slice(from).some((e) => e.type === 'permission.replied' && e.data.requestID === first.id)).toBe(false);
+  await call('session.reply', { session: 'cc7', request: first.id, decision: 'once' });
+  await until('session.execution.succeeded', 'cc7', from);
+});
+
+test('once it may do everything, what it was asking goes on; what the person has to choose still waits', async () => {
+  let from = events.length;
+  await call('session.prompt', { session: 'cc7', text: 'two at once' });
+  await until('permission.asked', 'cc7', from, (d) => d.resources[0] === 'make second');
+  await call('session.configure', { session: 'cc7', mode: 'bypassPermissions' });
+  await until('session.execution.succeeded', 'cc7', from);
+  from = events.length;
+  await call('session.configure', { session: 'cc7', mode: 'default' });
+  await call('session.prompt', { session: 'cc7', text: 'ask me first' });
+  const q = await until('permission.asked', 'cc7', from);
+  await call('session.configure', { session: 'cc7', mode: 'bypassPermissions' });
+  expect(events.slice(from).some((e) => e.type === 'permission.replied')).toBe(false);
+  await call('session.reply', { session: 'cc7', request: q.id, decision: 'once', answers: { 'Which database should it use?': 'SQLite' } });
+  await until('session.execution.succeeded', 'cc7', from);
+  // the mode can be chosen later, except by a role with limits of its own
+  const flag = '--allow-dangerously-skip-permissions';
+  await opened(8, { deny: ['Write'] });
+  from = events.length;
+  await call('session.prompt', { session: 'cc8', text: 'hello' });
+  await until('session.execution.succeeded', 'cc8', from);
+  const args = (n: number) => log().findLast((l) => l.start?.session === uuid(n))!.start.args as string[];
+  expect(args(7)).toContain(flag);
+  expect(args(8)).not.toContain(flag);
+  expect(args(7).join(' ')).toMatch(/--thinking-display[= ]summarized/);
+});
+
+test('thinking counts from when it starts, and says so before its words come, if they do', async () => {
+  for (const [said, words] of [['think', 'The rounding is off by one.'], ['think quietly', '']]) {
+    const from = events.length;
+    await call('session.prompt', { session: 'cc7', text: said });
+    const began = await until('session.reasoning.started', 'cc7', from);
+    expect(events.slice(from).some((e) => e.type === 'session.reasoning.ended')).toBe(false);
+    const t = Date.now();
+    const ended = await until('session.reasoning.ended', 'cc7', from);
+    expect(ended).toMatchObject({ text: words, started: began.started });
+    expect(t - began.started).toBeGreaterThan(400);
+    await until('session.execution.succeeded', 'cc7', from);
+  }
+});
+
+test('a long command says what it is while it is written', async () => {
+  const from = events.length;
+  await call('session.prompt', { session: 'cc7', text: 'write it all' });
+  const p = await until('session.tool.input.progress', 'cc7', from);
+  expect(p.title).toBe('cat > long.txt <<EOF');
+  expect(p.size).toBeGreaterThan(500);
+  await until('session.execution.succeeded', 'cc7', from);
+  expect(partialTitle('{"file_path": "/a/b.rs", "content": "x')).toBe('/a/b.rs');
+  expect(partialTitle('{"command": "echo \\"hi\\" \\u00')).toBe('echo "hi" ');
+  expect(partialTitle('{"comm')).toBe('');
 });

@@ -46,6 +46,40 @@ test('an agent on Claude Code', async ({ page }) => {
   await session.getByRole('button', { name: /Allow once/ }).click();
   await expect(session.locator('.perm')).toHaveCount(0);
 
+  // two calls at once: one question after the other, and none is lost
+  await say('two at once');
+  for (const command of ['make first', 'make second']) {
+    await expect(session.locator('.perm')).toContainText(command);
+    await session.getByRole('button', { name: /Allow once/ }).click();
+  }
+  await expect(session.locator('.text').last()).toContainText('Both are done.');
+
+  // its thinking counts from its start; without words there is nothing to open
+  await say('think');
+  await expect(session.locator('.reasoning .shine')).toBeVisible();
+  const thought = session.locator('.reasoning .row').last();
+  await expect(thought).toHaveText(/Thought\s*for 1\.\d s/);
+  await thought.click();
+  await expect(session.locator('.thought')).toContainText('The rounding is off by one.');
+  await shot(page, 'thought');
+  await say('think quietly');
+  await expect(session.locator('.reasoning')).toHaveCount(2);
+  await expect(session.locator('.reasoning .row').last()).toBeDisabled();
+
+  // a command that holds it: a hint beside it while it runs, and nothing above the composer
+  await say('wait for the build');
+  await expect(session.locator('.tool .hint')).toHaveCSS('opacity', '1');
+  await expect(session.locator('.bg')).toHaveCount(0);
+  await shot(page, 'held');
+  await box.press('Control+b');
+  await expect(session.locator('.hint')).toHaveCount(0);
+  await expect(session.locator('.text').last()).toContainText('It builds by itself now.');
+
+  await session.locator('.mode .trigger').click();
+  await session.getByRole('menuitemradio', { name: /YOLO/ }).click();
+  await expect(session.locator('.mode .trigger')).toHaveText(/YOLO/);
+  await shot(page, 'yolo');
+
   await say('ask me what to use');
   const ask = session.locator('.ask');
   await expect(ask).toBeVisible();

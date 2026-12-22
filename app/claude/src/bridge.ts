@@ -144,6 +144,11 @@ class Session {
       ...(s.model ? { model: s.model } : {}),
       ...(s.effort ? { effort: s.effort as EffortLevel } : {}),
       permissionMode: s.mode ?? 'default',
+      // lets the person choose that mode later, in a session already running. Never for a role with limits of its own, and
+      // Claude Code refuses to start with it as root
+      ...(!s.allow?.length && !s.deny?.length && process.getuid?.() !== 0 ? { allowDangerouslySkipPermissions: true } : {}),
+      // without it the newer models send their thinking empty: this is the summary Anthropic gives in its place
+      extraArgs: { 'thinking-display': 'summarized' },
       systemPrompt: { type: 'preset', preset: 'claude_code', append: [...this.instructions.values()].join('\n\n') },
       settingSources: ['user', 'project', 'local'],
       mcpServers: { ...(s.connectors?.on ?? {}), ...(s.mcp ? { nebula: { type: 'http', url: s.mcp } } : {}) },
@@ -347,6 +352,16 @@ class Session {
     a.answer({ behavior: 'allow', updatedInput: a.input, ...(updatedPermissions ? { updatedPermissions } : {}) });
   }
 
+  /** The person just said it may do everything: what it was asking for is no longer a question. What the person has to
+   *  choose, and the connectors whose every use asks, still are. */
+  private allowAsked() {
+    const always = (this.setup.connectors?.ask ?? []).map((id) => `mcp__${id}__`);
+    for (const a of [...this.asks.values()]) {
+      if (['AskUserQuestion', 'ExitPlanMode'].includes(a.tool) || always.some((p) => a.tool.startsWith(p))) continue;
+      a.answer({ behavior: 'allow', updatedInput: a.input });
+    }
+  }
+
   private dropAsks() {
     for (const a of [...this.asks.values()]) a.answer({ behavior: 'deny', message: 'Interrupted' });
   }
@@ -363,7 +378,15 @@ class Session {
     }
     if (this.setup.model !== was.model) await this.q.setModel(this.setup.model);
     if (this.setup.effort !== was.effort) await this.q.applyFlagSettings({ effortLevel: (this.setup.effort || null) as any });
-    if (this.setup.mode !== was.mode) await this.q.setPermissionMode(this.setup.mode ?? 'default');
+    if (this.setup.mode !== was.mode) {
+      try {
+        await this.q.setPermissionMode(this.setup.mode ?? 'default');
+      } catch (e) {
+        this.setup.mode = was.mode;
+        throw e;
+      }
+      if (this.setup.mode === 'bypassPermissions') this.allowAsked();
+    }
   }
 
   async context() {
