@@ -143,3 +143,9 @@ export function routeKey(path: string): string {
   if (p.length > 1) p = p.replace(/\/+$/, '');
   return p.toLowerCase();
 }
+
+/** what went wrong with a call, in words a person can act on. A core on another machine can be older than the window. */
+export function failure(message: string, host: string | null): string {
+  if (host && message.startsWith('unknown method ')) return `${host} runs an older nebula-core, which cannot do this. Update it there and connect again`;
+  return message;
+}

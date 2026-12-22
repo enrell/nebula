@@ -1,7 +1,7 @@
 // The UI's state: the core's snapshot, kept current from its events, plus what only the UI knows (the screen, the
 // agent in view, open dialogs). Components read it and call its actions; nothing else talks to the core.
 
-import { called } from './format';
+import { called, failure } from './format';
 import { endShell, place } from './shells';
 import { api, inTauri, useRemote } from './api';
 import { notify, notifyWaiting, setTitle } from './attention';
@@ -725,6 +725,8 @@ class AppState {
 
   toast(level: Toast['level'], text: string, action?: Toast['action']) {
     const id = ++this.toastSeq;
+    // said again, it shows once
+    this.toasts = this.toasts.filter((t) => t.level !== level || t.text !== text);
     this.toasts.push({ id, level, text, action });
     if (this.toasts.length > 4) this.toasts.shift();
     setTimeout(() => this.dismiss(id), level === 'error' ? 9000 : action ? 7000 : 4500);
@@ -739,7 +741,7 @@ class AppState {
     try {
       return await api().call<T>(method, params);
     } catch (e) {
-      this.toast('error', (e as Error).message);
+      this.toast('error', failure((e as Error).message, this.remote));
       return null;
     }
   }

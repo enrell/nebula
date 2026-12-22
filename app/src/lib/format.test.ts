@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ago, commandLine, decodeJwt, duration, mask, money, tokens, until } from './format';
+import { ago, commandLine, decodeJwt, duration, failure, mask, money, tokens, until } from './format';
 
 const enc = (o: object) => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(o)))).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
 
@@ -43,6 +43,12 @@ describe('format', () => {
     expect(j.expires).toBe(2_000_000);
     expect(decodeJwt('not.a.jwt')).toBeNull();
     expect(decodeJwt('eyJhbGc.x.y')).toBeNull();
+  });
+
+  it('failure: a core on another machine that is older than the window', () => {
+    expect(failure('unknown method agent.background', 'box')).toContain('box runs an older nebula-core');
+    expect(failure('unknown method agent.background', null)).toBe('unknown method agent.background');
+    expect(failure('no such agent', 'box')).toBe('no such agent');
   });
 
   it('mask', () => {
