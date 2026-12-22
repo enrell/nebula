@@ -3,6 +3,7 @@
   import { app } from '../lib/app.svelte';
   import { shellOf } from '../lib/shells';
   import Icon from '../components/Icon.svelte';
+  import { watch } from '../lib/watch.svelte';
 
   let { dir }: { dir: string } = $props();
   let host: HTMLDivElement | undefined = $state();
@@ -24,8 +25,7 @@
     };
   });
   // Appearance: its colors, size and font follow the settings at once
-  $effect(() => {
-    void [app.look.terminalSize, app.look.codeFont, app.look.background, app.look.foreground, app.settings?.theme];
+  watch(() => [dir, app.look.terminalSize, app.look.codeFont, app.look.background, app.look.foreground, app.settings?.theme], () => {
     const shell = shellOf(dir);
     requestAnimationFrame(() => (shell.look(), shell.size()));
   });

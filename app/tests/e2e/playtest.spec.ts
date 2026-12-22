@@ -31,6 +31,30 @@ test('made things and a game', async ({ page }) => {
   const talk = page.locator('.session .timeline');
   await expect(talk.locator('.tile img')).toHaveCount(2, { timeout: 20_000 });
   await expect(talk.locator('audio')).toHaveCount(1);
+  // the sound plays, to its end, from where it is put
+  const note = talk.locator('audio');
+  const where = () => note.evaluate((x: HTMLAudioElement) => x.currentTime);
+  await talk.getByRole('button', { name: 'Play note.wav' }).click();
+  await expect.poll(where).toBeGreaterThan(0.1);
+  await talk.getByRole('slider', { name: /note\.wav/ }).press('End');
+  await expect.poll(() => note.evaluate((x: HTMLAudioElement) => x.ended)).toBe(true);
+  await expect(talk.getByRole('button', { name: 'Play note.wav' })).toBeVisible();
+  // the core sends the whole workspace now and then: the player and the pictures stay as they are, so a sound goes on
+  // and nothing blinks
+  await talk.locator('audio, .tile img').evaluateAll((all) => all.forEach((x) => x.setAttribute('data-kept', '')));
+  const again = page.evaluate(
+    () =>
+      new Promise<number>((ok) => {
+        const u = new URL(location.href);
+        const ws = new WebSocket(`ws://${u.host}/ui?token=${u.searchParams.get('token')}`);
+        let n = 0;
+        ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: 'claude.refresh', params: {} }));
+        ws.onmessage = (e) => e.data.includes('"lists"') && n++;
+        setTimeout(() => (ws.close(), ok(n)), 2500);
+      }),
+  );
+  expect(await again).toBeGreaterThan(0);
+  await expect(talk.locator('audio[data-kept], .tile img[data-kept]')).toHaveCount(3);
   await shot('2-conversation');
   await talk.getByRole('button', { name: 'Open hills.png' }).click();
   const viewer = page.getByRole('dialog', { name: 'dusk/hills.png' });

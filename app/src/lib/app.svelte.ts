@@ -712,9 +712,7 @@ class AppState {
   }
 
   /** which machine and folder a path belongs to, for what is kept of its files */
-  get scope(): string {
-    return `${this.remote ?? ''}:${this.ws?.dir ?? ''}`;
-  }
+  scope = $derived(`${this.remote ?? ''}:${this.ws?.dir ?? ''}`);
 
   /** `call`, to hand to what reads files */
   media = <T>(method: string, params: Record<string, unknown>) => api().call<T>(method, params);

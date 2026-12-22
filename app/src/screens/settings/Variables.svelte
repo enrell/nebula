@@ -4,6 +4,7 @@
   import Icon from '../../components/Icon.svelte';
   import Button from '../../components/Button.svelte';
   import { copy } from '../../lib/export';
+  import { watch } from '../../lib/watch.svelte';
 
   type Var = { name: string; hint: string };
   let list = $state<Var[] | null>(null);
@@ -17,11 +18,8 @@
   async function load() {
     list = (await app.run<Var[]>('env.list')) ?? list ?? [];
   }
-  $effect(() => {
-    // an agent's request may have added one
-    void app.snap?.envRequests.length;
-    void load();
-  });
+  // an agent's request may have added one
+  watch(() => [app.snap?.envRequests.length], () => void load());
   const there = $derived(list?.some((v) => v.name === name.trim()));
   async function set() {
     busy = true;

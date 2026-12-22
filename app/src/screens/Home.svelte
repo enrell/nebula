@@ -15,6 +15,7 @@
   import { reducedMotion } from '../lib/look';
   import { homeImage as storedImage } from '../lib/homeImage';
   import FolderBrowser from '../components/FolderBrowser.svelte';
+  import { watch } from '../lib/watch.svelte';
 
   let task = $state('');
   // what a conversation in General is for
@@ -75,11 +76,9 @@
 
   // the folder's sessions that are not agents here: one click carries on with it
   let resumable = $state<SessionRow[] | null>(null);
-  $effect(() => {
-    const dir = app.ws?.dir;
-    void app.agents.length;
-    resumable = null;
-    if (!dir) return;
+  watch(() => [app.ws?.dir], () => void (resumable = null));
+  watch(() => [app.ws?.dir, app.ws?.server.status, app.agents.map((a) => a.session)], () => {
+    if (!app.ws) return;
     let live = true;
     app.run<SessionRow[]>('sessions.browse', { all: false }).then((r) => {
       if (live) resumable = (r ?? []).filter((x) => !x.agent || x.archived).slice(0, 4);

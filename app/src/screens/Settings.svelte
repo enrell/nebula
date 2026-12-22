@@ -21,6 +21,7 @@
   import Providers from './settings/Providers.svelte';
   import Variables from './settings/Variables.svelte';
   import Connectors from './settings/Connectors.svelte';
+  import { watch } from '../lib/watch.svelte';
 
   type Section = 'general' | 'appearance' | 'models' | 'providers' | 'variables' | 'connectors' | 'machines' | 'history' | 'playbooks' | 'skills' | 'keyboard' | 'about';
   const SECTIONS: { group: string; items: { id: Section; label: string; icon: string; words: string }[] }[] = [
@@ -141,12 +142,8 @@
     const r = await app.run<SessionRow[]>('sessions.browse', { all: histAll, query: histQuery, archived: histTab === 'archived', limit: 300 });
     if (n === histSeq) hist = r ?? [];
   }
-  $effect(() => {
-    if (section !== 'history') return;
-    void histTab;
-    void histAll;
-    void app.agents.length;
-    void loadHistory();
+  watch(() => [section === 'history', histTab, histAll, app.ws?.dir, app.ws?.server.status, app.agents.map((a) => a.session)], () => {
+    if (section === 'history') void loadHistory();
   });
   let histTimer: ReturnType<typeof setTimeout> | undefined;
   function histTyped() {

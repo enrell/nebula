@@ -237,6 +237,7 @@
   }
   .session {
     position: relative;
+    container: session / inline-size;
     display: flex;
     flex-direction: column;
     min-width: 0;
@@ -271,6 +272,12 @@
   }
   .slash {
     color: var(--text-3);
+  }
+  /* beside a wide panel the room is for the agent's name: the navigation already says the folder's */
+  @container session (max-width: 520px) {
+    .crumb-ws span {
+      display: none;
+    }
   }
   .name {
     margin: 0;

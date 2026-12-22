@@ -8,6 +8,7 @@
   import Button from '../../components/Button.svelte';
   import ConnectDialog from '../../components/ConnectDialog.svelte';
   import CustomProvider from './CustomProvider.svelte';
+  import { watch } from '../../lib/watch.svelte';
 
   let list = $state<Provider[] | null>(null);
   let file = $state('');
@@ -31,12 +32,8 @@
       if (n === seq) error = (e as Error).message;
     }
   }
-  $effect(() => {
-    // the models change when a provider does, here or in another program
-    void app.ws?.dir;
-    void app.ws?.models.length;
-    void load();
-  });
+  // the models change when a provider does, here or in another program
+  watch(() => [app.ws?.dir, app.ws?.server.status, app.ws?.models.length], () => void load());
 
   const POPULAR = ['deepseek', 'openai', 'anthropic', 'google', 'xai', 'openrouter', 'moonshotai', 'zai', 'mistral', 'groq', 'github-copilot', 'lmstudio', 'ollama'];
   const on = $derived((list ?? []).filter((p) => p.active || p.connections.length || p.custom).sort((a, b) => a.name.localeCompare(b.name)));

@@ -6,6 +6,7 @@
   import type { MediaFile } from '../../lib/types';
   import Icon from '../Icon.svelte';
   import Sound from './Sound.svelte';
+  import { watch } from '../../lib/watch.svelte';
   let { file, place = {}, square = false, onopen }: { file: MediaFile; place?: Place; square?: boolean; onopen: () => void } = $props();
 
   const ICON = { image: 'image', video: 'play', audio: 'sound', model: 'cube' } as const;
@@ -21,7 +22,8 @@
   // undefined: on its way; null: it has no picture
   let src = $state<string | null | undefined>(undefined);
   let failed = $state('');
-  $effect(() => {
+  // the same file listed again is the same picture, and a sound that is playing goes on
+  watch(() => [seen, app.scope, file.path, file.time, file.size], () => {
     if (!seen) return;
     const f = file;
     let live = true;

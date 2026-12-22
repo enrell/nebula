@@ -8,6 +8,7 @@
   import Button from '../../components/Button.svelte';
   import Dialog from '../../components/Dialog.svelte';
   import ConnectDialog from '../../components/ConnectDialog.svelte';
+  import { watch } from '../../lib/watch.svelte';
 
   const s = $derived(app.settings);
   const list = $derived(s?.connectors ?? []);
@@ -27,10 +28,7 @@
       // opencode is starting: asked again when the connectors change or the page opens
     }
   }
-  $effect(() => {
-    void app.connectorsRev;
-    void app.ws?.dir;
-    void list.length;
+  watch(() => [app.connectorsRev, app.ws?.dir, app.ws?.server.status, list.map((c) => c.id)], () => {
     void look();
     // a server takes a moment to answer, and a sign-in may end in the browser
     const t = setInterval(look, 4000);

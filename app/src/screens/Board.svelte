@@ -11,6 +11,7 @@
   import BoardSetup from './board/BoardSetup.svelte';
   import TaskCard from './board/TaskCard.svelte';
   import TaskPage from './board/TaskPage.svelte';
+  import { watch } from '../lib/watch.svelte';
 
   const board = $derived(app.ws!.board);
   const open = $derived(app.boardTask !== null ? board.tasks.find((t) => t.number === app.boardTask) : undefined);
@@ -26,10 +27,7 @@
   async function info() {
     repo = (await app.run<{ repo: typeof repo }>('board.info'))?.repo ?? null;
   }
-  $effect(() => {
-    void app.ws?.dir;
-    void info();
-  });
+  watch(() => [app.ws?.dir], () => void info());
   async function init() {
     if (await app.done('board.init')) await info();
   }

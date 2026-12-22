@@ -4,6 +4,7 @@
   import { app } from '../../lib/app.svelte';
   import { tokens, until } from '../../lib/format';
   import type { Agent, Limit } from '../../lib/types';
+  import { watch } from '../../lib/watch.svelte';
 
   let { agent }: { agent: Agent } = $props();
   let open = $state(false);
@@ -18,9 +19,8 @@
   const LEN = 2 * Math.PI * R;
 
   // asked again each time the agent stops: that is when it changed
-  $effect(() => {
-    void agent.session;
-    if (agent.activity.state !== 'working') void app.loadContext(agent.session);
+  watch(() => [agent.session, agent.model, busy, app.ws?.server.status], () => {
+    if (!busy) void app.loadContext(agent.session);
   });
 
   const windows = $derived.by(() => {

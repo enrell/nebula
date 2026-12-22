@@ -17,6 +17,7 @@
   import Markdown from '../../components/Markdown.svelte';
   import RolePicker from './RolePicker.svelte';
   import Steps from './Steps.svelte';
+  import { watch } from '../../lib/watch.svelte';
 
   let { task, now, onapprove, onsetup }: { task: Task; now: number; onapprove: () => void; onsetup: () => void } = $props();
   const n = $derived(task.number);
@@ -39,8 +40,7 @@
   let behind = $state(0);
   let file = $state('');
   let loading = $state(false);
-  $effect(() => {
-    void [task.stage, task.round, task.paused];
+  watch(() => [task.number, task.stage, task.round, task.paused, !!task.worktree], () => {
     if (!task.worktree) {
       files = [];
       behind = 0;
