@@ -9,7 +9,8 @@
   import ModelPicker from './agents/ModelPicker.svelte';
   import { engineName } from '../lib/engine';
   import { ago } from '../lib/format';
-  import type { SessionRow, WorkMode } from '../lib/types';
+  import { isUnreal, KNOWN } from '../lib/connect';
+  import type { SessionRow, Settings, WorkMode } from '../lib/types';
   import Icon from '../components/Icon.svelte';
   import Dither from '../components/Dither.svelte';
   import { reducedMotion } from '../lib/look';
@@ -98,6 +99,13 @@
     window.addEventListener('resize', size);
     return { destroy: () => window.removeEventListener('resize', size) };
   }
+  // an Unreal project's assets are changed through its editor: one click, or its settings when it is there and off
+  async function connectUnreal() {
+    const all = app.settings!.connectors;
+    if (all.some(isUnreal)) return app.openSettings('connectors');
+    const { connector } = KNOWN.find((k) => k.connector.id === 'unreal')!;
+    if (await app.saveSettings({ ...$state.snapshot(app.settings!), connectors: [...$state.snapshot(all), connector] } as Settings)) app.toast('ok', 'The agents can use the Unreal editor while it is open with this project');
+  }
   async function openDir(dir: string, mode?: WorkMode) {
     menu = null;
     await app.openWorkspace(dir, mode);
@@ -139,6 +147,10 @@
       {#if chosen?.id === 'image' && !generator}
         <p class="hint" in:fly={{ y: -4, duration: 160, easing: cubicOut }}>No image generator is connected, so it can only draw diagrams and simple illustrations. <button class="link" onclick={() => app.openSettings('connectors')}>Connect one</button></p>
       {/if}
+    {/if}
+
+    {#if app.ws?.game === 'unreal' && !app.remote && !app.settings?.connectors.some((c) => isUnreal(c) && c.modes.includes('games'))}
+      <p class="hint" in:fly={{ y: -4, duration: 160, easing: cubicOut }}>An Unreal project. <button class="link" onclick={connectUnreal}>Connect the editor</button></p>
     {/if}
 
     <div class="pickers">

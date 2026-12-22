@@ -146,6 +146,19 @@ instructions and, in *Checks and roles*, its own model. A project with a `projec
 Godot runs the game for ten seconds, drawing its frames to `{shots}`, and an error in a script fails it. It needs `godot`
 in the PATH and a screen to draw on. *Your turn* has **Play**. For another engine, write commands that do the same.
 
+An **Unreal Engine** project (a folder with a `.uproject`, on the Windows machine that has its engine) is known too:
+
+- **The editor.** The home screen offers to connect it: the connector is the MCP server Epic ships with the engine
+  (`http://127.0.0.1:8000/mcp`; `ModelContextProtocol.StartServer` in the editor's console starts it), which Epic calls
+  experimental. With the project open there, agents change levels, Blueprints and assets through it, since those files
+  are binary. Keep the project in git, with LFS for its assets.
+- **The board.** A task works on a copy, and the open editor has the original, so its agents go without that connector:
+  they edit C++ and configuration, and change assets with Python scripts the engine runs without a window.
+- **Checks.** **Playtest** plays the default map for ten seconds off the screen; an error of a Blueprint fails it. A
+  project with C++ gets a **Build**, which needs Visual Studio's C++ tools. `Binaries`, `Intermediate`, `Saved` and
+  `DerivedDataCache` stay out of what nebula commits.
+- **Merging** stops before it writes anything when the editor holds one of the files: close the project there first.
+
 Nothing is merged, pushed or published without that click. Each role has its own model and effort, from either engine,
 for every project in *Checks and roles* or for one task on its card. The agents of a task show in the navigation only
 while they work or wait for you, and open from the card. **Stop** ends what a task is doing and **Continue** goes on; a
@@ -282,7 +295,7 @@ An MCP server set up once reaches the agents of every engine, in the modes it is
 
 - **Higgsfield** (images, video, audio) is `https://mcp.higgsfield.ai/mcp`. It needs a paid plan, and generating spends
   its credits. **Tripo** (3D) is an alpha that works through Blender with its add-on. Any other is added by its address
-  or its command.
+  or its command. **Unreal Editor** is the editor open on the workspace's machine (see [the board](#the-board)).
 - **Signing in** is each engine's: opencode's opens the service's page from Settings; Claude Code's is a command you run
   in a terminal (`claude mcp add`, then `claude mcp login`), which Settings copies for you. Antigravity's agents get the ones that need no sign-in of their own.
 - **Ask before each use** is on for a new one, since a use may spend money. Turning it on or off starts an opencode that has
@@ -368,6 +381,7 @@ just app-test
 - `just app-claude-test`: the core against the Claude Code of this machine, a few short turns with Haiku in a
   throw-away folder. Spends a little of your plan, so it is never run by CI.
 - `just app-antigravity-test`: the same for the Antigravity CLI of this machine.
+- `NEBULA_TEST_UNREAL=<folder> cargo test -p nebula-core --test unreal_live`, on Windows: a project played with the real engine.
 - `NEBULA_TEST_OPENCODE=<opencode> bun app/tests/opencode.live.ts`: providers, connectors and a request for a key against
   a real opencode in a throw-away home, with a script for a model. Spends nothing.
 - `just app-board-test OPENCODE`: a whole task of the board with real agents (a free opencode model plans and implements,

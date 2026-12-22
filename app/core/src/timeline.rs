@@ -183,6 +183,11 @@ pub fn tool_title(name: &str, input: &Value) -> String {
             c.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with("//") && !l.starts_with('#')).unwrap_or_default().to_string()
         }),
         "todowrite" | "todo" => Some("to-do list".into()),
+        // a server that offers its tools through one: which of them it is
+        "tool" if input.get("tool_name").is_some() => pick(&["tool_name"]).map(|t| match pick(&["toolset_name"]) {
+            Some(set) => format!("{}.{t}", set.rsplit('.').next().unwrap_or(&set)),
+            None => t,
+        }),
         _ => None,
     };
     let t = t.or_else(|| pick(&["command", "filePath", "path", "url", "query", "pattern", "description", "text", "method"])).unwrap_or_default();
@@ -833,6 +838,7 @@ mod tests {
         assert_eq!(tool_title("nebula_catalog_put", &json!({"text": "x"})), "x");
         assert_eq!(tool_title("webfetch", &json!({"url": "https://a.b/c"})), "https://a.b/c");
         assert_eq!(tool_title("whatever", &json!({})), "");
+        assert_eq!(tool_title("mcp__unreal__call_tool", &json!({"toolset_name": "EditorToolset.LevelToolset", "tool_name": "CreateLevel"})), "LevelToolset.CreateLevel");
         assert_eq!(tool_title("execute", &json!({"code": "// call the tools\n\nawait nebula.nebula_agents({})\nreturn 1"})), "await nebula.nebula_agents({})");
         assert_eq!(tool_title("bash", &json!({"command": "a".repeat(300)})).chars().count(), 160);
     }

@@ -9,7 +9,7 @@ mod modes;
 mod providers;
 mod tasks;
 pub use providers::Connector;
-use modes::{instructions, max_agents};
+use modes::{instructions_in, max_agents};
 pub use hub::Hub;
 use hub::Shared;
 
@@ -324,6 +324,7 @@ impl Project {
                 "dir": ws.dir,
                 "name": workspace_name(&ws.dir),
                 "mode": ws.state.mode(),
+                "game": if ws.state.mode() == "games" && crate::unreal::project(&ws.dir).is_some() { "unreal" } else { "" },
                 "server": {"version": ws.version, "url": ws.url, "status": ws.status, "error": ws.error},
                 "agents": agents,
                 "catalog": ws.catalog.entries,
@@ -1741,7 +1742,8 @@ impl Project {
         let name = if auto_name { format!("Agent {letter}") } else { name };
         // nebula's instructions, then the examiner's goal: as session instructions where the server has them, else as context
         // (another engine's agent is told all of it when its session opens)
-        let mut how = vec![("nebula", instructions(&self.mode()))];
+        let on_board = place.as_ref().is_some_and(|at| at.task > 0);
+        let mut how = vec![("nebula", instructions_in(&self.mode(), &self.0.dir, on_board))];
         if !goal.is_empty() {
             how.push(("nebula-goal", goal_instructions(&goal)));
         }
@@ -1758,7 +1760,7 @@ impl Project {
         let (model, mode) = if on.is_some() { (model, mode) } else { (None, String::new()) };
         let mut agent = Agent { session: session.clone(), letter, name, goal, color, auto_name, model, mode, created: now_ms(), ..Default::default() };
         agent.role = role;
-        agent.told = patch_hash(&instructions(&self.mode()));
+        agent.told = patch_hash(&instructions_in(&self.mode(), &self.0.dir, on_board));
         if let Some(at) = place {
             agent.task = at.task;
             agent.dir = at.dir.map(|d| d.to_string_lossy().to_string()).unwrap_or_default();
@@ -1889,7 +1891,7 @@ impl Project {
         let auto_name = name.is_empty();
         let name = if auto_name { format!("Agent {letter}") } else { name.chars().take(60).collect() };
         let _ = c.rename(session, &format!("{letter} · {name}")).await;
-        let how = instructions(&self.mode());
+        let how = instructions_in(&self.mode(), &self.0.dir, false);
         if c.set_instruction(session, "nebula", &how).await.is_err() {
             let _ = c.synthetic(session, &how, "nebula").await;
         }
@@ -2049,7 +2051,8 @@ impl Project {
             };
             return self.engine_send(&session, &text, &files, &said).await;
         }
-        let how = instructions(&self.mode());
+        let on_board = self.with_ws(|ws| Ok(ws.state.agent(&session).is_some_and(|a| a.task > 0)))?;
+        let how = instructions_in(&self.mode(), &self.0.dir, on_board);
         let told = patch_hash(&how);
         if self.with_ws(|ws| Ok(ws.state.agent(&session).is_some_and(|a| a.told != told)))? {
             self.instruct(&session, "nebula", &how, "nebula").await?;

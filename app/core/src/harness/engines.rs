@@ -192,7 +192,7 @@ impl Project {
             return Ok(b);
         }
         let mcp = self.mcp_url();
-        let connectors = self.engine_connectors();
+        let connectors = [false, true].map(|board| self.engine_connectors(board));
         let (setup, how) = self.with_ws(|ws| {
             let side = ws.children.get(session).filter(|s| s.side).map(|s| s.parent.clone());
             let owner = side.as_deref().unwrap_or(session);
@@ -203,7 +203,7 @@ impl Project {
             if side.is_some() {
                 how.push(("nebula-side", side_instructions(&a.letter, &a.name)));
             } else {
-                how.push(("nebula", instructions(ws.state.mode())));
+                how.push(("nebula", instructions_in(ws.state.mode(), &ws.dir, a.task > 0)));
                 if !a.goal.is_empty() {
                     how.push(("nebula-goal", goal_instructions(&a.goal)));
                 }
@@ -221,7 +221,7 @@ impl Project {
                     "mode": if side.is_some() { SIDE_MODE } else { a.mode.as_str() },
                     // the address tells nebula which agent calls its tools
                     "mcp": if side.is_some() || mcp.is_empty() { String::new() } else { format!("{mcp}&session={session}") },
-                    "connectors": if side.is_some() { Value::Null } else { connectors.clone() },
+                    "connectors": if side.is_some() { Value::Null } else { connectors[usize::from(a.task > 0)].clone() },
                     "allow": allow, "deny": deny, "role": a.role,
                     "title": if side.is_some() { format!("{} · side chat", a.letter) } else { format!("{} · {}", a.letter, a.name) },
                 }),
@@ -236,9 +236,11 @@ impl Project {
         Ok(b)
     }
 
-    /// The connectors as the bridge takes them
-    fn engine_connectors(&self) -> Value {
-        let on = self.mcp_on();
+    /// The connectors as the bridge takes them. An agent of the board works on a copy, so it goes without the one of an
+    /// open editor.
+    fn engine_connectors(&self, board: bool) -> Value {
+        let mut on = self.mcp_on();
+        on.retain(|c| !(board && crate::unreal::is_editor(c)));
         let vars = crate::env::for_children();
         let all = self.0.sh.settings.lock().connectors.clone();
         json!({
@@ -249,12 +251,11 @@ impl Project {
     }
 
     pub(super) async fn sync_engine_connectors(&self) {
-        let connectors = self.engine_connectors();
         let mcp = self.mcp_url();
-        let sessions: Vec<String> = self.with_ws(|ws| Ok(ws.state.agents.iter().filter(|a| engine::bridged(&a.session)).map(|a| a.session.clone()).collect())).unwrap_or_default();
-        for s in sessions {
+        let sessions: Vec<(String, bool)> = self.with_ws(|ws| Ok(ws.state.agents.iter().filter(|a| engine::bridged(&a.session)).map(|a| (a.session.clone(), a.task > 0)).collect())).unwrap_or_default();
+        for (s, board) in sessions {
             if let Some(b) = self.engine_open(&s).await {
-                let _ = b.call("session.configure", json!({"session": s, "connectors": connectors, "mcp": if mcp.is_empty() { mcp.clone() } else { format!("{mcp}&session={s}") }})).await;
+                let _ = b.call("session.configure", json!({"session": s, "connectors": self.engine_connectors(board), "mcp": if mcp.is_empty() { mcp.clone() } else { format!("{mcp}&session={s}") }})).await;
             }
         }
     }

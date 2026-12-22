@@ -40,8 +40,8 @@ const TAIL: usize = 6_000;
 pub const SHOTS: &str = "{shots}";
 /// Images kept of a check, evenly spread when it left more (a video written frame by frame)
 const SHOWN: usize = 6;
-/// Lines that say a game is broken though it ends well (Godot's)
-const BROKEN: &[&str] = &["SCRIPT ERROR:", "Parse Error:", "Failed to load script"];
+/// Lines that say a game is broken though it ends well: Godot's, then Unreal's
+const BROKEN: &[&str] = &["SCRIPT ERROR:", "Parse Error:", "Failed to load script", "LogBlueprint: Error:", "LogScript: Error:", "Accessed None", "LogLinker: Error:"];
 /// A check that takes longer than this is stuck
 pub const LIMIT: Duration = Duration::from_secs(30 * 60);
 
@@ -85,8 +85,9 @@ pub fn plain(text: &str) -> String {
                 }
                 _ => {}
             },
-            // a line drawn over itself (a progress bar) keeps its last state
-            '\r' if it.peek() != Some(&'\n') => {
+            // a line drawn over itself (a progress bar) keeps its last state; one that ends in two of these (Unreal's, on
+            // Windows) is only a line that ends
+            '\r' if !matches!(it.peek(), Some('\n' | '\r') | None) => {
                 let start = out.rfind('\n').map_or(0, |n| n + 1);
                 out.truncate(start);
             }
@@ -337,6 +338,22 @@ pub fn detect(dir: &Path) -> Found {
         add("Playtest", format!("{godot} --path . --fixed-fps 10 --quit-after 100 --write-movie \"{SHOTS}/frame.png\""));
         play = format!("{godot} --path .");
     }
+    if let Some(project) = crate::unreal::project(dir) {
+        match crate::unreal::engine(&project) {
+            Some(root) => {
+                let c = crate::unreal::commands(&root, &project);
+                if let Some(build) = c.build {
+                    add("Build", build);
+                    if !crate::unreal::has_compiler() {
+                        missing.push("Visual Studio with its C++ tools".to_string());
+                    }
+                }
+                add("Playtest", c.playtest);
+                play = c.play;
+            }
+            None => missing.push(crate::unreal::named(&project)),
+        }
+    }
     if has("pyproject.toml") || has("requirements.txt") || has("setup.py") {
         let text = read("pyproject.toml") + &read("requirements.txt") + &read("requirements-dev.txt") + &read("setup.cfg");
         let run = if has("uv.lock") {
@@ -469,6 +486,20 @@ mod tests {
         assert!(r.state == "failed" && r.output.contains("with errors: SCRIPT ERROR"), "{}", r.output);
         let r = go("true").await;
         assert!(r.state == "failed" && r.output.contains("no image"), "{}", r.output);
+    }
+
+    #[test]
+    fn lines_that_end_twice() {
+        assert_eq!(plain("LogScript: Warning: Accessed None\r\r\nnext\r\n10%\r20%\r\n"), "LogScript: Warning: Accessed None\nnext\n20%\n");
+    }
+
+    #[test]
+    fn an_unreal_project_without_its_engine() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("Game.uproject"), "{\"EngineAssociation\": \"0.1\"}").unwrap();
+        let f = detect(d.path());
+        assert!(f.gates.is_empty() && f.play.is_empty());
+        assert_eq!(f.missing, ["Unreal Engine 0.1"]);
     }
 
     #[test]

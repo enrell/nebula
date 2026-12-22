@@ -175,6 +175,7 @@ pub async fn unresolved(tree: &Path, base: &str) -> Vec<String> {
     changed.lines().filter(|f| std::fs::read_to_string(tree.join(f)).is_ok_and(|t| t.lines().any(|l| l.starts_with("<<<<<<< ")) && t.lines().any(|l| l.starts_with(">>>>>>> ")))).map(str::to_string).collect()
 }
 
+#[derive(Debug)]
 pub enum Merged {
     Commit(String),
     /// nothing was changed: these files conflict
@@ -204,6 +205,10 @@ pub async fn squash(top: &Path, tree: &Path, base: &str, message: &str) -> Resul
     // where the base is checked out, its files move with it
     match checked_out(top, base).await? {
         Some(at) => {
+            let changed = git(top, &["diff", "--name-only", "-z", &tip, &commit]).await?;
+            if let Some(f) = changed.split('\0').filter(|f| !f.is_empty()).find(|f| held(&at.join(f))) {
+                bail!("another program has {f} open: close the project there (a game's editor, for one), and merge again");
+            }
             git(&at, &["merge", "--ff-only", "-q", &commit]).await?;
         }
         None => {
@@ -211,6 +216,20 @@ pub async fn squash(top: &Path, tree: &Path, base: &str, message: &str) -> Resul
         }
     }
     Ok(Merged::Commit(commit))
+}
+
+/// Whether another program keeps a file from being replaced: git would stop halfway through the files it has to write
+#[cfg(windows)]
+fn held(file: &Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    // shared with nobody, and refused as shared (32, 33) when somebody has it
+    std::fs::OpenOptions::new().read(true).share_mode(0).open(file).is_err_and(|e| matches!(e.raw_os_error(), Some(32 | 33)))
+}
+
+/// Elsewhere an open file can be replaced
+#[cfg(not(windows))]
+fn held(_file: &Path) -> bool {
+    false
 }
 
 /// The folder a branch is checked out in
@@ -261,6 +280,23 @@ mod tests {
         commit_all(&top, "first").await.unwrap();
         let tree = crate::fs::real(t.path()).unwrap().join("trees/1");
         (t, top, tree)
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_file_another_program_holds() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (_t, top, tree) = project().await;
+        git(&top, &["worktree", "add", "-q", "-b", "nebula/1-x", &tree.to_string_lossy(), "main"]).await.unwrap();
+        std::fs::write(tree.join("a.txt"), "changed\n").unwrap();
+        commit_all(&tree, "work").await.unwrap();
+        // as an editor keeps an asset open: others may read it, not replace it
+        let open = std::fs::OpenOptions::new().read(true).share_mode(1).open(top.join("a.txt")).unwrap();
+        let e = squash(&top, &tree, "main", "x").await.unwrap_err();
+        assert!(format!("{e:#}").contains("a.txt open"), "{e:#}");
+        assert_eq!(git(&top, &["status", "--porcelain"]).await.unwrap(), "");
+        drop(open);
+        assert!(matches!(squash(&top, &tree, "main", "x").await.unwrap(), Merged::Commit(_)));
     }
 
     #[tokio::test]

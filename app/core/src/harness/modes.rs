@@ -26,6 +26,12 @@ pub fn instructions(mode: &str) -> String {
     format!("{own}{models}{KEYS}")
 }
 
+/// The same, with what the kind of project in the folder adds; `board`: for an agent of one of its tasks
+pub fn instructions_in(mode: &str, dir: &Path, board: bool) -> String {
+    let project = if mode == "games" { crate::unreal::instructions(dir, board) } else { String::new() };
+    instructions(mode) + &project
+}
+
 /// How many agents may be open at once: conversations are cheaper to leave open than agents that work side by side
 pub fn max_agents(mode: &str) -> usize {
     if mode == "general" {
@@ -106,7 +112,7 @@ impl Project {
         let sessions = self.with_ws(|ws| {
             ws.state.mode = mode.to_string();
             Self::save_state(ws);
-            Ok(ws.state.agents.iter().filter(|a| !a.archived).map(|a| a.session.clone()).collect::<Vec<_>>())
+            Ok(ws.state.agents.iter().filter(|a| !a.archived).map(|a| (a.session.clone(), a.task > 0)).collect::<Vec<_>>())
         })?;
         *self.0.mode.lock() = mode.to_string();
         if let Ok(c) = self.client() {
@@ -115,8 +121,8 @@ impl Project {
                 self.toast("warn", format!("opencode keeps the tools of the mode before until it starts again: {e:#}"));
             }
         }
-        for s in sessions {
-            let _ = self.instruct(&s, "nebula", &instructions(mode), "nebula").await;
+        for (s, board) in sessions {
+            let _ = self.instruct(&s, "nebula", &instructions_in(mode, &self.0.dir, board), "nebula").await;
         }
         self.sync_connectors().await;
         self.sync_engine_connectors().await;

@@ -38,6 +38,16 @@ pub(super) fn claude_limits(role: &str) -> (Vec<&'static str>, Vec<&'static str>
     }
 }
 
+/// What a game engine writes for itself, gigabytes of it, stays out of commits when the project forgot to ignore it
+async fn exclude_generated(dir: &Path) -> Result<()> {
+    if crate::unreal::project(dir).is_some() {
+        for d in crate::unreal::GENERATED {
+            git::exclude(dir, &format!("{d}/x"), &format!("{d}/")).await?;
+        }
+    }
+    Ok(())
+}
+
 /// The same for opencode, as rules of the session
 fn opencode_rules(role: &str) -> Value {
     let rule = |action: &str, resource: &str, effect: &str| json!({"action": action, "resource": resource, "effect": effect});
@@ -54,6 +64,8 @@ fn opencode_rules(role: &str) -> Value {
         "implement" | "design" | "art" => rules.extend(SHELL_NEVER.iter().map(|c| rule("shell", c, "deny"))),
         _ => {}
     }
+    // its folder is a copy, and an open Unreal editor has the original
+    rules.push(rule("*unreal*", "*", "deny"));
     json!(rules)
 }
 
@@ -205,6 +217,7 @@ impl Project {
         let (id, stop) = self.step(n);
         let repo = git::repo(&self.0.dir).await.ok_or_else(|| anyhow!("{} is not a git repository with a commit", self.0.dir.display()))?;
         git::exclude_nebula(&self.0.dir).await?;
+        exclude_generated(&self.0.dir).await?;
         let config = self.0.board.lock().config.clone();
         let t = self.task(n)?;
         let base = [t.base.clone(), config.base.clone(), repo.branch.clone()].into_iter().find(|b| !b.is_empty()).ok_or_else(|| anyhow!("no branch is checked out in {}: check one out, or name one in the board's settings", self.0.dir.display()))?;
@@ -903,6 +916,7 @@ impl Project {
                         git::git(&self.0.dir, &["init", "-q"]).await?;
                     }
                     git::exclude_nebula(&self.0.dir).await?;
+                    exclude_generated(&self.0.dir).await?;
                     // secrets the project forgot to ignore stay out of its first commit
                     for f in gates::detect(&self.0.dir).copy {
                         git::exclude(&self.0.dir, &f, &format!("/{}", f.replace('\\', "/"))).await?;

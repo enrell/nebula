@@ -1,7 +1,7 @@
 // The Claude engine through nebula-core, as the window uses it, against stand-ins for Claude Code (fake-claude.mjs) and
 // opencode (fake-opencode.ts). Run with `bun test tests/claude.test.ts` after `cargo build -p nebula-core`.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -418,6 +418,22 @@ test('a folder’s kind of work: its agents’ instructions, tools and default m
   expect([snap.workspace.mode, snap.workspace.agents.length, snap.settings.folderModes[other]]).toEqual(['games', 1, 'games']);
   await call('agent.prompt', { session: s, text: 'again' });
   await until('told', async () => init().append.includes('making a game') || (await items(s)).some((i) => String(i.text).includes('making a game')) || log().some((l) => String(l.prompt?.said).includes('making a game')));
+  // an Unreal game: its agents are told how its assets change, and get the editor's tools
+  writeFileSync(join(other, 'Parser.uproject'), '{"EngineAssociation": "5.9"}');
+  mkdirSync(join(other, 'Saved'));
+  writeFileSync(join(other, 'Saved', 'huge.bin'), 'x');
+  const kept = snap.settings.connectors;
+  snap = await call('settings.set', { settings: { ...snap.settings, connectors: [...kept, { id: 'unreal', name: 'Unreal Editor', url: 'http://127.0.0.1:9/mcp', modes: ['games'], ask: false }] } });
+  expect(snap.workspace.game).toBe('unreal');
+  await settled((await call('agent.create', { name: 'Level', model: { id: 'haiku', providerID: 'claude' }, prompt: 'hello' })).session);
+  expect(init().append).toContain('Unreal Engine project');
+  expect(init().mcp).toContain('unreal');
+  await call('settings.set', { settings: { ...snap.settings, connectors: kept } });
+  // what the engine writes for itself stays out of the first commit
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: other });
+  for (const [k, v] of [['user.name', 't'], ['user.email', 't@t']]) execFileSync('git', ['config', k, v], { cwd: other });
+  await call('board.init');
+  expect(execFileSync('git', ['ls-files'], { cwd: other }).toString().trim()).toBe('Parser.uproject');
   // it stays so, whatever it is opened from
   await call('workspace.close', { dir: other });
   expect((await call('workspace.open', { dir: other, mode: 'code' })).workspace.mode).toBe('games');

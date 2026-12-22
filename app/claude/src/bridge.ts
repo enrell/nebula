@@ -328,7 +328,7 @@ class Session {
       };
       this.asks.set(id, { tool, input, suggestions: o.suggestions ?? [], answer });
       o.signal.addEventListener('abort', () => answer({ behavior: 'deny', message: 'Interrupted' }));
-      const what = input.command ?? input.file_path ?? input.path ?? input.url ?? input.pattern ?? o.blockedPath;
+      const what = input.command ?? input.file_path ?? input.path ?? input.url ?? input.pattern ?? (input.tool_name ? [input.toolset_name, input.tool_name].filter(Boolean).join('.') : o.blockedPath);
       emit('permission.asked', {
         id,
         sessionID: this.id,

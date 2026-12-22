@@ -130,6 +130,8 @@ test('from a planner’s card to main: checks fail once, the review sends it bac
   expect(t).toMatchObject({ stage: 'draft', title: 'Accept trailing commas in lists' });
   const plan = await session(t.planner);
   expect(plan.permissions).toContainEqual({ action: 'edit', resource: '*', effect: 'deny' });
+  // an open Unreal editor has the project itself, not the task's copy
+  expect(plan.permissions).toContainEqual({ action: '*unreal*', resource: '*', effect: 'deny' });
   // the person changes the card: the script goes by the words of the goal
   await call('board.put', { number: n, fields: { goal: 'careless and picky: lists that end with a comma' } });
   const main = git('rev-parse', 'main');

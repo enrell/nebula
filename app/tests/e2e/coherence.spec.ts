@@ -2,7 +2,7 @@
 //   LOOK=/some/dir bunx playwright test coherence      also writes the pictures and findings.json there
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { look, type Finding } from './coherence';
 
@@ -70,6 +70,8 @@ test('every screen holds together', async ({ page }) => {
     await page.locator('.home .browse input').first().fill(d);
     await see(`home-folder-${what.split(' ')[1]}`);
     await page.locator('.home .browse').getByRole('button', { name: /^Open/ }).last().click();
+    // the folder before stays in view until this one is ready
+    await expect(page.locator('.home .pbtn', { hasText: basename(d) })).toBeVisible({ timeout: 15_000 });
     await expect(nav.locator('.folder.open').first()).toBeVisible();
   };
 
@@ -323,6 +325,17 @@ test('every screen holds together', async ({ page }) => {
   // Games: a board of its own
   await mode('Games');
   await see('games-home');
+  // an Unreal project: its editor is one click away
+  const cliffs = repo('cliffs', { 'Cliffs.uproject': '{"EngineAssociation": "5.9"}' });
+  await open('New game', cliffs);
+  const connect = page.getByRole('button', { name: 'Connect the editor' });
+  await expect(connect).toBeVisible();
+  await see('games-unreal');
+  await connect.click();
+  await expect(connect).toHaveCount(0);
+  const { settings: had } = await core<{ settings: { connectors: { id: string }[] } }>('app.snapshot');
+  expect(had.connectors.map((c) => c.id)).toContain('unreal');
+  await core('settings.set', { settings: { ...had, connectors: had.connectors.filter((c) => c.id !== 'unreal') } });
   const game = repo('hills-game', { 'project.godot': 'config_version=5\n' });
   await open('New game', game);
   await key('Control+2');
@@ -340,6 +353,7 @@ test('every screen holds together', async ({ page }) => {
   await col('Your turn').getByRole('button', { name: /^Task 1/ }).click({ timeout: 60_000 });
   await expect(page.locator('.shots .tile img')).toHaveCount(6);
   await see('games-turn');
+  await core('workspace.close', { dir: cliffs });
   await core('workspace.close', { dir: game });
   const { generalDir } = await core<{ generalDir: string }>('app.snapshot');
   await clear(generalDir);

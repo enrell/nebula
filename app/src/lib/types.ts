@@ -380,6 +380,8 @@ export interface Workspace {
   dir: string;
   name: string;
   mode: WorkMode;
+  /** the engine a game's project is of, when nebula knows it */
+  game?: '' | 'unreal';
   server: { version: string; url: string; status: string; error?: string | null };
   agents: Agent[];
   catalog: Entry[];
