@@ -1,0 +1,482 @@
+// nebula's Claude engine: a process nebula-core starts, which drives the Claude Code installed on this machine through
+// Anthropic's Agent SDK. Requests come on stdin and answers and events leave on stdout, one JSON object a line:
+//   {id, method, params}  ->  {id, result} or {id, error};  events: {event: {type, data}}
+//
+// Claude Code runs unmodified, as the person signed in to it. This process never signs in, never reads or keeps a
+// credential, and tells Claude Code which app it is.
+import {
+  archiveSession,
+  getSessionInfo,
+  getSessionMessages,
+  listSessions,
+  query,
+  renameSession,
+  unarchiveSession,
+  type EffortLevel,
+  type Options,
+  type PermissionMode,
+  type PermissionResult,
+  type PermissionUpdate,
+  type Query,
+  type SDKMessage,
+  type SDKUserMessage,
+} from '@anthropic-ai/claude-agent-sdk';
+import { open, readFile } from 'node:fs/promises';
+import { extname } from 'node:path';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
+import { cleanEnv } from './env.ts';
+import { stored, Translator, type Json } from './translate.ts';
+
+const CLAUDE = process.env.NEBULA_CLAUDE ?? 'claude';
+/** a process with nothing to do is let go after this long; the next message resumes its session */
+const IDLE_MS = Number(process.env.NEBULA_CLAUDE_IDLE_MS ?? 10 * 60_000);
+
+const send = (v: Json) => process.stdout.write(JSON.stringify(v) + '\n');
+const emit = (type: string, data: Json) => send({ event: { type, data } });
+
+/** Agents at work at the same time: the plan's limits are meant for one person's ordinary use */
+let limit = Math.max(1, Number(process.env.NEBULA_CLAUDE_AGENTS ?? 2));
+const working = new Set<Session>();
+const waiting: Session[] = [];
+
+function next() {
+  while (working.size < limit && waiting.length) waiting.shift()!.release();
+}
+
+/** A list the SDK reads as it grows */
+class Input implements AsyncIterable<SDKUserMessage> {
+  private items: SDKUserMessage[] = [];
+  private wake: (() => void) | null = null;
+  private done = false;
+  push(m: SDKUserMessage) {
+    this.items.push(m);
+    this.wake?.();
+  }
+  end() {
+    this.done = true;
+    this.wake?.();
+  }
+  async *[Symbol.asyncIterator]() {
+    for (;;) {
+      while (this.items.length) yield this.items.shift()!;
+      if (this.done) return;
+      await new Promise<void>((r) => (this.wake = r));
+      this.wake = null;
+    }
+  }
+}
+
+interface Setup {
+  dir: string;
+  model?: string;
+  effort?: string;
+  mode?: PermissionMode;
+  mcp?: string;
+}
+
+interface Ask {
+  input: Json;
+  tool: string;
+  suggestions: PermissionUpdate[];
+  answer: (r: PermissionResult) => void;
+}
+
+class Session {
+  private q: Query | null = null;
+  private input: Input | null = null;
+  private translator: Translator;
+  private held: SDKUserMessage[] = [];
+  private notes: string[] = [];
+  private asks = new Map<string, Ask>();
+  private interrupted = false;
+  private idle: ReturnType<typeof setTimeout> | null = null;
+  private stderr = '';
+  /** told once to each process, at its start; a change later goes with the next message */
+  instructions = new Map<string, string>();
+
+  constructor(
+    readonly id: string,
+    readonly uuid: string,
+    public setup: Setup,
+  ) {
+    this.translator = new Translator(id, emit);
+  }
+
+  private options(resume: boolean): Options {
+    const s = this.setup;
+    return {
+      pathToClaudeCodeExecutable: CLAUDE,
+      cwd: s.dir,
+      env: cleanEnv(process.env),
+      ...(resume ? { resume: this.uuid } : { sessionId: this.uuid }),
+      ...(s.model ? { model: s.model } : {}),
+      ...(s.effort ? { effort: s.effort as EffortLevel } : {}),
+      permissionMode: s.mode ?? 'default',
+      systemPrompt: { type: 'preset', preset: 'claude_code', append: [...this.instructions.values()].join('\n\n') },
+      settingSources: ['user', 'project', 'local'],
+      mcpServers: s.mcp ? { nebula: { type: 'http', url: s.mcp } } : {},
+      // over stdin: the address holds a secret, and anyone on the machine can read a command line
+      mcpServersDelivery: 'initialize',
+      settingsDelivery: 'initialize',
+      includePartialMessages: true,
+      forwardSubagentText: true,
+      canUseTool: (tool, input, o) => this.ask(tool, input, o),
+      stderr: (d) => (this.stderr = (this.stderr + d).slice(-2000)),
+    };
+  }
+
+  private async start() {
+    if (this.q) return;
+    const known = await getSessionInfo(this.uuid, { dir: this.setup.dir }).catch(() => undefined);
+    this.stderr = '';
+    this.input = new Input();
+    const q = query({ prompt: this.input, options: this.options(!!known) });
+    this.q = q;
+    void this.follow(q);
+  }
+
+  private async follow(q: Query) {
+    let failure = '';
+    try {
+      for await (const m of q) this.on(m);
+    } catch (e) {
+      failure = (e as Error).message || String(e);
+    }
+    if (this.q !== q) return; // closed on purpose
+    this.q = null;
+    this.input = null;
+    this.translator.ended();
+    this.dropAsks();
+    if (working.has(this)) {
+      if (this.interrupted) this.finish('interrupted');
+      else this.finish('failed', failure || this.stderr.trim() || 'Claude Code ended');
+    }
+  }
+
+  private on(m: SDKMessage) {
+    const sessionID = this.id;
+    this.translator.on(m);
+    if (m.type === 'system' && m.subtype === 'init') {
+      // a turn nobody asked for: work left in the background ended, and it goes on from there
+      this.begin();
+      emit('claude.init', { sessionID, version: m.claude_code_version, model: m.model, apiKeySource: m.apiKeySource, mode: m.permissionMode });
+    } else if (m.type === 'system' && m.subtype === 'status' && m.permissionMode && m.permissionMode !== this.setup.mode) {
+      this.setup.mode = m.permissionMode;
+      emit('claude.mode', { sessionID, mode: m.permissionMode });
+    } else if (m.type === 'rate_limit_event') {
+      emit('claude.limits', { limits: m.rate_limit_info });
+    } else if (m.type === 'result') {
+      for (const [id, u] of Object.entries(m.modelUsage ?? {})) if (u.contextWindow) emit('claude.model', { id: u.canonicalModel ?? id, context: u.contextWindow, output: u.maxOutputTokens });
+      if (this.interrupted) this.finish('interrupted');
+      else if (m.is_error) this.finish('failed', 'errors' in m && m.errors.length ? m.errors.join('\n') : 'result' in m && m.result ? m.result : m.subtype.replaceAll('_', ' '));
+      else this.finish('succeeded');
+      void this.context().then(
+        (c) => c && emit('claude.context', { sessionID, context: c }),
+        () => {},
+      );
+    }
+  }
+
+  private begin() {
+    if (this.idle) clearTimeout(this.idle);
+    this.idle = null;
+    if (working.has(this)) return;
+    working.add(this);
+    this.interrupted = false;
+    emit('session.execution.started', { sessionID: this.id });
+  }
+
+  private finish(how: 'succeeded' | 'failed' | 'interrupted', message?: string) {
+    if (!working.delete(this)) return;
+    this.interrupted = false;
+    emit(`session.execution.${how}`, { sessionID: this.id, ...(message ? { error: { message } } : {}) });
+    this.rest();
+    next();
+  }
+
+  private rest() {
+    if (this.idle) clearTimeout(this.idle);
+    this.idle = setTimeout(() => {
+      if (!working.has(this) && !this.translator.running().length) this.close();
+      else this.rest();
+    }, IDLE_MS);
+    this.idle.unref?.();
+  }
+
+  /** its turn to work */
+  release() {
+    this.begin();
+    const held = this.held.splice(0);
+    this.start().then(
+      () => held.forEach((m) => this.input?.push(m)),
+      (e) => this.finish('failed', (e as Error).message),
+    );
+  }
+
+  note(text: string) {
+    this.notes.push(text);
+  }
+
+  instruct(key: string, text: string) {
+    if (this.instructions.get(key) === text) return;
+    this.instructions.set(key, text);
+    if (this.q) this.note(text);
+  }
+
+  prompt(content: Json[]) {
+    const notes = this.notes.splice(0).map((text) => ({ type: 'text', text: `<context from="nebula">\n${text}\n</context>` }));
+    this.held.push({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content: [...notes, ...content] as any } });
+    if (working.has(this)) {
+      // Claude Code takes a message in the middle of its work
+      if (this.input) for (const m of this.held.splice(0)) this.input.push(m);
+      return 'sent';
+    }
+    if (working.size < limit) {
+      this.release();
+      return 'sent';
+    }
+    if (!waiting.includes(this)) waiting.push(this);
+    return 'waiting';
+  }
+
+  async interrupt() {
+    const at = waiting.indexOf(this);
+    if (at >= 0) {
+      waiting.splice(at, 1);
+      this.held = [];
+      emit('session.execution.interrupted', { sessionID: this.id });
+      return;
+    }
+    if (!working.has(this)) return;
+    this.interrupted = true;
+    this.dropAsks();
+    await this.q?.interrupt();
+  }
+
+  private ask(tool: string, input: Json, o: Parameters<NonNullable<Options['canUseTool']>>[2]): Promise<PermissionResult> {
+    // nebula's own tools need no asking: the server this process registered, not one that took its name
+    if (o.mcpServer?.name === 'nebula' && o.mcpServer.source === 'dynamic') return Promise.resolve({ behavior: 'allow', updatedInput: input });
+    return new Promise((resolve) => {
+      const id = o.toolUseID;
+      const answer = (r: PermissionResult) => {
+        if (!this.asks.delete(id)) return;
+        emit('permission.replied', { sessionID: this.id, requestID: id });
+        resolve(r);
+      };
+      this.asks.set(id, { tool, input, suggestions: o.suggestions ?? [], answer });
+      o.signal.addEventListener('abort', () => answer({ behavior: 'deny', message: 'Interrupted' }));
+      const what = input.command ?? input.file_path ?? input.path ?? input.url ?? input.pattern ?? o.blockedPath;
+      emit('permission.asked', {
+        id,
+        sessionID: this.id,
+        action: tool,
+        resources: what ? [String(what)] : [],
+        message: o.title ?? o.description ?? o.decisionReason ?? '',
+        always: !!o.suggestions?.length && !o.suppressAlwaysAllowRule,
+        ...(tool === 'AskUserQuestion' ? { questions: input.questions } : {}),
+        ...(tool === 'ExitPlanMode' ? { plan: input.plan ?? '' } : {}),
+      });
+    });
+  }
+
+  reply(id: string, decision: string, p: Json) {
+    const a = this.asks.get(id);
+    if (!a) throw new Error('nothing is waiting for that answer');
+    if (decision === 'reject') return a.answer({ behavior: 'deny', message: p.message || (a.tool === 'AskUserQuestion' ? 'The user closed the question without answering.' : 'The user did not allow this.') });
+    if (a.tool === 'AskUserQuestion') return a.answer({ behavior: 'allow', updatedInput: { ...a.input, answers: p.answers ?? {} } });
+    // "always" holds for this conversation: the person's own settings files are left as they are
+    const updatedPermissions = decision === 'always' ? a.suggestions.map((s) => ({ ...s, destination: 'session' as const })) : undefined;
+    a.answer({ behavior: 'allow', updatedInput: a.input, ...(updatedPermissions ? { updatedPermissions } : {}) });
+  }
+
+  private dropAsks() {
+    for (const a of [...this.asks.values()]) a.answer({ behavior: 'deny', message: 'Interrupted' });
+  }
+
+  async configure(p: Partial<Setup>) {
+    const was = { ...this.setup };
+    Object.assign(this.setup, p);
+    if (!this.q) return;
+    if (this.setup.model !== was.model) await this.q.setModel(this.setup.model);
+    if (this.setup.effort !== was.effort) await this.q.applyFlagSettings({ effortLevel: (this.setup.effort || null) as any });
+    if (this.setup.mode !== was.mode) await this.q.setPermissionMode(this.setup.mode ?? 'default');
+  }
+
+  async context() {
+    if (!this.q) return null;
+    const c = await this.q.getContextUsage();
+    return { total: c.totalTokens, max: c.rawMaxTokens, percentage: c.percentage, model: c.model, categories: c.categories.map((x) => ({ name: x.name, tokens: x.tokens, kind: x.kind })) };
+  }
+
+  async stopTask(id: string) {
+    await this.q?.stopTask(id);
+  }
+
+  outputFile(id: string) {
+    return this.translator.outputFile(id);
+  }
+
+  close() {
+    const q = this.q;
+    this.q = null;
+    this.input?.end();
+    this.input = null;
+    if (this.idle) clearTimeout(this.idle);
+    this.dropAsks();
+    this.translator.ended();
+    q?.close();
+    if (working.delete(this)) next();
+  }
+}
+
+const sessions = new Map<string, Session>();
+
+function session(p: Json): Session {
+  const s = sessions.get(p.session);
+  if (!s) throw new Error(`no Claude session ${p.session}`);
+  return s;
+}
+
+const IMAGES: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
+
+/** A message's text and files as Claude takes them: images and PDFs themselves, the folder's other files by name */
+export async function contentOf(text: string, files: Json[]): Promise<Json[]> {
+  const out: Json[] = [];
+  const names: string[] = [];
+  for (const f of files) {
+    const uri = String(f.uri ?? '');
+    if (uri.startsWith('data:')) {
+      const m = /^data:([^;,]*)[^,]*?(;base64)?,(.*)$/s.exec(uri);
+      if (!m) throw new Error(`${f.name}: cannot be read`);
+      const [, mime, b64, body] = m;
+      const data = b64 ? body : Buffer.from(decodeURIComponent(body)).toString('base64');
+      if (Object.values(IMAGES).includes(mime)) out.push({ type: 'image', source: { type: 'base64', media_type: mime, data } });
+      else if (mime === 'application/pdf') out.push({ type: 'document', title: f.name, source: { type: 'base64', media_type: mime, data } });
+      else if (mime.startsWith('image/')) throw new Error(`${f.name}: Claude reads PNG, JPEG, GIF and WebP images`);
+      else out.push({ type: 'document', title: f.name, source: { type: 'text', media_type: 'text/plain', data: Buffer.from(data, 'base64').toString('utf8') } });
+    } else if (uri.startsWith('file:')) {
+      const path = fileURLToPath(uri);
+      const mime = IMAGES[extname(path).toLowerCase()];
+      if (mime) out.push({ type: 'image', source: { type: 'base64', media_type: mime, data: (await readFile(path)).toString('base64') } });
+      else names.push(path);
+    }
+  }
+  const said = [text, names.length ? `Files attached by the user: ${names.join(', ')}` : ''].filter((t) => t.trim()).join('\n\n');
+  if (said) out.push({ type: 'text', text: said });
+  return out;
+}
+
+/** What Claude Code offers in a folder (models, commands, who is signed in), asked without sending a message */
+async function lists(dir: string) {
+  const input = new Input();
+  const q = query({
+    prompt: input,
+    options: { pathToClaudeCodeExecutable: CLAUDE, cwd: dir, env: cleanEnv(process.env), persistSession: false, strictMcpConfig: true, settingSources: ['user', 'project', 'local'], settings: { disableAllHooks: true }, settingsDelivery: 'initialize' },
+  });
+  const drain = (async () => {
+    for await (const _ of q);
+  })();
+  let late: ReturnType<typeof setTimeout>;
+  try {
+    const r = await Promise.race([
+      q.initializationResult(),
+      drain.then(() => Promise.reject(new Error('Claude Code ended before it answered'))),
+      new Promise<never>((_, no) => (late = setTimeout(() => no(new Error('Claude Code did not answer in 30 seconds')), 30_000))),
+    ]);
+    return {
+      models: r.models.map((m) => ({ id: m.value, resolved: m.resolvedModel, name: m.displayName, description: m.description, efforts: m.supportsEffort ? (m.supportedEffortLevels ?? []) : [] })),
+      commands: r.commands.map((c) => ({ name: c.name, description: c.description })),
+      // never the address or the organization: only the plan, to say what the agents use
+      account: { plan: r.account.subscriptionType ?? null, provider: r.account.apiProvider ?? null, apiKey: !!r.account.apiKeySource && r.account.apiKeySource !== 'none' },
+    };
+  } finally {
+    clearTimeout(late!);
+    input.end();
+    q.close();
+    drain.catch(() => {});
+  }
+}
+
+const methods: Record<string, (p: Json) => unknown> = {
+  lists: (p) => lists(p.dir),
+  limit: (p) => {
+    limit = Math.max(1, Number(p.agents) || 1);
+    next();
+    return true;
+  },
+  'session.open': (p) => {
+    const setup: Setup = { dir: p.dir, model: p.model || undefined, effort: p.effort || undefined, mode: p.mode || undefined, mcp: p.mcp || undefined };
+    if (!sessions.has(p.session)) sessions.set(p.session, new Session(p.session, p.uuid, setup));
+    return true;
+  },
+  'session.configure': async (p) => {
+    const next: Partial<Setup> = {};
+    if ('model' in p) next.model = p.model || undefined;
+    if ('effort' in p) next.effort = p.effort || undefined;
+    if ('mode' in p) next.mode = p.mode || undefined;
+    await session(p).configure(next);
+    return true;
+  },
+  'session.instruct': (p) => (session(p).instruct(p.key, p.text), true),
+  'session.note': (p) => (session(p).note(p.text), true),
+  'session.prompt': async (p) => {
+    const s = session(p);
+    return { state: s.prompt(await contentOf(p.text ?? '', p.files ?? [])) };
+  },
+  'session.interrupt': async (p) => (await session(p).interrupt(), true),
+  'session.reply': (p) => (session(p).reply(p.request, p.decision, p), true),
+  'session.context': (p) => session(p).context(),
+  'session.close': (p) => {
+    sessions.get(p.session)?.close();
+    sessions.delete(p.session);
+    return true;
+  },
+  'session.messages': async (p) => stored(await getSessionMessages(p.uuid, { dir: p.dir }), p.session),
+  'session.info': async (p) => (await getSessionInfo(p.uuid)) ?? null,
+  'session.rename': async (p) => (await renameSession(p.uuid, p.title, { dir: p.dir }), true),
+  'session.archive': async (p) => (await (p.archived ? archiveSession : unarchiveSession)(p.uuid), true),
+  'sessions.list': (p) => listSessions({ ...(p.dir ? { dir: p.dir, includeWorktrees: false } : {}), limit: p.limit ?? 200 }),
+  'task.stop': async (p) => (await session(p).stopTask(p.task), true),
+  'task.output': async (p) => {
+    const file = session(p).outputFile(p.task);
+    if (!file) return { output: '', cursor: 0, size: 0 };
+    const f = await open(file);
+    try {
+      const { size } = await f.stat();
+      const from = Math.min(p.cursor ?? Math.max(0, size - (p.tail ?? 65_536)), size);
+      const buf = Buffer.alloc(Math.min(size - from, 262_144));
+      const { bytesRead } = await f.read(buf, 0, buf.length, from);
+      return { output: buf.subarray(0, bytesRead).toString('utf8'), cursor: from + bytesRead, size };
+    } finally {
+      await f.close();
+    }
+  },
+};
+
+if (import.meta.main ?? process.argv[1] === fileURLToPath(import.meta.url)) {
+  // stdout carries the protocol: whatever else is printed goes to stderr
+  console.log = console.info = console.debug = console.error;
+  process.on('unhandledRejection', (e) => console.error('unhandled:', (e as Error)?.message ?? e));
+  createInterface({ input: process.stdin })
+    .on('line', async (line) => {
+      let r: Json;
+      try {
+        r = JSON.parse(line);
+      } catch {
+        return;
+      }
+      try {
+        const m = methods[r.method];
+        if (!m) throw new Error(`unknown method ${r.method}`);
+        send({ id: r.id, result: (await m(r.params ?? {})) ?? null });
+      } catch (e) {
+        send({ id: r.id, error: (e as Error).message || String(e) });
+      }
+    })
+    // nebula-core is gone: so are its agents
+    .on('close', () => {
+      for (const s of sessions.values()) s.close();
+      setTimeout(() => process.exit(0), 300);
+    });
+}

@@ -10,3 +10,4 @@ compile_commands.json
 /app/target/
 /app/test-results/
 /app/playwright-report/
+/app/claude/dist/
