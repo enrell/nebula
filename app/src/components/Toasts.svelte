@@ -26,14 +26,15 @@
   }
   $effect(() => {
     if (!app.toasts.length) return;
-    place();
-    // a screen changes under it, a message box grows
-    const every = setInterval(place, 120);
-    addEventListener('resize', place);
-    return () => {
-      clearInterval(every);
-      removeEventListener('resize', place);
+    // on each frame while one shows: a screen changes under it, a message box or a command's output grows, and it moves
+    // before that is painted
+    let next = 0;
+    const each = () => {
+      place();
+      next = requestAnimationFrame(each);
     };
+    each();
+    return () => cancelAnimationFrame(next);
   });
 
   const icons = { info: 'dot', ok: 'check', warn: 'alert', error: 'alert' } as const;
