@@ -257,6 +257,31 @@ impl Timeline {
         t
     }
 
+    /// Calls stored as running that nothing waits for any more. opencode goes on with one step at a time, so only the
+    /// last one's can still run, and only while the session works; an opencode that closed in the middle of a command
+    /// leaves it stored as running for good.
+    pub fn settle_stored(&mut self, messages: &[Value], working: bool) {
+        let last = messages.iter().rev().find(|m| m.get("type").and_then(Value::as_str) == Some("assistant")).filter(|_| working);
+        let content = last.and_then(|m| m.get("content")).and_then(Value::as_array);
+        let live: Vec<String> = content.map(|c| c.iter().map(|x| s(x, "id")).collect()).unwrap_or_default();
+        self.settle(&live, None);
+    }
+
+    /// The calls still running, but for these, were interrupted
+    fn settle(&mut self, live: &[String], ended: Option<f64>) -> Vec<Change> {
+        let over = |i: &&mut Item| i.kind == "tool" && matches!(i.status.as_deref(), Some("running" | "streaming" | "pending")) && !live.contains(&i.id);
+        self.items
+            .iter_mut()
+            .filter(over)
+            .map(|it| {
+                it.status = Some("error".into());
+                it.error = Some("Interrupted before it ended".into());
+                it.ended = ended;
+                Change::Upsert { item: it.clone() }
+            })
+            .collect()
+    }
+
     fn add_message(&mut self, m: &Value) {
         let id = s(m, "id");
         let time = created(m);
@@ -493,7 +518,10 @@ impl Timeline {
                     it.streaming = false;
                     out.push(Change::Upsert { item: it.clone() });
                 }
+                out.extend(self.settle(&[], Some(now)));
             }
+            // the next step begins once every call of the one before ended, and a turn ends after all of its calls
+            "session.step.started" | "session.execution.succeeded" | "session.execution.interrupted" => out.extend(self.settle(&[], Some(now))),
             "session.compaction.ended" => {
                 let id = format!("compaction:{}", self.items.len());
                 out.push(self.put(Item { id, kind: "notice".into(), time: now, text: "The conversation was compacted to fit the model's context".into(), ..Default::default() }));
@@ -673,6 +701,29 @@ mod tests {
         assert_eq!(t.items.len(), 1);
         assert_eq!(t.items[0].text, "Hello.");
         assert!(!t.items[0].streaming);
+    }
+
+    #[test]
+    fn calls_left_running_are_over() {
+        let call = |id: &str| json!({"type": "tool", "id": id, "name": "shell", "state": {"status": "running", "input": {"command": "sleep 9"}}, "time": {"created": 1}});
+        let msgs = [
+            json!({"id": "m1", "type": "assistant", "content": [call("a")]}),
+            json!({"id": "u", "type": "user", "text": "and?"}),
+            json!({"id": "m2", "type": "assistant", "content": [call("b"), call("c")]}),
+            json!({"id": "u2", "type": "user", "text": "hm"}),
+        ];
+        let states = |t: &Timeline| t.items.iter().filter(|i| i.kind == "tool").map(|i| i.status.clone().unwrap()).collect::<Vec<_>>();
+        let mut t = Timeline::from_messages(&msgs);
+        t.settle_stored(&msgs, true);
+        assert_eq!(states(&t), ["error", "running", "running"]);
+        let mut idle = Timeline::from_messages(&msgs);
+        idle.settle_stored(&msgs, false);
+        assert_eq!(states(&idle), ["error", "error", "error"]);
+        // one that ends after all says how
+        assert_eq!(t.apply(&ev("session.step.started", json!({"assistantMessageID": "m3"}))).len(), 2);
+        t.apply(&ev("session.tool.success", json!({"id": "b", "content": [{"type": "text", "text": "ok"}]})));
+        assert_eq!(states(&t), ["error", "completed", "error"]);
+        assert_eq!(t.items.iter().find(|i| i.id == "b").unwrap().error, None);
     }
 
     #[test]

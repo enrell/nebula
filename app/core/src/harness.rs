@@ -1048,8 +1048,11 @@ impl Project {
             return self.engine_timeline(session).await;
         }
         let c = self.client()?;
+        // asked first: a session that stops meanwhile stored how its calls ended
+        let working = c.active().await.map_or(true, |a| a.contains(session));
         let msgs = c.messages(session).await?;
         let mut t = Timeline::from_messages(&msgs);
+        t.settle_stored(&msgs, working);
         // what is still waiting in the session's inbox shows too, marked as queued
         for item in c.inbox(session).await.unwrap_or_default() {
             t.apply(&json!({"type": "session.inbox.enqueued", "data": {"sessionID": session, "item": item}}));
