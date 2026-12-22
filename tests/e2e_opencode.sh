@@ -206,8 +206,10 @@ names = {t.get("function", t)["name"] for t in body["tools"]}
 sysmsg = system_text(body)
 for want in ("glob_probe", "probeb_lookup", "execute"):
     if want not in names: fail("outside the case %s is not offered: %s" % (want, sorted(names)))
-for want in ("MARKER-MCP-INSTRUCTIONS-probea", "<mcp_instructions>", "GLOBAL_PLUGIN_PROMPT_MARKER", "# Code Mode", "probea (1 tool", "tools.opencode."):
+for want in ("MARKER-MCP-INSTRUCTIONS-probea", "<mcp_instructions>", "GLOBAL_PLUGIN_PROMPT_MARKER", "# Code Mode", "tools.opencode."):
     if want not in sysmsg: fail("outside the case the system prompt has no %s" % want)
+# Code Mode's catalog lists the server: "- probea (1 tool" before opencode 2.6.6, "- probea" from it on
+if "- probea" not in sysmsg: fail("outside the case Code Mode's catalog has no probea")
 EOF
 : > "$T/logs/mcp-started"
 : > "$T/logs/plugin-mark"
@@ -245,7 +247,7 @@ for want in ("Rules that always hold", "Your role:", "`%s`" % role, "Instruction
     if want not in sysmsg: fail("%s: the system prompt has no %r" % (role, want))
 for secret in ("PRIVATE_HOME_MARKER", "PRIVATE_PARENT_MARKER"):
     if secret in sysmsg: fail("%s: the system prompt carries %s from a folder above the case" % (role, secret))
-for other in ("MARKER-MCP-INSTRUCTIONS", "<mcp_instructions>", "GLOBAL_PLUGIN_PROMPT_MARKER", "# Code Mode", "probea (1 tool", "tools.opencode.", "`execute`"):
+for other in ("MARKER-MCP-INSTRUCTIONS", "<mcp_instructions>", "GLOBAL_PLUGIN_PROMPT_MARKER", "# Code Mode", "- probea", "tools.opencode.", "`execute`"):
     if other in sysmsg: fail("%s: the system prompt carries %r (MCP instructions, Code Mode or another plugin's context)" % (role, other))
 EOF
 done

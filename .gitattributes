@@ -1,1 +1,4 @@
-renderer/dist/** linguist-generated=true
+# LF everywhere, Windows included: the case kit's files are compiled into nebula-fx as they are checked out
+* text=auto eol=lf
+# compared byte for byte with what the build writes
+renderer/dist/** -text linguist-generated=true

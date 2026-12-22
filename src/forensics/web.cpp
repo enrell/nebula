@@ -1213,7 +1213,7 @@ SentRequest sentRequest(const QByteArray &verbose) {
         in = false;
     };
     for (QString l : QString::fromLatin1(verbose).split('\n')) {   // header bytes are Latin-1
-        if (l.endsWith('\r')) l.chop(1);
+        while (l.endsWith('\r')) l.chop(1);   // two on Windows, where curl writes its "\r\n" to a text stream
         if (!l.startsWith('>')) {
             close();
             continue;

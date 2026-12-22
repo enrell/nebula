@@ -1040,7 +1040,8 @@ int main(int argc, char **argv) {
             const QJsonObject http = r["http"].toObject();
             CHECK(http["status"].toInt() == 200);
             CHECK_EQ(http["remote_ip"].toString(), "127.0.0.1");
-            CHECK_EQ(http["content_type"].toString(), "text/javascript");
+            // http.server's type for .js: Windows' registry may name the older one
+            CHECK(QStringList({"text/javascript", "application/javascript"}).contains(http["content_type"].toString()));
             CHECK(http["size"].toInt() == readAll(fx + "/app.min.js").size());
             CHECK(http["headers"].toObject().contains("server"));
             CHECK(http["timings"].toObject().contains("total"));

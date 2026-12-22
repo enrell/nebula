@@ -570,7 +570,8 @@ int main(int argc, char **argv) {
             const QJsonObject adopted = k->adoptState("scope.json", "an edit by hand, not taken in", "lead");
             CHECK(adopted["restored"].toBool());
             CHECK(json(k->path(adopted["kept"].toString()))["targets"].toObject()["hosts"].toArray().size() == 2);
-            CHECK(!QFileInfo(k->path(adopted["kept"].toString())).isWritable());
+            // its mode, not isWritable(): root (CI's container) may write any file
+            CHECK(!(QFile::permissions(k->path(adopted["kept"].toString())) & (QFile::WriteOwner | QFile::WriteGroup | QFile::WriteOther)));
             CHECK_EQ(k->custody(1)[0].toObject()["action"].toString(), "state.adopted");
             CHECK(json(k->path("scope.json"))["targets"].toObject()["hosts"].toArray().size() == 1);
             CHECK_THROWS(k->adoptState("scope.json", "again", "lead"), "nothing to adopt");
