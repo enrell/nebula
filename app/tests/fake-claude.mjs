@@ -25,7 +25,7 @@ const session = arg('--resume') ?? arg('--session-id') ?? randomUUID();
 let model = arg('--model') ?? 'default';
 let mode = arg('--permission-mode') ?? 'default';
 let effort = arg('--effort') ?? null;
-log({ start: { args, session, resumed: !!arg('--resume'), apiKey: 'ANTHROPIC_API_KEY' in process.env, app: process.env.CLAUDE_AGENT_SDK_CLIENT_APP } });
+log({ start: { args, session, resumed: !!arg('--resume'), apiKey: 'ANTHROPIC_API_KEY' in process.env, app: process.env.CLAUDE_AGENT_SDK_CLIENT_APP, env: { LUME_API_KEY: 'LUME_API_KEY' in process.env } } });
 
 const out = (m) => process.stdout.write(JSON.stringify(m) + '\n');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -186,7 +186,7 @@ async function pump() {
 function control(r) {
   switch (r.subtype) {
     case 'initialize':
-      log({ initialize: { mcp: Object.keys(r.mcpServers ?? {}), append: r.appendSystemPrompt ?? '' } });
+      log({ initialize: { mcp: Object.keys(r.mcpServers ?? {}).sort(), ask: (typeof r.settings === 'string' ? JSON.parse(r.settings) : r.settings)?.permissions?.ask, append: r.appendSystemPrompt ?? '' } });
       return { ...(r.mcpServers ? { mcp_servers_applied: true } : {}), ...(r.settings ? { settings_applied: true } : {}), commands: [{ name: 'compact', description: 'Free up context by summarizing the conversation so far', argumentHint: '', builtin: true }, { name: 'review-pr', description: 'Review a pull request', argumentHint: '<number>' }], agents: [], output_style: 'default', available_output_styles: ['default'], models: MODELS, account: { email: 'someone@example.com', organization: 'Someone', subscriptionType: 'Claude Max', apiProvider: 'firstParty' }, pid: process.pid };
     case 'interrupt':
       stop = true;

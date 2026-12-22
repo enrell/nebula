@@ -7,6 +7,7 @@ pub mod childguard;
 pub mod claude;
 pub mod term;
 pub mod cli;
+pub mod env;
 pub mod fs;
 pub mod harness;
 pub mod mcp;

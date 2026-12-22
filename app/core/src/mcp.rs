@@ -15,6 +15,8 @@ pub trait Host: Send + Sync {
     fn agents_text(&self, session: &str) -> String;
     /// an automation the agent sets up for the examiner: a task that runs on a schedule in this workspace
     fn automation_put(&self, session: &str, name: &str, prompt: &str, schedule: &Value) -> Result<String, String>;
+    /// asks the person for an environment variable's value, and waits a while for the answer
+    fn env_request(&self, session: &str, name: &str, reason: &str, link: &str, replace: bool) -> Result<String, String>;
 }
 
 pub fn tools() -> Value {
@@ -62,6 +64,16 @@ pub fn tools() -> Value {
             }, "required": ["name", "prompt", "schedule"]}
         },
         {
+            "name": "nebula_env_request",
+            "description": "Ask the examiner for an API key, a token or another value you need as an environment variable. nebula shows them the variable's name, your reason and a box to paste the value; it is saved in their own environment and you are told only that it was saved, never the value. Use it instead of asking for a secret in the conversation. The call waits up to a minute for the answer.",
+            "inputSchema": {"type": "object", "properties": {
+                "name": {"type": "string", "description": "the variable: HIGGSFIELD_API_KEY"},
+                "reason": {"type": "string", "description": "one or two sentences, in the examiner's language: what it is for, and what permissions it needs"},
+                "link": {"type": "string", "description": "the https page where they get it"},
+                "replace": {"type": "boolean", "description": "the one that is set does not work: ask for a new one"}
+            }, "required": ["name", "reason"]}
+        },
+        {
             "name": "nebula_agents",
             "description": "What the other agents of this workspace are working on: each one's goal and what it is doing now. Read it before starting on something another agent may own.",
             "inputSchema": {"type": "object", "properties": {}}
@@ -103,6 +115,7 @@ fn call(host: &dyn Host, name: &str, args: &Value, session: &str) -> Value {
         }
         "nebula_agents" => Ok(host.agents_text(session)),
         "nebula_automation" => host.automation_put(session, s("name"), s("prompt"), args.get("schedule").unwrap_or(&Value::Null)),
+        "nebula_env_request" => host.env_request(session, s("name"), s("reason"), s("link"), args.get("replace") == Some(&json!(true))),
         _ => Err(format!("no tool {name}")),
     };
     match r {
@@ -176,6 +189,10 @@ mod tests {
             self.calls.lock().push(format!("automation {session} {name} {schedule}"));
             Ok("set up".into())
         }
+        fn env_request(&self, session: &str, name: &str, reason: &str, _: &str, replace: bool) -> Result<String, String> {
+            self.calls.lock().push(format!("env {session} {name} {reason} {replace}"));
+            Ok("saved".into())
+        }
     }
 
     fn call_tool(h: &Fake, name: &str, args: Value, session: Option<&str>) -> Value {
@@ -193,7 +210,7 @@ mod tests {
         assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
         assert!(handle(&h, &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}), "").is_none());
         let list = handle(&h, &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}), "").unwrap();
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 6, "live, catalog put, catalog, playbook step, automation, agents");
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 7, "live, catalog put, catalog, playbook step, automation, env request, agents");
         let bad = handle(&h, &json!({"jsonrpc": "2.0", "id": 3, "method": "nope"}), "").unwrap();
         assert_eq!(bad["error"]["code"], -32601);
     }

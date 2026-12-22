@@ -118,6 +118,7 @@ impl Bridge {
         crate::catalog::write_atomic(&script, BRIDGE.as_bytes()).context("writing nebula's Claude engine")?;
         let mut cmd = Command::new(runtime);
         cmd.arg(&script)
+            .envs(crate::env::for_children())
             .env("NEBULA_CLAUDE", claude)
             .env("NEBULA_VERSION", env!("CARGO_PKG_VERSION"))
             .env("NEBULA_CLAUDE_AGENTS", settings.agents.max(1).to_string())

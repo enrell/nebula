@@ -35,6 +35,9 @@ impl Terms {
             CommandBuilder::new_default_prog()
         };
         cmd.cwd(cwd);
+        for (k, v) in crate::env::for_children() {
+            cmd.env(k, v);
+        }
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
         let child = pair.slave.spawn_command(cmd).context("cannot start the shell")?;

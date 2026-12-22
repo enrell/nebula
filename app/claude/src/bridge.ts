@@ -94,6 +94,8 @@ interface Setup {
   mode?: PermissionMode;
   mcp?: string;
   title?: string;
+  /** nebula's connectors: the servers this workspace has, the ones it goes without, and the ones whose every use asks */
+  connectors?: { on: Record<string, any>; off: string[]; ask: string[] };
 }
 
 interface Ask {
@@ -136,7 +138,10 @@ class Session {
       permissionMode: s.mode ?? 'default',
       systemPrompt: { type: 'preset', preset: 'claude_code', append: [...this.instructions.values()].join('\n\n') },
       settingSources: ['user', 'project', 'local'],
-      mcpServers: s.mcp ? { nebula: { type: 'http', url: s.mcp } } : {},
+      mcpServers: { ...(s.connectors?.on ?? {}), ...(s.mcp ? { nebula: { type: 'http', url: s.mcp } } : {}) },
+      // signed in to from Claude Code itself, a connector is there in every session: the ones that are off stay out
+      ...(s.connectors?.off.length ? { disallowedTools: s.connectors.off.map((id) => `mcp__${id}`) } : {}),
+      ...(s.connectors?.ask.length ? { settings: { permissions: { ask: s.connectors.ask.map((id) => `mcp__${id}`) } } } : {}),
       // over stdin: the address holds a secret, and anyone on the machine can read a command line
       mcpServersDelivery: 'initialize',
       settingsDelivery: 'initialize',
@@ -213,7 +218,14 @@ class Session {
     this.interrupted = false;
     emit(`session.execution.${how}`, { sessionID: this.id, ...(message ? { error: { message } } : {}) });
     this.rest();
+    this.renew();
     next();
+  }
+
+  private stale = false;
+  private renew() {
+    if (!this.stale || working.has(this) || this.translator.running().length) return;
+    this.close();
   }
 
   private rest() {
@@ -322,6 +334,12 @@ class Session {
     const was = { ...this.setup };
     Object.assign(this.setup, p);
     if (!this.q) return;
+    if (JSON.stringify(this.setup.connectors) !== JSON.stringify(was.connectors)) {
+      // its process has the servers it started with: it ends, and the next message starts one that goes on from there
+      this.stale = true;
+      this.renew();
+      if (!this.q) return;
+    }
     if (this.setup.model !== was.model) await this.q.setModel(this.setup.model);
     if (this.setup.effort !== was.effort) await this.q.applyFlagSettings({ effortLevel: (this.setup.effort || null) as any });
     if (this.setup.mode !== was.mode) await this.q.setPermissionMode(this.setup.mode ?? 'default');
@@ -342,6 +360,7 @@ class Session {
   }
 
   close() {
+    this.stale = false;
     const q = this.q;
     this.q = null;
     this.input?.end();
@@ -424,13 +443,19 @@ async function lists(dir: string) {
 
 const methods: Record<string, (p: Json) => unknown> = {
   lists: (p) => lists(p.dir),
+  // a variable the person set or removed: the processes started from now on have it
+  env: (p) => {
+    if (p.value == null) delete process.env[p.name];
+    else process.env[p.name] = p.value;
+    return true;
+  },
   limit: (p) => {
     limit = Math.max(1, Number(p.agents) || 1);
     next();
     return true;
   },
   'session.open': (p) => {
-    const setup: Setup = { dir: p.dir, model: p.model || undefined, effort: p.effort || undefined, mode: p.mode || undefined, mcp: p.mcp || undefined, title: p.title || undefined };
+    const setup: Setup = { dir: p.dir, model: p.model || undefined, effort: p.effort || undefined, mode: p.mode || undefined, mcp: p.mcp || undefined, title: p.title || undefined, connectors: p.connectors || undefined };
     if (!sessions.has(p.session)) sessions.set(p.session, new Session(p.session, p.uuid, setup));
     return true;
   },
@@ -439,6 +464,7 @@ const methods: Record<string, (p: Json) => unknown> = {
     if ('model' in p) next.model = p.model || undefined;
     if ('effort' in p) next.effort = p.effort || undefined;
     if ('mode' in p) next.mode = p.mode || undefined;
+    if ('connectors' in p) next.connectors = p.connectors || undefined;
     await session(p).configure(next);
     return true;
   },

@@ -110,6 +110,7 @@ impl Server {
                     .args(["serve", "--hostname", "127.0.0.1", "--port", &port.to_string()])
                     .current_dir(dir)
                     .env("OPENCODE_SERVER_PASSWORD", &password)
+                    .envs(crate::env::for_children())
                     .env("OPENCODE_CONFIG_CONTENT", config.to_string())
                     .env("OPENCODE_CLIENT", "nebula")
                     .stdin(Stdio::null())
@@ -371,7 +372,7 @@ impl Client {
 
     /// The commands opencode has for a folder: its own, the user's, the folder's
     pub async fn commands(&self, dir: &Path) -> Result<Vec<Value>> {
-        let v = Self::data(self.get(&format!("/api/command?directory={}", enc(&dir.to_string_lossy()))).await?);
+        let v = Self::data(self.get(&format!("/api/command?{}", at(dir))).await?);
         Ok(v.as_array().cloned().unwrap_or_default())
     }
 
@@ -475,17 +476,17 @@ impl Client {
     }
 
     pub async fn skills(&self, dir: &Path) -> Result<Vec<Value>> {
-        let v = Self::data(self.get(&format!("/api/skill?directory={}", enc(&dir.to_string_lossy()))).await?);
+        let v = Self::data(self.get(&format!("/api/skill?{}", at(dir))).await?);
         Ok(v.as_array().cloned().unwrap_or_default())
     }
 
     pub async fn models(&self, dir: &Path) -> Result<Vec<Value>> {
-        let v = Self::data(self.get(&format!("/api/model?directory={}", enc(&dir.to_string_lossy()))).await?);
+        let v = Self::data(self.get(&format!("/api/model?{}", at(dir))).await?);
         Ok(v.as_array().cloned().unwrap_or_default())
     }
 
     pub async fn default_model(&self, dir: &Path) -> Result<Value> {
-        Ok(Self::data(self.get(&format!("/api/model/default?directory={}", enc(&dir.to_string_lossy()))).await?))
+        Ok(Self::data(self.get(&format!("/api/model/default?{}", at(dir))).await?))
     }
 
     /// The server's events, one JSON value each, until the connection ends
@@ -528,6 +529,11 @@ pub struct ModelRef {
     pub provider_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub variant: Option<String>,
+}
+
+/// The folder a request is about (opencode answers for the one it was started in otherwise)
+pub fn at(dir: &Path) -> String {
+    format!("location%5Bdirectory%5D={}", enc(&dir.to_string_lossy()))
 }
 
 pub fn enc(s: &str) -> String {

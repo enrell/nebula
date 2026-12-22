@@ -11,6 +11,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub const MAX_AGENTS: usize = 8;
+/// The kinds of work a workspace is for
+pub const MODES: &[&str] = &["code", "investigation", "general", "games"];
 pub const LIVE_KEEP: usize = 24;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -89,6 +91,9 @@ pub struct Agent {
 pub struct WorkspaceState {
     #[serde(default)]
     pub agents: Vec<Agent>,
+    /// what the workspace is for, one of MODES ("": an investigation, which all were before there were modes)
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub mode: String,
     /// session -> file -> hash of the patch the examiner marked reviewed
     #[serde(default)]
     pub reviewed: BTreeMap<String, BTreeMap<String, String>>,
@@ -98,6 +103,10 @@ pub struct WorkspaceState {
 }
 
 impl WorkspaceState {
+    pub fn mode(&self) -> &str {
+        if MODES.contains(&self.mode.as_str()) { &self.mode } else { "investigation" }
+    }
+
     pub fn path(dir: &Path) -> PathBuf {
         dir.join(".nebula/app/state.json")
     }
@@ -175,6 +184,12 @@ pub struct Settings {
     /// the effort a new agent starts with, one of its model's variants ("" = the model's default)
     #[serde(default)]
     pub default_variant: String,
+    /// models listed first, as provider/model
+    #[serde(default)]
+    pub favorites: Vec<String>,
+    /// MCP servers both engines get
+    #[serde(default)]
+    pub connectors: Vec<crate::harness::Connector>,
     /// how the window looks (colors, fonts, sizes, density, diffs): the UI's to read and write
     #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
     pub appearance: serde_json::Value,
@@ -189,7 +204,7 @@ fn dark() -> String {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { opencode: Launch::default(), claude: ClaudeSettings::default(), summaries: true, recent: vec![], theme: dark(), default_model: String::new(), default_variant: String::new(), appearance: serde_json::Value::Null }
+        Settings { opencode: Launch::default(), claude: ClaudeSettings::default(), summaries: true, recent: vec![], theme: dark(), default_model: String::new(), default_variant: String::new(), favorites: vec![], connectors: vec![], appearance: serde_json::Value::Null }
     }
 }
 

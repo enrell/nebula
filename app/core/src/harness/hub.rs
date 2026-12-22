@@ -16,6 +16,8 @@ pub(super) struct Shared {
     /// workspaces whose opencode ended, to start it again (restart_loop)
     pub restart: Mutex<Vec<Project>>,
     pub restart_wake: tokio::sync::Notify,
+    /// what the agents ask the person to set
+    pub asks: Mutex<Vec<asks::Ask>>,
     /// the open workspaces, in the order they were opened
     projects: Mutex<Vec<Project>>,
     /// the one in view
@@ -41,13 +43,13 @@ impl Shared {
         self.active.lock().clone()
     }
 
-    fn emit(&self, mut payload: Value, ty: &str) {
+    pub fn emit(&self, mut payload: Value, ty: &str) {
         payload["type"] = json!(ty);
         let _ = self.tx.send(payload);
     }
 
     /// The workspace a session is an agent of, or a subagent or side chat of one of its agents
-    fn owner(&self, session: &str) -> Option<Project> {
+    pub fn owner(&self, session: &str) -> Option<Project> {
         self.projects().into_iter().find(|p| p.with_ws(|ws| Ok(ws.root_of(session).is_some())).unwrap_or(false))
     }
 
@@ -60,7 +62,7 @@ impl Shared {
         };
         let ws = self.active().and_then(|p| p.view(claude_models));
         let projects: Vec<Value> = self.projects().iter().filter_map(Project::brief).collect();
-        json!({"settings": settings, "workspace": ws, "projects": projects, "claude": claude, "version": env!("CARGO_PKG_VERSION"), "palette": PALETTE})
+        json!({"settings": settings, "workspace": ws, "projects": projects, "envRequests": self.asks.lock().iter().map(asks::Ask::view).collect::<Vec<_>>(), "claude": claude, "version": env!("CARGO_PKG_VERSION"), "palette": PALETTE})
     }
 
     /// The bridge to Claude Code, started on first use and again when it ended
@@ -124,10 +126,15 @@ impl Hub {
             claude_state: Mutex::new(ClaudeState::load()),
             restart: Mutex::new(vec![]),
             restart_wake: tokio::sync::Notify::new(),
+            asks: Mutex::new(vec![]),
             projects: Mutex::new(vec![]),
             active: Mutex::new(None),
             opening: tokio::sync::Mutex::new(()),
         }))
+    }
+
+    pub(super) fn shared(&self) -> &Arc<Shared> {
+        &self.0
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<Value> {
@@ -188,6 +195,7 @@ impl Hub {
         let p = if dir.is_empty() { self.0.active() } else { self.0.projects().into_iter().find(|p| p.is_at(Path::new(dir))) };
         let Some(p) = p else { return };
         p.close().await;
+        self.drop_asks(&p.0.dir);
         self.0.projects.lock().retain(|x| !Arc::ptr_eq(&x.0, &p.0));
         let active = self.0.active();
         let next = if active.as_ref().is_some_and(|a| Arc::ptr_eq(&a.0, &p.0)) { self.0.projects().pop() } else { active };
@@ -217,6 +225,7 @@ impl Hub {
                 self.shut(s("dir")).await;
                 Ok(self.0.snapshot())
             }
+            _ if method.starts_with("env.") => self.env_call(method, &p).await,
             // an agent taken to another folder, whose workspace comes into view
             "agent.move" => self.move_agent(session, &crate::fs::expand(s("dir"))).await,
             // a session that is an agent of another open workspace: that one comes into view
@@ -324,5 +333,8 @@ impl crate::mcp::Host for Hub {
     }
     fn automation_put(&self, session: &str, name: &str, prompt: &str, schedule: &Value) -> Result<String, String> {
         self.caller(session).automation_put(session, name, prompt, schedule)
+    }
+    fn env_request(&self, session: &str, name: &str, reason: &str, link: &str, replace: bool) -> Result<String, String> {
+        Hub::env_request(self, session, name, reason, link, replace)
     }
 }

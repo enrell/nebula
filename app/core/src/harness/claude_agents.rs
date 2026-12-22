@@ -175,6 +175,7 @@ impl Project {
             return Ok(b);
         }
         let mcp = self.0.sh.mcp_url.lock().clone();
+        let connectors = self.claude_connectors();
         let (setup, how) = self.with_ws(|ws| {
             let side = ws.children.get(session).filter(|s| s.side).map(|s| s.parent.clone());
             let owner = side.as_deref().unwrap_or(session);
@@ -198,6 +199,7 @@ impl Project {
                     "mode": if side.is_some() { SIDE_MODE } else { a.mode.as_str() },
                     // the address tells nebula which agent calls its tools
                     "mcp": if side.is_some() || mcp.is_empty() { String::new() } else { format!("{mcp}?session={session}") },
+                    "connectors": if side.is_some() { Value::Null } else { connectors.clone() },
                     "title": if side.is_some() { format!("{} · side chat", a.letter) } else { format!("{} · {}", a.letter, a.name) },
                 }),
                 how,
@@ -209,6 +211,28 @@ impl Project {
         }
         b.opened.lock().insert(session.to_string());
         Ok(b)
+    }
+
+    /// The connectors as the bridge takes them
+    fn claude_connectors(&self) -> Value {
+        let on = self.mcp_on();
+        let vars = crate::env::for_children();
+        let all = self.0.sh.settings.lock().connectors.clone();
+        json!({
+            "on": on.iter().map(|c| (c.id.clone(), c.for_claude(&vars))).collect::<Map<_, _>>(),
+            "off": all.iter().filter(|c| !on.contains(c)).map(|c| &c.id).collect::<Vec<_>>(),
+            "ask": on.iter().filter(|c| c.ask).map(|c| &c.id).collect::<Vec<_>>(),
+        })
+    }
+
+    pub(super) async fn sync_claude_connectors(&self) {
+        let connectors = self.claude_connectors();
+        let sessions: Vec<String> = self.with_ws(|ws| Ok(ws.state.agents.iter().filter(|a| claude::is(&a.session)).map(|a| a.session.clone()).collect())).unwrap_or_default();
+        for s in sessions {
+            if let Some(b) = self.claude_open(&s).await {
+                let _ = b.call("session.configure", json!({"session": s, "connectors": connectors})).await;
+            }
+        }
     }
 
     /// Whether the bridge already knows this session: otherwise what changed is told when it first does

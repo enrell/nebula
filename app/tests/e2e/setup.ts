@@ -42,7 +42,7 @@ export default async function setup() {
   const core = spawn(join(root, 'target/debug/nebula-core'), ['serve', '--ui', join(root, 'dist'), '--attach', `http://127.0.0.1:${port}`, '--workspace', ws, '--claude', join(root, 'tests/fake-claude.mjs')], {
     stdio: ['ignore', 'pipe', 'pipe'],
     // a home of its own: the stand-in for Claude Code keeps its conversations there, and nobody's settings are read
-    env: { ...process.env, HOME: tmp, CLAUDE_CONFIG_DIR: join(tmp, '.claude'), NEBULA_CONFIG_DIR: join(tmp, 'config'), NEBULA_LOG: process.env.NEBULA_LOG ?? 'nebula_core=debug' },
+    env: { ...process.env, HOME: tmp, XDG_CONFIG_HOME: join(tmp, '.config'), CLAUDE_CONFIG_DIR: join(tmp, '.claude'), NEBULA_CONFIG_DIR: join(tmp, 'config'), NEBULA_LOG: process.env.NEBULA_LOG ?? 'nebula_core=debug' },
   });
   core.stderr?.pipe(createWriteStream(join(tmp, 'core.log')));
   const url = await waitLine(core, /listening on (http\S+)/, 'nebula-core');

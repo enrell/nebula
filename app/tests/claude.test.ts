@@ -2,7 +2,7 @@
 // opencode (fake-opencode.ts). Run with `bun test tests/claude.test.ts` after `cargo build -p nebula-core`.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -34,7 +34,7 @@ function line(p: ChildProcess, re: RegExp): Promise<string> {
 async function startCore(port: string) {
   core = spawn(join(root, 'target/debug/nebula-core'), ['serve', '--attach', port, '--workspace', dir, '--claude', join(root, 'tests/fake-claude.mjs')], {
     stdio: ['ignore', 'pipe', process.env.NEBULA_LOG ? 'inherit' : 'ignore'],
-    env: { ...process.env, HOME: tmp, CLAUDE_CONFIG_DIR: join(tmp, '.claude'), NEBULA_CONFIG_DIR: join(tmp, 'config'), FAKE_CLAUDE_LOG: join(tmp, 'claude.log'), ANTHROPIC_API_KEY: 'sk-never-used' },
+    env: { ...process.env, HOME: tmp, XDG_CONFIG_HOME: join(tmp, '.config'), CLAUDE_CONFIG_DIR: join(tmp, '.claude'), NEBULA_CONFIG_DIR: join(tmp, 'config'), FAKE_CLAUDE_LOG: join(tmp, 'claude.log'), ANTHROPIC_API_KEY: 'sk-never-used' },
   });
   url = await line(core, /listening on (http\S+)/);
   const u = new URL(url);
@@ -71,7 +71,7 @@ async function until<T>(what: string, f: () => Promise<T | undefined | false>): 
     if (v) return v;
     await Bun.sleep(40);
   }
-  throw new Error(`never: ${what}`);
+  throw new Error(`never: ${what} ${JSON.stringify((await call('app.snapshot')).workspace?.agents.map((a: Json) => [a.session, a.activity])).slice(0, 900)}`);
 }
 const settled = (s: string, state = 'idle') => until(`${s} ${state}`, async () => ((await agent(s)).activity.state === state ? agent(s) : undefined));
 const log = () => readFileSync(join(tmp, 'claude.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Json);
@@ -260,4 +260,97 @@ test('without opencode, a workspace opens for Claude agents, and says why', asyn
   expect(session.startsWith('cc_')).toBe(true);
   await settled(session);
   await expect(call('server.restart')).rejects.toThrow('no opencode server');
+});
+
+// ---- opencode's providers, the person's variables and connectors (the engine's own home is a throw-away one)
+
+test('providers: a key, a sign-in, a custom one seen before it is written', async () => {
+  ws.close();
+  core.kill();
+  await new Promise((ok) => core.on('exit', ok));
+  await startCore(port);
+  const list = async () => (await call('providers.list')).providers as Json[];
+  expect((await list()).find((p) => p.id === 'deepseek')).toMatchObject({ name: 'DeepSeek', active: false, connections: [] });
+  const model = async (id: string) => (await call('app.snapshot')).workspace.models.find((m: Json) => m.providerID === id);
+  expect(await model('deepseek')).toBeUndefined();
+  await expect(call('providers.key', { id: 'deepseek', key: 'bad' })).rejects.toThrow('this key was refused');
+  await call('providers.key', { id: 'deepseek', key: 'sk-secret-key' });
+  expect(await model('deepseek')).toMatchObject({ id: 'deepseek-flash', context: 1048576, output: 393216, image: true, cost: { input: 0.15, output: 0.6 } });
+  const on = (await list()).find((p) => p.id === 'deepseek')!;
+  expect(on).toMatchObject({ active: true });
+  expect(JSON.stringify(on)).not.toContain('sk-secret');
+  await call('providers.disconnect', { credential: on.connections[0].id });
+  expect(await model('deepseek')).toBeUndefined();
+
+  const signin = await call('providers.signin', { id: 'xai', method: 'device' });
+  expect(signin.url).toStartWith('https://');
+  expect((await call('providers.signin.status', { id: 'xai', attempt: signin.attemptID })).status).toBe('pending');
+  expect((await call('providers.signin.status', { id: 'xai', attempt: signin.attemptID })).status).toBe('complete');
+
+  const provider = { id: 'studio', name: 'LM Studio', baseURL: 'http://127.0.0.1:1234/v1', models: [{ id: 'qwen', context: 32000, output: 4000 }] };
+  const seen = await call('providers.custom', { provider });
+  expect(seen.before).toBe('');
+  expect(seen.after).toContain('"studio"');
+  await expect(call('providers.custom', { provider, save: true, before: 'something else' })).rejects.toThrow('changed meanwhile');
+  await call('providers.custom', { provider, save: true, before: seen.before });
+  expect(readFileSync(seen.file, 'utf8')).toBe(seen.after);
+  expect(await model('studio')).toMatchObject({ id: 'qwen', context: 32000 });
+  expect((await list()).find((p) => p.id === 'studio')).toMatchObject({ custom: true });
+  const gone = await call('providers.custom', { remove: 'studio' });
+  const done = await call('providers.custom', { remove: 'studio', save: true, before: gone.before });
+  expect(readFileSync(done.backup, 'utf8')).toBe(seen.after);
+});
+
+test('an agent asks for a key: saved, it is told so and never the value', async () => {
+  const value = `sk-very-secret-'$HOME"`;
+  const { session } = await call('agent.create', { model: { id: 'big-pickle', providerID: 'opencode' }, prompt: 'this needs the key LUME_API_KEY' });
+  const asked = await until('it asks', async () => (await call('app.snapshot')).envRequests[0]);
+  expect(asked).toMatchObject({ name: 'LUME_API_KEY', session, link: 'https://example.com/keys' });
+  await call('env.answer', { id: asked.id, value });
+  await until('it is told', async () => (await items(session)).some((i) => i.text?.includes('LUME_API_KEY is saved')));
+  await until('it stops', async () => (await agent(session)).activity.state !== 'working');
+  expect(JSON.stringify(await items(session))).not.toContain('very-secret');
+  expect(JSON.stringify(events)).not.toContain('very-secret');
+  expect(await call('env.list')).toEqual([{ name: 'LUME_API_KEY', hint: 'OME"' }]);
+  expect(await call('env.reveal', { name: 'LUME_API_KEY' })).toBe(value);
+  const file = join(tmp, '.config/nebula/env.sh');
+  expect(statSync(file).mode & 0o777).toBe(0o600);
+  expect(spawnSync('sh', ['-c', `. ${file}; printf %s "$LUME_API_KEY"`]).stdout.toString()).toBe(value);
+  // a new Claude agent has it, and what nebula removes stays out
+  const before = log().length;
+  const { session: c } = await call('agent.create', { model: { id: 'haiku', providerID: 'claude' }, prompt: 'hello' });
+  await settled(c);
+  expect(log().slice(before).find((l) => l.start)!.start.env.LUME_API_KEY).toBe(true);
+
+  await call('agent.prompt', { session, text: 'this needs the key OTHER_KEY' });
+  const second = await until('it asks again', async () => (await call('app.snapshot')).envRequests[0]);
+  await call('env.answer', { id: second.id });
+  await until('it is told', async () => (await items(session)).some((i) => i.text?.includes('closed the request for OTHER_KEY')));
+  await until('it stops', async () => (await agent(session)).activity.state !== 'working');
+  await call('agent.prompt', { session, text: 'this needs the key LD_PRELOAD' });
+  await until('refused', async () => (await items(session)).some((i) => i.text?.includes('so nebula does not set it')));
+  expect((await call('app.snapshot')).envRequests).toEqual([]);
+  await expect(call('env.set', { name: 'ANTHROPIC_API_KEY', value: 'x' })).rejects.toThrow('bill an API account');
+  await call('env.remove', { name: 'LUME_API_KEY' });
+  expect(await call('env.list')).toEqual([]);
+});
+
+test('connectors: both engines get them, in the modes they are on for', async () => {
+  const s = await call('app.snapshot');
+  const higgsfield = { id: 'higgsfield', name: 'Higgsfield', url: 'https://mcp.higgsfield.ai/mcp', modes: ['investigation'], ask: true };
+  await expect(call('settings.set', { settings: { ...s.settings, connectors: [{ ...higgsfield, url: 'http://elsewhere.com' }] } })).rejects.toThrow('https://');
+  await call('settings.set', { settings: { ...s.settings, connectors: [higgsfield] } });
+  const st = await until('opencode has it', async () => (await call('mcp.status')).opencode.higgsfield);
+  expect(st).toMatchObject({ status: 'needs_auth', integration: 'mcp_higgsfield' });
+  const before = log().length;
+  const { session } = await call('agent.create', { model: { id: 'haiku', providerID: 'claude' }, prompt: 'hello' });
+  await settled(session);
+  const init = () => log().slice(before).filter((l) => l.initialize).at(-1)!.initialize;
+  expect(init()).toMatchObject({ mcp: ['higgsfield', 'nebula'], ask: ['mcp__higgsfield'] });
+  await call('settings.set', { settings: { ...s.settings, connectors: [{ ...higgsfield, modes: ['games'] }] } });
+  await until('opencode lost it', async () => !(await call('mcp.status')).opencode.higgsfield);
+  await call('agent.prompt', { session, text: 'and now' });
+  await settled(session);
+  expect(init().mcp).toEqual(['nebula']);
+  expect(log().filter((l) => l.start).at(-1)!.start.args.join(' ')).toContain('mcp__higgsfield');
 });

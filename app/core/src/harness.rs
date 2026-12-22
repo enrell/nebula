@@ -2,8 +2,11 @@
 //! open ones and what they share; it is what the UI calls and listens to, and what the agents reach through the MCP
 //! tools (`mcp::Host`).
 
+mod asks;
 mod claude_agents;
 mod hub;
+mod providers;
+pub use providers::Connector;
 pub use hub::Hub;
 use hub::Shared;
 
@@ -40,6 +43,11 @@ fn goal_instructions(goal: &str) -> String {
 
 fn side_instructions(letter: &str, name: &str) -> String {
     format!("You are a side chat about the work of agent {letter} ({name}) in this workspace. The examiner asks you about it; each question comes with that agent's current context. Answer from that context and the workspace's files; do not change files, run commands that change anything, or message the agent.")
+}
+
+/// The connectors whose every use asks first
+fn asks_first(c: &[Connector]) -> Vec<String> {
+    c.iter().filter(|c| c.ask).map(|c| c.id.clone()).collect()
 }
 
 fn workspace_name(dir: &Path) -> String {
@@ -174,6 +182,10 @@ struct Inner {
     summaries: Mutex<(HashSet<String>, HashMap<String, f64>)>,
     /// the terminals opened in it, which end with it
     terms: Mutex<Vec<String>>,
+    /// the connectors its opencode was given, by id
+    connected: Mutex<HashMap<String, Value>>,
+    /// opencode said its models changed, and they are about to be read again
+    relisting: std::sync::atomic::AtomicBool,
 }
 
 /// One open workspace
@@ -191,6 +203,8 @@ impl Project {
             generation: AtomicU64::new(0),
             summaries: Mutex::new((HashSet::new(), HashMap::new())),
             terms: Mutex::new(vec![]),
+            connected: Mutex::new(HashMap::new()),
+            relisting: Default::default(),
         }))
     }
 
@@ -288,6 +302,9 @@ impl Project {
                     // whether it reads images, and its efforts (opencode's variants: low, high, max…)
                     // null when the model does not say: nebula then lets the image go and opencode decides
                     "image": m.pointer("/capabilities/input").and_then(Value::as_array).map(|i| i.iter().any(|x| x == "image")),
+                    "tools": m.pointer("/capabilities/tools"),
+                    // dollars per million tokens, at the price of a short prompt
+                    "cost": m.pointer("/cost/0").map(|c| json!({"input": c.get("input"), "output": c.get("output"), "cacheRead": c.pointer("/cache/read")})),
                     "variants": m.get("variants").and_then(Value::as_array).map(|v| v.iter().filter_map(|x| x.get("id").cloned()).collect::<Vec<_>>()).unwrap_or_default(),
                 })).chain(claude_models).collect::<Vec<_>>(),
                 "defaultModel": ws.default_model,
@@ -301,12 +318,21 @@ impl Project {
         if let Some(r) = self.claude_call(method, &p).await {
             return r;
         }
+        if let Some(r) = self.provider_call(method, &p).await {
+            return r;
+        }
         match method {
             "app.snapshot" => Ok(self.snapshot()),
             "settings.set" => {
                 let next: Settings = serde_json::from_value(p.get("settings").cloned().unwrap_or_default()).context("settings")?;
                 if !claude::MODES.contains(&next.claude.mode.as_str()) {
                     bail!("unknown mode {:?}", next.claude.mode);
+                }
+                for (i, c) in next.connectors.iter().enumerate() {
+                    c.check()?;
+                    if next.connectors[..i].iter().any(|x| x.id == c.id) {
+                        bail!("two connectors are named {}", c.id);
+                    }
                 }
                 next.save()?;
                 let was = std::mem::replace(&mut *self.0.sh.settings.lock(), next.clone());
@@ -320,8 +346,15 @@ impl Project {
                         let _ = b.call("limit", json!({"agents": next.claude.agents})).await;
                     }
                 }
+                if was.connectors != next.connectors {
+                    let restart = asks_first(&was.connectors) != asks_first(&next.connectors);
+                    for p in self.0.sh.projects() {
+                        tokio::spawn(async move { p.connectors_changed(restart).await });
+                    }
+                }
                 Ok(self.snapshot())
             }
+            "mcp.status" => self.connector_status().await,
             // the opencode of this workspace started again, after it failed or ended
             "server.restart" => {
                 self.revive().await?;
@@ -629,7 +662,7 @@ impl Project {
             "playbook.start" => self.start_playbook(&s("session"), &s("id")).await,
             "playbook.step" => {
                 let step = p.get("step").and_then(Value::as_u64).unwrap_or(0) as usize;
-                crate::mcp::Host::playbook_step(self, &s("session"), step, &s("state"), "by the examiner").map_err(|e| anyhow!(e))?;
+                self.playbook_step(&s("session"), step, &s("state"), "by the examiner").map_err(|e| anyhow!(e))?;
                 Ok(json!(true))
             }
             "playbook.clear" => {
@@ -698,15 +731,34 @@ impl Project {
         });
     }
 
+    async fn connectors_changed(&self, restart: bool) {
+        // what asks first is in the configuration opencode starts with
+        if restart && self.client().is_ok() && matches!(*self.0.sh.settings.lock(), Settings { opencode: Launch::Spawn { .. }, .. }) {
+            let busy = self.with_ws(|ws| Ok(ws.activity.iter().any(|(s, a)| !claude::is(s) && a.state != "idle") || ws.jobs.values().any(|j| j["status"] == "running"))).unwrap_or(false);
+            if busy {
+                self.toast("warn", format!("{}: opencode has agents at work, so its connectors ask first only once it starts again", workspace_name(&self.0.dir)));
+            } else if let Err(e) = self.revive().await {
+                self.toast("error", format!("opencode did not start again: {e:#}"));
+            }
+        }
+        self.sync_connectors().await;
+        self.sync_claude_connectors().await;
+        self.emit("connectors", json!({}));
+    }
+
     /// Starts (or attaches to) the opencode of this workspace
     async fn start_server(&self) -> Result<Server> {
         let launch = self.0.sh.settings.lock().opencode.clone();
         let mcp = self.0.sh.mcp_url.lock().clone();
-        let config = if mcp.is_empty() { json!({}) } else { json!({"mcp": {"servers": {"nebula": {"type": "remote", "url": mcp, "enabled": true}}}}) };
+        let ask = asks_first(&self.0.sh.settings.lock().connectors);
+        let mut config = if mcp.is_empty() { json!({}) } else { json!({"mcp": {"servers": {"nebula": {"type": "remote", "url": mcp, "timeout": {"execution": 180_000}}}}}) };
+        if !ask.is_empty() {
+            config["permissions"] = json!(ask.iter().map(|id| json!({"action": format!("{id}_*"), "resource": "*", "effect": "ask"})).collect::<Vec<_>>());
+        }
         let server = Server::start(&launch, &self.0.dir, &config).await?;
         if matches!(launch, Launch::Attach { .. }) && !mcp.is_empty() {
             // a server nebula did not start gets nebula's MCP server through the API
-            if let Err(e) = server.client.put("/api/experimental/mcp/nebula", &json!({"type": "remote", "url": mcp, "enabled": true})).await {
+            if let Err(e) = server.client.put(&format!("/api/experimental/mcp/nebula?{}", crate::opencode::at(&self.0.dir)), &json!({"config": config["mcp"]["servers"]["nebula"]})).await {
                 tracing::warn!("cannot add nebula's MCP server to the running opencode: {e:#}");
             }
         }
@@ -815,6 +867,10 @@ impl Project {
         });
         *self.0.client.lock() = client.clone();
         *self.0.server.lock().await = server;
+        {
+            let hub = self.clone();
+            tokio::spawn(async move { hub.sync_connectors().await });
+        }
         self.refresh_lists().await;
         // what the agents left running before, when the opencode is one that went on without nebula
         self.sync_background().await;
@@ -875,6 +931,8 @@ impl Project {
         })?;
         *self.0.client.lock() = Some(client.clone());
         *self.0.server.lock().await = Some(server);
+        self.0.connected.lock().clear();
+        self.sync_connectors().await;
         self.refresh_lists().await;
         for s in &agents {
             if let Ok(info) = client.session(s).await {
@@ -1023,6 +1081,16 @@ impl Project {
     /// One event from the opencode server
     pub fn on_event(&self, ev: &Value) {
         let ty = ev.get("type").and_then(Value::as_str).unwrap_or_default();
+        // a provider connected here or in another program: its models are read again, once for a burst of events
+        if matches!(ty, "model.updated" | "provider.updated" | "integration.updated") && !self.0.relisting.swap(true, Ordering::SeqCst) {
+            let hub = self.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(700)).await;
+                hub.0.relisting.store(false, Ordering::SeqCst);
+                hub.relist().await;
+            });
+            return;
+        }
         // subagents: a child session of an agent (or of one of its subagents) is followed like the agent itself
         if ty == "session.created" || ty == "experimental.job.updated" {
             if let Some(root) = self.track_subagent(ty, ev) {
@@ -2025,8 +2093,9 @@ pub fn patch_hash(patch: &str) -> String {
     h.iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
-impl crate::mcp::Host for Project {
-    fn live(&self, session: &str, text: &str, state: &str) -> Result<String, String> {
+/// What the agents' tools do in it (`mcp::Host`, through the hub)
+impl Project {
+    pub(super) fn live(&self, session: &str, text: &str, state: &str) -> Result<String, String> {
         let state = match state {
             s @ ("trying" | "ok" | "failed" | "blocked" | "note") => s,
             _ => "note",
@@ -2042,7 +2111,7 @@ impl crate::mcp::Host for Project {
         Ok("on the examiner's live panel".into())
     }
 
-    fn catalog_put(&self, session: &str, kind: &str, key: &str, fields: Map<String, Value>) -> Result<String, String> {
+    pub(super) fn catalog_put(&self, session: &str, kind: &str, key: &str, fields: Map<String, Value>) -> Result<String, String> {
         let e = self
             .with_ws(|ws| {
                 let by = ws.state.agent(session).map(|a| a.letter.clone()).unwrap_or_else(|| "agent".into());
@@ -2055,11 +2124,11 @@ impl crate::mcp::Host for Project {
         Ok(format!("recorded {}/{} (revision {})", e.kind, e.key, e.revision))
     }
 
-    fn catalog_text(&self, _session: &str, kind: Option<&str>) -> String {
+    pub(super) fn catalog_text(&self, _session: &str, kind: Option<&str>) -> String {
         self.with_ws(|ws| Ok(ws.catalog.as_text(kind))).unwrap_or_else(|e| e.to_string())
     }
 
-    fn playbook_step(&self, session: &str, step: usize, state: &str, note: &str) -> Result<String, String> {
+    pub(super) fn playbook_step(&self, session: &str, step: usize, state: &str, note: &str) -> Result<String, String> {
         let state = match state {
             s @ ("now" | "done" | "blocked") => s,
             other => return Err(format!("unknown state {other:?}: now, done or blocked")),
@@ -2087,7 +2156,7 @@ impl crate::mcp::Host for Project {
         Ok(format!("step {step} is {state}"))
     }
 
-    fn automation_put(&self, session: &str, name: &str, prompt: &str, schedule: &Value) -> Result<String, String> {
+    pub(super) fn automation_put(&self, session: &str, name: &str, prompt: &str, schedule: &Value) -> Result<String, String> {
         let (dir, by) = self
             .with_ws(|ws| Ok((ws.dir.to_string_lossy().to_string(), ws.state.agent(session).map(|a| a.letter.clone()).unwrap_or_default())))
             .map_err(|e| e.to_string())?;
@@ -2112,7 +2181,7 @@ impl crate::mcp::Host for Project {
         Ok(format!("automation \"{}\" set up{next}; the examiner sees it on the Automations page, where they can change or stop it", a.name))
     }
 
-    fn agents_text(&self, session: &str) -> String {
+    pub(super) fn agents_text(&self, session: &str) -> String {
         self.with_ws(|ws| {
             let others: Vec<String> = ws
                 .state

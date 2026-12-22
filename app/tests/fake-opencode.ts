@@ -3,7 +3,9 @@
 // diff of what an agent changed, skills, models, and generate. Like a real agent it calls nebula's MCP tools (the URL
 // nebula gives it) to post live entries and catalog entries.
 //   bun tests/fake-opencode.ts --port 4999 [--speed 1] [--password pw]
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { fileURLToPath } from 'node:url';
 
@@ -69,6 +71,42 @@ const models = [
   { id: 'claude-sonnet-5-5', modelID: 'claude-sonnet-5-5', providerID: 'anthropic', name: 'Claude Sonnet 5.5', enabled: true, cost: [{ input: 3, output: 15 }], limit: { context: 1000000, output: 64000 } },
   { id: 'qwen3.8-27b', modelID: 'qwen3.8-27b', providerID: 'lmstudio', name: 'Qwen3.8 27B (local)', enabled: true, cost: [{ input: 0, output: 0 }], limit: { context: 131072, output: 8192 } },
 ];
+// what opencode keeps about providers: keys and sign-ins, the person's global configuration, and MCP servers
+const CONFIG = arg('--config', '') || join(mkdtempSync(join(tmpdir(), 'fake-opencode-')), 'opencode');
+mkdirSync(CONFIG, { recursive: true });
+const credentials: { id: string; integration: string; label: string }[] = [];
+const deepseek = { id: 'deepseek-flash', modelID: 'deepseek-flash', providerID: 'deepseek', name: 'DeepSeek Flash', enabled: true, cost: [{ input: 0.15, output: 0.6, cache: { read: 0.003, write: 0 } }], limit: { context: 1048576, output: 393216 }, capabilities: { tools: true, input: ['text', 'image'], output: ['text'] }, variants: [{ id: 'low' }, { id: 'high' }] };
+const integrations: Json[] = [
+  { id: 'deepseek', name: 'DeepSeek', methods: [{ type: 'key' }, { type: 'env', names: ['DEEPSEEK_API_KEY'] }] },
+  { id: 'litellm', name: 'LiteLLM', methods: [{ type: 'key', label: 'LiteLLM API key', form: [{ key: 'baseURL', title: 'LiteLLM proxy URL', required: true, type: 'string', placeholder: 'e.g. http://localhost:4000' }] }] },
+  { id: 'xai', name: 'xAI', methods: [{ type: 'key' }, { id: 'device', type: 'oauth', label: 'SuperGrok Subscription' }] },
+  { id: 'opencode', name: 'OpenCode', methods: [{ type: 'key', label: 'API key (service account)' }] },
+  { id: 'anthropic', name: 'Anthropic', methods: [{ type: 'key' }] },
+];
+const attempts = new Map<string, { integration: string; polls: number }>();
+const servers = new Map<string, Json>();
+function custom(): Json {
+  const f = ['opencode.jsonc', 'opencode.json'].map((n) => join(CONFIG, n)).find(existsSync);
+  try {
+    return f ? (JSON.parse(readFileSync(f, 'utf8').replace(/^\s*\/\/.*$/gm, '')).providers ?? {}) : {};
+  } catch {
+    return {};
+  }
+}
+const chatModels = () => [
+  ...models,
+  ...(credentials.some((c) => c.integration === 'deepseek') ? [deepseek] : []),
+  ...Object.entries(custom()).flatMap(([providerID, p]) => Object.entries((p as Json).models ?? {}).map(([mid, x]) => ({ id: mid, modelID: mid, providerID, name: (x as Json).name ?? mid, enabled: true, cost: [], limit: (x as Json).limit ?? { context: 0, output: 0 }, capabilities: (x as Json).capabilities, variants: [] }))),
+];
+const integration = (i: Json) => ({ ...i, connections: credentials.filter((c) => c.integration === i.id).map((c) => ({ type: 'credential', id: c.id, label: c.label, method: 'key' })) });
+function connected(i: string) {
+  const name = integrations.find((x) => x.id === i)?.name ?? i;
+  credentials.push({ id: id('cred'), integration: i, label: name });
+  for (const [, m] of servers) if (m.integrationID === i) m.status = { status: 'connected' };
+  emit('integration.updated', {});
+  emit('model.updated', {});
+}
+
 const skills = [
   { id: 'frida', name: 'frida', description: 'Observe an Android app at runtime with Frida: hooks, traces, no bypasses', path: '/skills/frida/SKILL.md', content: '' },
   { id: 'proxy', name: 'proxy', description: 'Capture and compare HTTP traffic through mitmproxy', path: '/skills/proxy/SKILL.md', content: '' },
@@ -77,14 +115,15 @@ const skills = [
   { id: 'gitlab', name: 'gitlab', description: 'Open merge requests and follow pipelines on GitLab', path: '/skills/gitlab/SKILL.md', content: '' },
 ];
 
-async function mcp(session: string, name: string, args: Json) {
+async function mcp(session: string, name: string, args: Json): Promise<string | undefined> {
   if (!mcpUrl) return;
   try {
-    await fetch(mcpUrl, {
+    const r = await fetch(mcpUrl, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ jsonrpc: '2.0', id: ++seq, method: 'tools/call', params: { name, arguments: args, _meta: { 'ai.opencode/sessionID': session } } }),
     });
+    return ((await r.json()) as Json).result?.content?.[0]?.text;
   } catch {
     // nebula is gone: the script goes on
   }
@@ -320,6 +359,15 @@ async function run(s: Session, text: string) {
     emit('permission.replied', { sessionID: sid, requestID: req, reply: decision });
   }
 
+  // a key it does not have: it asks nebula for it, and says what it was told
+  const key = /needs the key (\w+)/i.exec(text)?.[1];
+  if (key) {
+    const told = (await mcp(sid, 'nebula_env_request', { name: key, reason: 'To call the API this task is about. It only needs to read.', link: 'https://example.com/keys' })) ?? 'no answer';
+    emit('session.text.started', { sessionID: sid, assistantMessageID: msg, ordinal: 7 });
+    emit('session.text.ended', { sessionID: sid, assistantMessageID: msg, ordinal: 7, text: `nebula said: ${told}` });
+    content.push({ type: 'text', text: `nebula said: ${told}` });
+  }
+
   // a question with options, when the message asks for one
   if (/ask me first/i.test(text)) {
     const form = id('frm');
@@ -479,11 +527,48 @@ Bun.serve({
       return new Response(null, { status: 204 });
     }
     if (p === '/api/skill') return json({ location: { directory: url.searchParams.get('directory') ?? '/' }, data: skills });
-    if (p === '/api/model') return json({ location: { directory: '/' }, data: models });
+    if (p === '/api/model') return json({ location: { directory: '/' }, data: chatModels() });
+    if (p === '/api/config') return json([{ type: 'directory', path: CONFIG }]);
+    if (p === '/api/provider') return json({ data: [{ id: 'opencode', integrationID: 'opencode', name: 'OpenCode', activation: 'enabled' }, { id: 'lmstudio', name: 'LM Studio', activation: 'enabled' }, ...credentials.map((c) => ({ id: c.integration, integrationID: c.integration, name: c.label, activation: 'auto' })), ...Object.entries(custom()).map(([k, v]) => ({ id: k, name: (v as Json).name, activation: 'enabled' }))] });
+    if (p === '/api/integration') return json({ data: [...integrations, ...Object.entries(custom()).map(([k, v]) => ({ id: k, name: (v as Json).name, methods: [{ type: 'key' }] }))].map(integration) });
+    if ((m = p.match(/^\/api\/integration\/([^/]+)$/))) {
+      const i = integrations.find((x) => x.id === m![1]);
+      return i ? json({ data: integration(i) }) : json({ _tag: 'NotFound', message: 'no integration' }, 404);
+    }
+    if ((m = p.match(/^\/api\/integration\/([^/]+)\/connect\/key$/)) && req.method === 'POST') {
+      if (body.key === 'bad') return json({ _tag: 'InvalidRequestError', message: 'this key was refused' }, 400);
+      connected(m[1]);
+      return new Response(null, { status: 204 });
+    }
+    if ((m = p.match(/^\/api\/integration\/([^/]+)\/connect\/oauth$/)) && req.method === 'POST') {
+      const attemptID = id('att');
+      attempts.set(attemptID, { integration: m[1], polls: 0 });
+      return json({ data: { attemptID, url: 'https://example.com/authorize', instructions: 'Enter the code ABCD-1234', mode: 'auto', time: { created: now(), expires: now() + 600000 } } });
+    }
+    if ((m = p.match(/^\/api\/integration\/([^/]+)\/connect\/oauth\/([^/]+)(\/complete)?$/))) {
+      const a = attempts.get(m[2]);
+      if (!a) return json({ _tag: 'NotFound', message: 'no attempt' }, 404);
+      if (req.method === 'DELETE') return attempts.delete(m[2]), new Response(null, { status: 204 });
+      if (++a.polls === 2) connected(a.integration);
+      return json({ data: { status: a.polls >= 2 ? 'complete' : 'pending', time: {} } });
+    }
+    if ((m = p.match(/^\/api\/credential\/([^/]+)$/)) && req.method === 'DELETE') {
+      const at = credentials.findIndex((c) => c.id === m![1]);
+      if (at >= 0) credentials.splice(at, 1);
+      emit('model.updated', {});
+      return new Response(null, { status: 204 });
+    }
+    if (p === '/api/mcp') return json({ data: [...servers].map(([name, x]) => ({ name, status: x.status, integrationID: x.integrationID })) });
     if (p === '/api/model/default') return json({ location: { directory: '/' }, data: models[0] });
-    if (p.startsWith('/api/experimental/mcp/') && req.method === 'PUT') {
-      mcpUrl = body.url ?? '';
-      return json({ data: true });
+    if ((m = p.match(/^\/api\/experimental\/mcp\/([^/]+)$/))) {
+      if (req.method === 'DELETE') return servers.delete(m[1]), new Response(null, { status: 204 });
+      if (!body.config) return json({ _tag: 'InvalidRequestError', message: 'Missing key\n  at ["config"]' }, 400);
+      if (m[1] === 'nebula') mcpUrl = body.config.url;
+      const own = `mcp_${m[1]}`;
+      const signin = body.config.type === 'remote' && m[1] !== 'nebula' && !credentials.some((c) => c.integration === own);
+      if (signin && !integrations.some((i) => i.id === own)) integrations.push({ id: own, name: m[1], methods: [{ id: 'oauth', type: 'oauth', label: 'Sign in' }] });
+      servers.set(m[1], { config: body.config, status: signin ? { status: 'needs_auth', error: 'sign in' } : { status: 'connected' }, integrationID: own });
+      return new Response(null, { status: 204 });
     }
     if (p === '/api/session' && req.method === 'POST') {
       const s: Session = { id: id('ses'), title: body.title ?? '', created: now(), model: body.model ?? null, metadata: body.metadata ?? {}, directory: body.location?.directory ?? '/', messages: [], inbox: [], instructions: {}, running: false, interrupted: false, permission: null, diff: [], turns: 0 };
