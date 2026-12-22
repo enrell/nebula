@@ -1,5 +1,5 @@
 // What the core sends, as the UI reads it (core/src: state.rs, timeline.rs, catalog.rs, playbooks.rs)
-
+import type { Edit } from './markup';
 
 export interface Step {
   text: string;
@@ -292,7 +292,17 @@ export interface Item {
   /** a subagent call: the session it started */
   child?: string;
   /** what came with a message */
-  files?: { name: string; mime?: string; uri?: string; image?: string }[];
+  files?: SentFile[];
+}
+
+export interface SentFile {
+  name: string;
+  mime?: string;
+  uri?: string;
+  /** a data: address, for one small enough to show */
+  image?: string;
+  /** what the person wrote about it */
+  comment?: string;
 }
 
 /** a file going with the next message: one of the workspace's by its path, or one from this machine (an image pasted
@@ -302,6 +312,10 @@ export interface Attachment {
   path?: string;
   data?: string;
   mime?: string;
+  /** what the agent should look at in it */
+  comment?: string;
+  /** an image's marks and crop, over what it was: `data` is what they made of it */
+  edit?: Edit;
 }
 
 /** one of opencode's commands, for the composer's / menu */

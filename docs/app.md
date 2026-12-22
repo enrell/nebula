@@ -44,9 +44,15 @@ or a key: `Ctrl+Shift+\` the navigation, `Ctrl+\` the tools. The window remember
   folder's `.opencode/commands`) and runs the one picked; `@` lists the workspace's files and the other agents: a file
   goes with the message as an attachment tied to the words that name it, an agent as its context. Images and files
   from this machine are pasted (`Ctrl+V`), dropped on the box or attached from `+`, up to 20 MB each; an image sent to
-  a model that says it does not read images is stopped with a warning. Beside the model, the **effort** picks one of
+  a model that says it does not read images is stopped with a warning. One too large to go in one piece is made smaller.
+  Beside the model, the **effort** picks one of
   that model's variants (low, high, max…), for models that have them. `↑` in an empty box brings back what you sent
   before.
+- **Images of a message** show as small squares, in the box and in the conversation. A click opens one over the window.
+  One not sent yet can be marked there (`A` arrow, `B` box, `D` draw, `T` text, in four colors), have a part hidden
+  (`H`: painted over in what is sent, not blurred), be cropped (`C`) and have a **comment** of its own, which the agent
+  reads as being about that image. `Ctrl+Z` undoes each step and **Original** all of them, also after closing it. One
+  already sent is opened to look at, or to **Mark and send again**.
 - **Context**: the ring in the composer is how much of the model's context the conversation uses. It opens to what
   fills it (system prompt, tools, skills, messages…) and to **Compact**, which replaces the conversation so far with a
   summary of it.

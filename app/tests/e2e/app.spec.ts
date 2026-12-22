@@ -334,8 +334,8 @@ test('a whole investigation', async ({ page }) => {
   await dBox.pressSequentially('with this screenshot');
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
   await dSession.locator('input[type=file]').setInputFiles({ name: 'login.png', mimeType: 'image/png', buffer: png });
-  await expect(dSession.locator('.with .att.file')).toHaveCount(2);
-  await expect(dSession.locator('.with .att.file img')).toHaveCount(1);
+  await expect(dSession.locator('.with .att.file')).toHaveCount(1);
+  await expect(dSession.locator('.composer .thumb')).toHaveCount(1);
   // a model that does not read images is caught before sending
   const dModel2 = dSession.locator('.composer .picker .trigger');
   await dModel2.click();
@@ -343,7 +343,7 @@ test('a whole investigation', async ({ page }) => {
   await expect(dModel2).toContainText('Big Pickle');
   await dBox.press('Enter');
   await expect(page.locator('.toast', { hasText: 'Big Pickle does not read images' })).toBeVisible();
-  await expect(dSession.locator('.with .att.file')).toHaveCount(2);
+  await expect(dSession.locator('.composer .thumb')).toHaveCount(1);
   await dModel2.click();
   await dSession.locator('.composer .picker .pop button', { hasText: 'DeepSeek V4.1 Flash' }).click();
   await expect(dModel2).toContainText('DeepSeek V4.1 Flash');

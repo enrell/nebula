@@ -8,6 +8,7 @@
   import Panel from './components/shell/Panel.svelte';
   import EnvRequest from './components/EnvRequest.svelte';
   import Viewer from './components/media/Viewer.svelte';
+  import Picture from './components/media/Picture.svelte';
   import Toasts from './components/Toasts.svelte';
   import CommandPalette from './components/CommandPalette.svelte';
   import NewAgentDialog from './components/NewAgentDialog.svelte';
@@ -199,6 +200,7 @@
 <MoveAgentDialog />
 <EnvRequest />
 <Viewer />
+<Picture />
 <Toasts />
 
 <style>

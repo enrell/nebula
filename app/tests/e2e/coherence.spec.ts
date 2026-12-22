@@ -136,6 +136,40 @@ test('every screen holds together', async ({ page }) => {
   await s.getByRole('button', { name: 'More' }).first().click();
   await see('agent-more');
   await key('Escape');
+  // images with the message: small squares, one opened to be marked, cropped and commented
+  const picture = await page.evaluate(() => {
+    const c = document.createElement('canvas');
+    [c.width, c.height] = [900, 600];
+    const g = c.getContext('2d')!;
+    [g.fillStyle, g.font] = ['#e4e4e7', '600 40px sans-serif'];
+    g.fillRect(0, 0, 900, 600);
+    g.fillStyle = '#18181b';
+    g.fillText('Sign in', 300, 220);
+    return c.toDataURL('image/png').split(',')[1];
+  });
+  const file = (name: string) => ({ name, mimeType: 'image/png', buffer: Buffer.from(picture, 'base64') });
+  await s.locator('input[type=file]').setInputFiles([file('the sign-in screen of the app as it opens.png'), file('second.png')]);
+  await s.locator('.thumb .see').nth(1).waitFor();
+  await see('images-draft');
+  await s.locator('.thumb .see').first().click();
+  await page.locator('.picture canvas').waitFor();
+  await see('image');
+  await key('c');
+  await see('image-crop');
+  await key('Escape');
+  await page.getByLabel('Comment on this image').fill('The title is not centered');
+  await key('Escape');
+  // with a model that reads them
+  await s.locator('.composer .picker .trigger').click();
+  await s.locator('.composer .picker .pop button', { hasText: 'DeepSeek V4.1 Flash' }).first().click();
+  await box.fill('Look at these');
+  await box.press('Enter');
+  await s.locator('figcaption').waitFor();
+  await page.waitForTimeout(2500);
+  await see('images-sent');
+  await s.locator('.shot .see').first().click();
+  await see('image-sent');
+  await key('Escape');
   // a command that holds the agent, and once it is out of the way
   await box.fill('Wait for the build.');
   await box.press('Enter');

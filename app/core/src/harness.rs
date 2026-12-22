@@ -19,7 +19,7 @@ use crate::claude;
 use crate::opencode::{Client, Launch, ModelRef, Server};
 use crate::playbooks::{self, Playbook};
 use crate::state::{Agent, PlaybookRun, Settings, Step, WorkspaceState};
-use crate::timeline::{session_of, Activity, Timeline};
+use crate::timeline::{self, session_of, Activity, Timeline};
 use anyhow::{anyhow, bail, Context, Result};
 use parking_lot::Mutex;
 use base64::Engine as _;
@@ -1965,6 +1965,9 @@ impl Project {
         if goal_set {
             self.emit_agent(&session);
         }
+        // the goal and the name are what the person wrote; the comments on its images go to the agent after it
+        let notes = comments_of(p);
+        let (text, said) = (timeline::with_comments(&text, &notes), timeline::with_comments(&said, &notes));
         let mut added = vec![];
         for from in p.get("share").and_then(Value::as_array).cloned().unwrap_or_default() {
             let from = from.as_str().unwrap_or_default();
@@ -2147,6 +2150,19 @@ fn parse_model(s: &str) -> Option<ModelRef> {
 pub fn patch_hash(patch: &str) -> String {
     let h = Sha256::digest(patch.as_bytes());
     h.iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+
+/// The comments on a message's images: the image's number among them, its name, and what was written
+fn comments_of(p: &Value) -> Vec<(usize, String, String)> {
+    let files = p.get("files").and_then(Value::as_array).into_iter().flatten();
+    let images = files.filter(|f| f["data"].as_str().is_some_and(|d| d.starts_with("data:image/")));
+    images
+        .enumerate()
+        .filter_map(|(i, f)| {
+            let note: String = f["comment"].as_str()?.trim().chars().take(4000).collect();
+            (!note.is_empty()).then(|| (i + 1, f["name"].as_str().unwrap_or_default().to_string(), note))
+        })
+        .collect()
 }
 
 /// What the agents' tools do in it (`mcp::Host`, through the hub)

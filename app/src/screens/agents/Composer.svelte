@@ -2,10 +2,12 @@
   import { called } from '../../lib/format';
   import { untrack } from 'svelte';
   import { focusHere } from '../../lib/focus';
-  import { fly } from '../../lib/motion';
+  import { flip, fly, scale } from '../../lib/motion';
+  import { fit, named } from '../../lib/markup';
+  import Thumb from '../../components/media/Thumb.svelte';
   import { cubicOut } from 'svelte/easing';
   import { app } from '../../lib/app.svelte';
-  import type { Agent } from '../../lib/types';
+  import type { Agent, Attachment } from '../../lib/types';
   import AgentBadge from '../../components/AgentBadge.svelte';
   import Icon from '../../components/Icon.svelte';
   import ModelPicker from './ModelPicker.svelte';
@@ -23,6 +25,8 @@
     if (agent.engine !== 'claude' || app.snap?.claude.status === 'ready') untrack(() => void app.loadCommands(agent));
   });
   const c = $derived(app.composer(agent.session));
+  const isImage = (f: Attachment) => !!f.data && !!f.mime?.startsWith('image/');
+  const images = $derived(c.files.filter(isImage));
   const others = $derived(app.agents.filter((a) => a.session !== agent.session));
   const working = $derived(agent.activity.state === 'working');
   let area: HTMLTextAreaElement | undefined = $state();
@@ -144,7 +148,9 @@
         r.onerror = () => rej(r.error);
         r.readAsDataURL(f);
       });
-      c.files = [...c.files, { name: f.name || 'pasted image.png', data, mime: f.type || 'application/octet-stream' }];
+      const mime = f.type || 'application/octet-stream';
+      const fits = await fit(data, mime);
+      c.files = [...c.files, { name: named(f.name || 'pasted image.png', fits.mime), ...fits }];
     }
   }
   function paste(e: ClipboardEvent) {
@@ -211,7 +217,7 @@
 </script>
 
 <div class="composer" data-act style="--c: var(--agent-{agent.color % 8})">
-  {#if c.share.length || c.catalog || c.files.length}
+  {#if c.share.length || c.catalog || c.files.length > images.length}
     <div class="with" transition:fly={{ y: 3, duration: 140 }}>
       <span class="faint">With</span>
       {#each c.share as x (x)}
@@ -220,11 +226,13 @@
       {/each}
       {#if c.catalog}<button class="att" onclick={() => (c.catalog = false)} title="Click to remove"><Icon name="database" size={11} /> the case catalog <Icon name="x" size={10} /></button>{/if}
       {#each c.files as f, i (f.path ?? `${i}:${f.name}`)}
+        {#if !isImage(f)}
         <span class="att file" title={f.path ? `${f.path}, from the workspace` : f.name}>
-          {#if f.data && f.mime?.startsWith('image/')}<img src={f.data} alt="" />{:else}<Icon name={f.path ? 'file' : 'link'} size={11} />{/if}
+          <Icon name={f.path ? 'file' : 'link'} size={11} />
           <span class="ellipsis">{f.name}</span>
           <button class="rm" aria-label="Remove {f.name}" onclick={() => (c.files = c.files.filter((_, j) => j !== i))}><Icon name="x" size={10} /></button>
         </span>
+        {/if}
       {/each}
     </div>
   {/if}
@@ -241,6 +249,13 @@
               {:else}<Icon name="file" size={12} /><span class="oname mono ellipsis">{o.path}</span>{/if}
             </button>
           </li>
+        {/each}
+      </ul>
+    {/if}
+    {#if images.length}
+      <ul class="images" aria-label="Images with this message">
+        {#each images as f, i (f)}
+          <li animate:flip={{ duration: 180 }} in:scale={{ start: 0.9, duration: 160, easing: cubicOut }}><Thumb src={f.data!} name={f.name} comment={f.comment} onopen={() => (app.picture = { draft: agent.session, index: i })} onremove={() => (c.files = c.files.filter((x) => x !== f))} /></li>
         {/each}
       </ul>
     {/if}
@@ -412,11 +427,13 @@
     max-width: 260px;
     padding-right: 2px;
   }
-  .att.file img {
-    width: 16px;
-    height: 16px;
-    object-fit: cover;
-    border-radius: 2px;
+  .images {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin: 0 0 4px;
+    padding: 0;
+    list-style: none;
   }
   .att .rm {
     display: grid;

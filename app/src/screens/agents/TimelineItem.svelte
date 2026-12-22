@@ -6,6 +6,7 @@
   import Streamed from '../../components/Streamed.svelte';
   import { called, duration, plainText } from '../../lib/format';
   import Icon from '../../components/Icon.svelte';
+  import Thumb from '../../components/media/Thumb.svelte';
   import AgentBadge from '../../components/AgentBadge.svelte';
   import { copy } from '../../lib/export';
   import { isSubagent, toolBase, toolLabel } from '../../lib/engine';
@@ -62,6 +63,7 @@
     return toolLabel(name);
   }
   const input = $derived(item.input && typeof item.input === 'object' ? JSON.stringify(item.input, null, 2) : String(item.input ?? ''));
+  const pictures = $derived((item.files ?? []).filter((f) => f.image));
   const took = $derived(item.ended && item.time ? duration(item.ended - item.time) : '');
 </script>
 
@@ -73,7 +75,10 @@
       <div class="files">
         {#each item.files as f, i (i)}
           {#if f.image}
-            <a class="shot" href={f.image} target="_blank" rel="noreferrer" title={f.name}><img src={f.image} alt={f.name} /></a>
+            <figure class="shot" class:with={!!f.comment}>
+              <Thumb src={f.image} name={f.name} size={96} onopen={() => (app.picture = { sent: pictures, index: pictures.indexOf(f) })} />
+              {#if f.comment}<figcaption>{f.comment}</figcaption>{/if}
+            </figure>
           {:else}
             <span class="fchip" title={f.uri ?? f.name}><Icon name={f.uri ? 'file' : 'link'} size={11} /> <span class="ellipsis">{f.name}</span></span>
           {/if}
@@ -231,12 +236,21 @@
     gap: 6px;
     margin-top: 8px;
   }
-  .shot img {
-    display: block;
-    max-width: 240px;
-    max-height: 160px;
-    border-radius: var(--radius);
-    border: 1px solid var(--line-2);
+  .shot {
+    display: flex;
+    gap: 12px;
+    margin: 0;
+  }
+  /* one with a comment has a line of its own */
+  .shot.with {
+    width: 100%;
+  }
+  figcaption {
+    min-width: 0;
+    font-family: var(--font-content);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    line-height: 1.5;
   }
   .fchip {
     display: inline-flex;

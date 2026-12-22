@@ -7,7 +7,7 @@ import { api, inTauri, useRemote } from './api';
 import { notify, notifyWaiting, setTitle } from './attention';
 import { applyLook, lookOf, type Look } from './look';
 import { MODE_INFO, modeInfo, type ModeInfo } from './modes';
-import type { Agent, Attachment, Change, Command, CoreEvent, DiffFile, Entry, Item, Settings, Snapshot, Sub, Workspace, Project, WorkMode, MediaFile } from './types';
+import type { SentFile, Agent, Attachment, Change, Command, CoreEvent, DiffFile, Entry, Item, Settings, Snapshot, Sub, Workspace, Project, WorkMode, MediaFile } from './types';
 import type { Place } from './media';
 
 /** what the middle of the window shows */
@@ -231,6 +231,8 @@ class AppState {
   /** what the Files and Browser tools open next (from Recent) */
   fileToOpen = $state<string | null>(null);
   /** the image, video, sound or 3D model shown over the window, among the others it was beside */
+  /** the message's image over the window: one of an agent's draft, or of a message already sent */
+  picture = $state.raw<{ draft?: string; sent?: SentFile[]; index: number } | null>(null);
   viewing = $state.raw<{ files: MediaFile[]; index: number; place: Place } | null>(null);
   browserUrl = $state<string | null>(null);
 
@@ -921,7 +923,7 @@ class AppState {
     // where each file is named in the text (@path): opencode ties the file to those words
     const files = c.files.map((f) => {
       const at = f.path ? text.indexOf(`@${f.path}`) : -1;
-      return { name: f.name, path: f.path, data: f.data, ...(at >= 0 ? { mention: { start: at, end: at + f.path!.length + 1, text: `@${f.path}` } } : {}) };
+      return { name: f.name, path: f.path, data: f.data, comment: f.comment, ...(at >= 0 ? { mention: { start: at, end: at + f.path!.length + 1, text: `@${f.path}` } } : {}) };
     });
     const sent: Composer = { text: c.text, share: [...c.share], catalog: c.catalog, files: [...c.files] };
     const params = { session, text: command ? cmd![2].trim() : text, command, files, share: sent.share, catalog: sent.catalog };

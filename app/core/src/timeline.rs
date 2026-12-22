@@ -45,7 +45,7 @@ pub struct Item {
 }
 
 /// The largest image kept in the timeline to show it (base64): bigger ones show by name only
-const IMAGE_SHOWN: usize = 1_500_000;
+const IMAGE_SHOWN: usize = 3_000_000;
 
 /// A file sent with a message, as the timeline shows it: its name and type, where it came from, and a small image itself
 pub fn attachment(f: &Value) -> Value {
@@ -68,6 +68,30 @@ pub fn attachment(f: &Value) -> Value {
 
 fn attachments(v: &Value) -> Vec<Value> {
     v.get("files").and_then(Value::as_array).map(|a| a.iter().map(attachment).collect()).unwrap_or_default()
+}
+
+/// What the person wrote about the images of a message, for the agent to read after its text: one block for each,
+/// numbered as the images go (`notes`: the image's number from 1, its name, the comment)
+pub fn with_comments(text: &str, notes: &[(usize, String, String)]) -> String {
+    let mut out = text.to_string();
+    for (n, name, note) in notes {
+        let name: String = name.chars().filter(|c| !matches!(c, '"' | '<' | '>' | '\n')).collect();
+        out.push_str(&format!("\n\n<image-comment image=\"{n}\" name=\"{name}\">\n{}\n</image-comment>", note.trim().replace("</image-comment>", "")));
+    }
+    out.trim_start().to_string()
+}
+
+/// The way back, for the conversation: the text as it was written, and each comment with its image
+fn take_comments(it: &mut Item) {
+    while let Some(at) = it.text.rfind("<image-comment image=\"") {
+        let block = &it.text[at..];
+        let Some((head, rest)) = block.split_once(">\n") else { break };
+        let Some(note) = rest.trim_end().strip_suffix("</image-comment>") else { break };
+        let n: usize = head["<image-comment image=\"".len()..].split('"').next().and_then(|n| n.parse().ok()).unwrap_or(0);
+        let Some(f) = it.files.iter_mut().filter(|f| f["mime"].as_str().is_some_and(|m| m.starts_with("image/"))).nth(n.wrapping_sub(1)) else { break };
+        f["comment"] = json!(note.trim_end());
+        it.text = it.text[..at].trim_end().to_string();
+    }
 }
 
 /// The child session a subagent call started or spoke to: its input's sessionID, or the one its output names
@@ -246,6 +270,7 @@ impl Timeline {
                 if !skills.is_empty() {
                     it.name = Some(skills.join(", "));
                 }
+                take_comments(&mut it);
                 self.put(it);
             }
             "synthetic" | "system" => {
@@ -358,7 +383,9 @@ impl Timeline {
                     let kind = if item.get("type").and_then(Value::as_str) == Some("synthetic") || p.get("type").and_then(Value::as_str) == Some("synthetic") { "context" } else { "user" };
                     let name = p.get("description").and_then(Value::as_str).map(str::to_string);
                     let queued = item.get("delivery").is_some() && ev.pointer("/data/inboxID").is_none();
-                    out.push(self.put(Item { id, kind: kind.into(), time: created(&item), text, name, status: queued.then(|| "queued".to_string()), files: attachments(&p), ..Default::default() }));
+                    let mut it = Item { id, kind: kind.into(), time: created(&item), text, name, status: queued.then(|| "queued".to_string()), files: attachments(&p), ..Default::default() };
+                    take_comments(&mut it);
+                    out.push(self.put(it));
                 }
             }
             "session.inbox.delivered" => {
@@ -612,6 +639,21 @@ pub fn session_of(ev: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn comments_go_with_their_images() {
+        let img = json!({"name": "a.png", "uri": "data:image/png;base64,AQID"});
+        let files = json!([img, {"name": "x.txt", "mime": "text/plain"}, img]);
+        let text = with_comments("Look\nhere", &[(1, "a\".png".into(), " the button\n\nis cut ".into()), (2, "b.png".into(), "this one".into())]);
+        let t = Timeline::from_messages(&[json!({"id": "1", "type": "user", "text": text, "files": files})]);
+        let it = &t.items[0];
+        assert_eq!(it.text, "Look\nhere");
+        assert_eq!((it.files[0]["comment"].as_str(), it.files[1].get("comment"), it.files[2]["comment"].as_str()), (Some("the button\n\nis cut"), None, Some("this one")));
+        // with no image to go to, it stays in the text
+        let t = Timeline::from_messages(&[json!({"id": "1", "type": "user", "text": text})]);
+        assert!(t.items[0].text.contains("this one"));
+        assert_eq!(with_comments("", &[(1, "a.png".into(), "x".into())]), "<image-comment image=\"1\" name=\"a.png\">\nx\n</image-comment>");
+    }
     use serde_json::json;
 
     fn ev(ty: &str, data: Value) -> Value {
