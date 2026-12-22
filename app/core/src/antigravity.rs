@@ -1222,17 +1222,18 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let pic = d.path().join("a b.png");
         std::fs::write(&pic, [1, 2, 3]).unwrap();
+        let source = if cfg!(windows) { "C:/src/x.rs" } else { "/src/x.rs" };
         let files = [
             json!({"name": "shot.png", "uri": "data:image/png;base64,AQID"}),
             json!({"name": "notes.txt", "uri": "data:text/plain,a%20b"}),
             json!({"name": "a b.png", "uri": format!("file://{}", pic.display()).replace(' ', "%20")}),
-            json!({"name": "x.rs", "uri": "file:///src/x.rs"}),
+            json!({"name": "x.rs", "uri": format!("file:///{}", source.trim_start_matches('/'))}),
         ];
         let c = content_of("Look", &files).unwrap();
         assert_eq!(c[0], json!({"type": "image", "mimeType": "image/png", "data": "AQID"}));
         assert_eq!(c[1]["resource"]["text"], "a b");
         assert_eq!(c[2], c[0]);
-        assert!(c[3]["text"].as_str().unwrap().ends_with("Files attached by the user: /src/x.rs"));
+        assert!(c[3]["text"].as_str().unwrap().ends_with(&format!("Files attached by the user: {source}")));
         assert!(content_of("", &[json!({"name": "x", "uri": "data:image/png;base64,***"})]).is_err());
     }
 }
