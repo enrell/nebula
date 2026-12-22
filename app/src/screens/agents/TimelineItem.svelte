@@ -6,6 +6,7 @@
   import { duration } from '../../lib/format';
   import Icon from '../../components/Icon.svelte';
   import AgentBadge from '../../components/AgentBadge.svelte';
+  import { isSubagent, toolBase, toolLabel } from '../../lib/engine';
   import { app } from '../../lib/app.svelte';
 
   let { item, color, session = '' }: { item: Item; color: number; session?: string } = $props();
@@ -26,15 +27,16 @@
 
   const toolIcon: Record<string, string> = {
     bash: 'terminal', shell: 'terminal', read: 'file', write: 'pencil', edit: 'pencil', patch: 'pencil', grep: 'search', glob: 'search',
-    webfetch: 'link', websearch: 'search', task: 'sparkle', todowrite: 'note', todo: 'note',
+    webfetch: 'link', websearch: 'search', todowrite: 'note', todo: 'note', multiedit: 'pencil', notebookedit: 'pencil', skill: 'bolt', toolsearch: 'search',
   };
   function iconFor(name = '') {
+    name = toolBase(name);
     if (name.startsWith('nebula_')) return name.includes('catalog') ? 'database' : name.includes('live') ? 'activity' : name.includes('playbook') ? 'book' : 'dot';
     const base = name.split(/[_.]/).pop()?.toLowerCase() ?? '';
     return toolIcon[base] ?? 'bolt';
   }
   function shortName(name = '') {
-    return name.replace(/^nebula_/, '').replace(/_/g, ' ');
+    return toolLabel(name);
   }
   const input = $derived(item.input && typeof item.input === 'object' ? JSON.stringify(item.input, null, 2) : String(item.input ?? ''));
   const took = $derived(item.ended && item.time ? duration(item.ended - item.time) : '');
@@ -83,9 +85,9 @@
       <div class="thought" transition:slide={{ duration: 180, easing: cubicOut }}>{item.text}</div>
     {/if}
   </div>
-{:else if item.kind === 'tool' && (item.name === 'subagent' || item.name === 'task')}
+{:else if item.kind === 'tool' && isSubagent(item.name)}
   <!-- a subagent it launched: its state, and a click opens its conversation -->
-  {@const inp = (item.input ?? {}) as { description?: string; agent?: string }}
+  {@const inp = (item.input ?? {}) as { description?: string; agent?: string; subagent_type?: string }}
   {@const found = item.child ? app.subOf(item.child) : null}
   {@const st = found?.sub.status ?? (item.status === 'error' ? 'failed' : item.child ? 'running' : 'starting')}
   {@const spent = found ? (found.sub.completed ?? Date.now()) - found.sub.started : 0}
@@ -96,7 +98,7 @@
       {:else}<Icon name="x" size={13} />{/if}
     </span>
     <span class="subtext">
-      <span class="subtitle"><span class="ellipsis">{inp.description || found?.sub.title || 'Subagent'}</span><span class="faint kind">{found?.sub.agent || inp.agent || 'subagent'}</span></span>
+      <span class="subtitle"><span class="ellipsis">{inp.description || found?.sub.title || 'Subagent'}</span><span class="faint kind">{found?.sub.agent || inp.agent || inp.subagent_type || 'subagent'}</span></span>
       <span class="faint substate">{st === 'completed' ? 'Completed' : st === 'running' || st === 'starting' ? 'Running' : st === 'cancelled' ? 'Cancelled' : 'Failed'}{#if item.error} · {item.error}{/if}</span>
     </span>
     {#if spent > 0}<span class="took faint mono">{duration(spent)}</span>{/if}

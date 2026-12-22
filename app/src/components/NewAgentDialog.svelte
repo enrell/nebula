@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
+  import { modelGroups } from '../lib/engine';
   import Dialog from './Dialog.svelte';
   import Button from './Button.svelte';
 
@@ -13,7 +14,7 @@
 
   let skillQuery = $state('');
   const shownSkills = $derived((app.ws?.skills ?? []).filter((x) => !skillQuery.trim() || `${x.name} ${x.description ?? ''}`.toLowerCase().includes(skillQuery.trim().toLowerCase())));
-  const models = $derived([...(app.ws?.models ?? [])].sort((a, b) => Number(!!b.free) - Number(!!a.free) || a.name.localeCompare(b.name)));
+  const groups = $derived(modelGroups(app.ws?.models ?? []));
 
   // filled when it opens, and only then: a new snapshot while it is open must not undo what is typed
   $effect(() => {
@@ -74,8 +75,10 @@
         <label for="na-model">Model</label>
         <select id="na-model" bind:value={model}>
           <option value="">opencode's default{app.ws?.defaultModel?.name ? ` (${app.ws.defaultModel.name})` : ''}</option>
-          {#each models as m (m.providerID + '/' + m.id)}
-            <option value="{m.providerID}/{m.id}">{m.name}{m.free ? ' · free' : ''} — {m.providerID}</option>
+          {#each groups as g (g.name)}
+            <optgroup label={g.name}>
+              {#each g.models as m (m.providerID + '/' + m.id)}<option value="{m.providerID}/{m.id}">{m.name}{m.free ? ' · free' : ''}{m.providerID === 'claude' ? '' : ` — ${m.providerID}`}</option>{/each}
+            </optgroup>
           {/each}
         </select>
       </div>
@@ -102,7 +105,7 @@
       <textarea id="na-prompt" bind:value={prompt} rows="3" placeholder="Start by capturing the login flow through the proxy"></textarea>
     </div>
     <div class="actions">
-      <span class="faint">The agent is an opencode session in {app.ws?.name}.</span>
+      <span class="faint">The agent is {model.startsWith('claude/') ? 'a Claude Code' : 'an opencode'} session in {app.ws?.name}.</span>
       <Button variant="ghost" onclick={() => (app.newAgent = false)}>Cancel</Button>
       <Button variant="primary" type="submit" kbd="Ctrl ⏎" disabled={busy}>{busy ? 'Creating…' : 'Create agent'}</Button>
     </div>

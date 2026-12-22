@@ -55,7 +55,7 @@ async function main() {
   const port = 4800 + Math.floor(Math.random() * 90);
   const fake = start('bun', [join(root, 'tests/fake-opencode.ts'), '--port', String(port), '--speed', '3'], {}, join(tmp, 'fake.log'));
   await until('the fake opencode', async () => /listening on/.test(fake.text()));
-  writeFileSync(join(tmp, 'cfg/app.json'), JSON.stringify({ opencode: { mode: 'attach', url: `http://127.0.0.1:${port}`, password: '' }, theme: 'dark' }));
+  writeFileSync(join(tmp, 'cfg/app.json'), JSON.stringify({ opencode: { mode: 'attach', url: `http://127.0.0.1:${port}`, password: '' }, claude: { enabled: false }, theme: 'dark' }));
 
   // a headless sway of its own
   writeFileSync(join(tmp, 'sway.conf'), 'swaybg_command -\noutput HEADLESS-1 resolution 1480x920\ndefault_border none\n');

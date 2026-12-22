@@ -3,6 +3,7 @@
 //!   NEBULA_TEST_OPENCODE=~/.local/share/mise/installs/opencode/2.6.4/opencode cargo test --test opencode_live
 
 use nebula_core::opencode::Launch;
+use nebula_core::claude::ClaudeSettings;
 use nebula_core::state::Settings;
 use nebula_core::{web, Hub};
 use serde_json::{json, Value};
@@ -52,7 +53,7 @@ async fn harness_against_real_opencode() {
     let ws = root.path().join("case");
     std::fs::create_dir_all(ws.join(".opencode/skills/probe-skill")).unwrap();
     std::fs::write(ws.join(".opencode/skills/probe-skill/SKILL.md"), "---\nname: probe-skill\ndescription: A skill for the test\n---\nSay PROBE.\n").unwrap();
-    let settings = Settings { opencode: Launch::Spawn { command: vec![oc], env: isolated_env(root.path()) }, summaries: false, ..Default::default() };
+    let settings = Settings { opencode: Launch::Spawn { command: vec![oc], env: isolated_env(root.path()) }, summaries: false, claude: ClaudeSettings { enabled: false, ..Default::default() }, ..Default::default() };
     let hub = Hub::new(settings);
     let served = web::serve(hub.clone(), 0, true, None).await.unwrap();
     let mut rx = hub.subscribe();
@@ -130,7 +131,7 @@ async fn harness_against_real_opencode() {
     let d = hub.call("agent.diff", json!({"session": session})).await.unwrap();
     assert!(d["files"].as_array().unwrap().is_empty());
     hub.close().await;
-    let hub2 = Hub::new(Settings { opencode: Launch::Spawn { command: vec![opencode().unwrap()], env: isolated_env(root.path()) }, summaries: false, ..Default::default() });
+    let hub2 = Hub::new(Settings { opencode: Launch::Spawn { command: vec![opencode().unwrap()], env: isolated_env(root.path()) }, summaries: false, claude: ClaudeSettings { enabled: false, ..Default::default() }, ..Default::default() });
     hub2.open(&ws).await.unwrap();
     let snap = hub2.call("app.snapshot", json!({})).await.unwrap();
     assert_eq!(snap["workspace"]["agents"].as_array().unwrap().len(), 2);

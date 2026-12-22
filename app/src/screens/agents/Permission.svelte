@@ -36,7 +36,7 @@
   </div>
   <div class="actions">
     <Button size="sm" variant="ghost" kbd="N" disabled={busy} onclick={() => reply('reject')}>Deny</Button>
-    {#if !risky}<Button size="sm" disabled={busy} onclick={() => reply('always')}>Always allow</Button>{/if}
+    {#if !risky && permission.always !== false}<Button size="sm" disabled={busy} onclick={() => reply('always')}>Always allow</Button>{/if}
     <Button size="sm" variant="primary" kbd="Y" disabled={busy} onclick={() => reply('once')}>Allow once</Button>
   </div>
 </div>

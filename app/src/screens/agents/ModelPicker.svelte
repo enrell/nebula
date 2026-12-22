@@ -2,16 +2,28 @@
   import { fly } from 'svelte/transition';
   import { app } from '../../lib/app.svelte';
   import type { Agent, Model } from '../../lib/types';
+  import { engineName, modelGroups } from '../../lib/engine';
+  import { tokens } from '../../lib/format';
   import Icon from '../../components/Icon.svelte';
 
   // with an agent: the model it uses; without one: the model new agents start with (nebula's default)
   let { agent, bare = false }: { agent?: Agent; bare?: boolean } = $props();
   let open = $state(false);
   let q = $state('');
-  const models = $derived(
-    [...(app.ws?.models ?? [])]
-      .filter((m) => !q || `${m.name} ${m.providerID}/${m.id}`.toLowerCase().includes(q.toLowerCase()))
-      .sort((a, b) => Number(!!b.free) - Number(!!a.free) || a.name.localeCompare(b.name)),
+  const claude = $derived(app.snap?.claude ?? null);
+  // an agent stays on the engine its conversation is in, so it chooses among that engine's models
+  const groups = $derived.by(() => {
+    const all = (app.ws?.models ?? []).filter((m) => !q || `${m.name} ${m.providerID}/${m.id}`.toLowerCase().includes(q.toLowerCase()));
+    const found = modelGroups(all);
+    if (agent) return [found.find((g) => g.id === agent.engine) ?? { id: agent.engine, name: engineName(agent.engine), models: [] }];
+    // Claude Code without models says why
+    return !q && claudeNote && !found.some((g) => g.id === 'claude') ? [{ id: 'claude' as const, name: 'Claude', models: [] }, ...found] : found;
+  });
+  const claudeNote = $derived(
+    claude?.status === 'starting' ? 'Asking Claude Code for its models…'
+    : claude?.status === 'signed-out' ? 'Signed out: run “claude auth login” in a terminal'
+    : claude?.status === 'failed' ? `Not available: ${claude.error ?? 'it did not start'}`
+    : '',
   );
   const chosen = $derived.by(() => {
     const [providerID, ...rest] = (app.settings?.defaultModel ?? '').split('/');
@@ -43,14 +55,19 @@
       <!-- svelte-ignore a11y_autofocus -->
       <input placeholder="Search models" bind:value={q} autofocus aria-label="Search models" onkeydown={(e) => e.key === 'Escape' && (open = false)} />
       <ul class="scroll">
-        {#each models as m (m.providerID + '/' + m.id)}
-          <li>
-            <button class:on={current?.id === m.id && current?.providerID === m.providerID} onclick={() => pick(m)}>
-              <span class="ellipsis">{m.name}</span>
-              {#if m.free}<span class="free">free</span>{/if}
-              <span class="prov faint mono">{m.providerID}</span>
-            </button>
-          </li>
+        {#each groups as g (g.id)}
+          {#if !agent}<li class="group faint">{g.name}{#if g.id === 'claude' && claude?.plan}<span class="plan">{claude.plan}</span>{/if}</li>{/if}
+          {#each g.models as m (m.providerID + '/' + m.id)}
+            <li>
+              <button class:on={current?.id === m.id && current?.providerID === m.providerID} class:older={m.older} onclick={() => pick(m)} title={m.description ?? ''}>
+                <span class="ellipsis">{m.name}</span>
+                {#if m.free}<span class="free">free</span>{/if}
+                <span class="prov faint mono">{m.context ? tokens(m.context) : ''}{m.providerID === 'claude' ? '' : `${m.context ? ' · ' : ''}${m.providerID}`}</span>
+              </button>
+            </li>
+          {:else}
+            {#if g.id === 'claude' && claudeNote}<li class="faint none">{claudeNote}</li>{:else}<li class="faint none">No model matches</li>{/if}
+          {/each}
         {:else}
           <li class="faint none">No model matches</li>
         {/each}
@@ -140,6 +157,21 @@
   }
   li button.on {
     background: var(--accent-bg);
+  }
+  .group {
+    display: flex;
+    justify-content: space-between;
+    padding: 8px 9px 4px;
+    font-size: var(--text-xs);
+  }
+  .plan {
+    text-transform: capitalize;
+  }
+  li button.older {
+    color: var(--text-2);
+  }
+  .prov {
+    white-space: nowrap;
   }
   .free {
     font-size: 10px;

@@ -240,6 +240,10 @@ impl Client {
         self.send(self.req(reqwest::Method::PATCH, path).json(body), path).await
     }
 
+    pub async fn delete(&self, path: &str) -> Result<Value> {
+        self.send(self.req(reqwest::Method::DELETE, path), path).await
+    }
+
     pub async fn info(&self) -> Result<Info> {
         let v = self.send(self.req(reqwest::Method::GET, "/api/info").timeout(Duration::from_secs(3)), "/api/info").await?;
         Ok(serde_json::from_value(v)?)
@@ -424,16 +428,44 @@ impl Client {
         Ok(v.as_array().cloned().unwrap_or_default())
     }
 
+    /// Answers a form (a question with options), field by field; None closes it unanswered
+    pub async fn answer_form(&self, id: &str, form: &str, answer: Option<&Value>) -> Result<()> {
+        match answer {
+            Some(a) => self.post(&format!("/api/session/{id}/form/{form}/reply"), &json!({ "answer": a })).await?,
+            None => self.delete(&format!("/api/session/{id}/form/{form}")).await?,
+        };
+        Ok(())
+    }
+
     /// How full the session's context is, in the shape the UI shows for both engines
     pub async fn context(&self, id: &str) -> Result<Value> {
         let v = Self::data(self.get(&format!("/api/experimental/session/{id}/context/usage")).await?);
         let total = v.get("estimatedTotal").and_then(Value::as_f64).unwrap_or(0.0);
         let max = v.pointer("/window/limit").and_then(Value::as_f64).filter(|m| *m > 0.0);
-        let buckets = v.get("buckets").and_then(Value::as_array).cloned().unwrap_or_default();
-        let part = |b: &Value, keys: &[&str]| keys.iter().find_map(|k| b.get(*k)).cloned().unwrap_or(Value::Null);
+        let name = |id: &str| match id {
+            "baseline" => "System",
+            "agents_global" | "agents_local" => "AGENTS.md",
+            "mcp" | "cm_catalog" => "Tools",
+            "codemode" => "Code mode",
+            "chat" => "Messages",
+            "agents" => "Subagents",
+            "files" => "Files read",
+            "shell" => "Commands",
+            other => return other[..1].to_uppercase() + &other[1..],
+        }
+        .to_string();
+        let mut parts: Vec<(String, u64)> = vec![];
+        for b in v.get("buckets").and_then(Value::as_array).into_iter().flatten() {
+            let (Some(id), Some(n)) = (b.get("id").and_then(Value::as_str).filter(|i| i.is_ascii() && !i.is_empty()), b.get("tokens").and_then(Value::as_u64).filter(|n| *n > 0)) else { continue };
+            let label = name(id);
+            match parts.iter_mut().find(|(l, _)| *l == label) {
+                Some(p) => p.1 += n,
+                None => parts.push((label, n)),
+            }
+        }
         Ok(json!({
             "total": total, "max": max, "percentage": max.map(|m| total * 100.0 / m),
-            "categories": buckets.iter().map(|b| json!({"name": part(b, &["label", "name", "kind", "type", "id"]), "tokens": part(b, &["tokens", "estimatedTokens", "estimated", "total"]), "kind": "used"})).collect::<Vec<_>>(),
+            "categories": parts.iter().map(|(l, n)| json!({"name": l, "tokens": n, "kind": "used"})).collect::<Vec<_>>(),
         }))
     }
 

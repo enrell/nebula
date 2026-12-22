@@ -33,6 +33,7 @@ interface Session {
   instructions: Record<string, string>;
   running: boolean;
   interrupted: boolean;
+  form?: { id: string; resolve: (v: unknown) => void } | null;
   permission: { id: string; resolve: (d: string) => void } | null;
   diff: Json[];
   turns: number;
@@ -319,6 +320,17 @@ async function run(s: Session, text: string) {
     emit('permission.replied', { sessionID: sid, requestID: req, reply: decision });
   }
 
+  // a question with options, when the message asks for one
+  if (/ask me first/i.test(text)) {
+    const form = id('frm');
+    const answer = await new Promise<unknown>((resolve) => {
+      s.form = { id: form, resolve };
+      emit('form.created', { form: { id: form, sessionID: sid, title: 'Before I start', fields: [{ key: 'device', type: 'string', title: 'Which device should it use?', options: [{ value: 'emulator', label: 'The emulator', description: 'API 36, rooted' }, { value: 'phone', label: 'The phone' }], custom: true }] } });
+    });
+    s.form = null;
+    emit(answer ? 'form.replied' : 'form.cancelled', { sessionID: sid, id: form, answer });
+  }
+
   // a playbook the examiner started: the agent marks its steps as it goes
   if (/^Start the playbook/.test(text) && s.instructions['nebula-playbook']) {
     await mcp(sid, 'nebula_playbook_step', { step: 1, state: 'now' });
@@ -556,6 +568,19 @@ Bun.serve({
       s.messages.push({ id: mid, type: 'skill', time: { created: now() }, skill: sk.id, name: sk.name, text: '' });
       emit('session.skill.activated', { sessionID: s.id, id: sk.id, name: sk.name, text: '' });
       return json({ data: true });
+    }
+    if ((m = p.match(/^\/api\/session\/([^/]+)\/form\/([^/]+)(\/reply)?$/))) {
+      const s = sessions.get(m[1]);
+      if (!s?.form || s.form.id !== m[2]) return json({ _tag: 'NotFound', message: 'no such form' }, 404);
+      s.form.resolve(req.method === 'DELETE' ? null : body.answer);
+      return json({ data: true });
+    }
+    if ((m = p.match(/^\/api\/experimental\/session\/([^/]+)\/context\/usage$/))) {
+      return json({ data: { sessionID: m[1], throughSeq: 1, compacted: false, compactionCount: 0, estimatedTotal: 48200, window: { measured: 48200, limit: 200000, lastOutput: 900, lastReasoning: 0 }, buckets: [{ id: 'baseline', tokens: 9800, count: 1, items: [] }, { id: 'mcp', tokens: 6400, count: 9, items: [] }, { id: 'files', tokens: 14100, count: 6, items: [] }, { id: 'chat', tokens: 17900, count: 12, items: [] }], steps: [] } });
+    }
+    if ((m = p.match(/^\/api\/session\/([^/]+)\/compact$/))) {
+      emit('session.compaction.ended', { sessionID: m[1] });
+      return json({ data: { id: id('msg'), sessionID: m[1], type: 'compaction' } });
     }
     if ((m = p.match(/^\/api\/session\/([^/]+)\/permission\/([^/]+)\/reply$/))) {
       const s = sessions.get(m[1]);

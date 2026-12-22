@@ -5,6 +5,7 @@
 //! Prints one JSON line per measurement, prefixed with "bench ".
 
 use nebula_core::opencode::Launch;
+use nebula_core::claude::ClaudeSettings;
 use nebula_core::state::Settings;
 use nebula_core::{web, Hub};
 use serde_json::{json, Value};
@@ -62,7 +63,7 @@ async fn a_real_model() {
     std::env::set_var("NEBULA_CONFIG_DIR", root.path().join("nebula"));
     let ws = root.path().join("case");
     std::fs::create_dir_all(&ws).unwrap();
-    let hub = Hub::new(Settings { opencode: Launch::Spawn { command: vec![oc], env: home_env(root.path()) }, summaries: true, ..Default::default() });
+    let hub = Hub::new(Settings { opencode: Launch::Spawn { command: vec![oc], env: home_env(root.path()) }, summaries: true, claude: ClaudeSettings { enabled: false, ..Default::default() }, ..Default::default() });
     web::serve(hub.clone(), 0, false, None).await.unwrap();
     let t0 = Instant::now();
     hub.open(&ws).await.expect("opencode starts");

@@ -6,11 +6,17 @@
   import Icon from '../../components/Icon.svelte';
   import ModelPicker from './ModelPicker.svelte';
   import EffortPicker from './EffortPicker.svelte';
+  import ModePicker from './ModePicker.svelte';
+  import ContextMeter from './ContextMeter.svelte';
 
   let { agent }: { agent: Agent } = $props();
   // the Session around this composer is keyed by the agent: this runs once per agent
   // svelte-ignore state_referenced_locally
   app.ensureComposer(agent.session);
+  // the engine's own commands: Claude Code's come once it was asked what it offers here
+  $effect(() => {
+    if (!app.commandsOf(agent).length && (agent.engine !== 'claude' || app.snap?.claude.status === 'ready')) void app.loadCommands(agent);
+  });
   const c = $derived(app.composer(agent.session));
   const others = $derived(app.agents.filter((a) => a.session !== agent.session));
   const working = $derived(agent.activity.state === 'working');
@@ -56,7 +62,7 @@
     area?.focus();
   }
 
-  // the menus the text opens: / at the start for opencode's commands, @ for the workspace's files and the other agents
+  // the menus the text opens: / at the start for its engine's commands, @ for the workspace's files and the other agents
   type Option = { kind: 'command'; name: string; description?: string } | { kind: 'file'; path: string } | { kind: 'agent'; session: string; letter: string; name: string; color: number };
   let sug = $state<{ kind: 'command' | 'mention'; start: number; query: string } | null>(null);
   let options = $state<Option[]>([]);
@@ -69,7 +75,7 @@
     const before = c.text.slice(0, area.selectionStart);
     const cmd = before.match(/^\/(\S*)$/);
     const at = before.match(/(?:^|\s)@([^\s@]*)$/);
-    if (cmd && app.commands.length) sug = { kind: 'command', start: 0, query: cmd[1] };
+    if (cmd && app.commandsOf(agent).length) sug = { kind: 'command', start: 0, query: cmd[1] };
     else if (at) sug = { kind: 'mention', start: before.length - at[1].length - 1, query: at[1] };
     else sug = null;
     refresh();
@@ -82,7 +88,7 @@
     const q = sug.query.toLowerCase();
     optIndex = 0;
     if (sug.kind === 'command') {
-      options = app.commands.filter((x) => x.name.toLowerCase().includes(q)).slice(0, 12).map((x) => ({ kind: 'command' as const, ...x }));
+      options = app.commandsOf(agent).filter((x) => x.name.toLowerCase().includes(q)).sort((a, b) => Number(b.name.toLowerCase().startsWith(q)) - Number(a.name.toLowerCase().startsWith(q))).slice(0, 12).map((x) => ({ kind: 'command' as const, ...x }));
       return;
     }
     const agents: Option[] = others
@@ -267,6 +273,8 @@
       </div>
       <span class="to" class:flash title="This message goes to {agent.letter} · {agent.name}. Enter sends, Shift+Enter adds a line"><span class="dot-c" aria-hidden="true"></span><span class="ellipsis">{agent.name}</span></span>
       <span class="grow"></span>
+      <ContextMeter {agent} />
+      <ModePicker {agent} />
       <ModelPicker {agent} bare />
       <EffortPicker {agent} />
       {#if working && !c.text.trim() && !c.files.length}

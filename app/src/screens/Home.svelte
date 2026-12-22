@@ -6,6 +6,7 @@
   import { app } from '../lib/app.svelte';
   import { inTauri } from '../lib/api';
   import ModelPicker from './agents/ModelPicker.svelte';
+  import { engineName } from '../lib/engine';
   import { ago } from '../lib/format';
   import type { SessionRow } from '../lib/types';
   import Icon from '../components/Icon.svelte';
@@ -54,7 +55,7 @@
   // Appearance > Home background: an image of the examiner's own, kept in this window's storage
   const homeImage = $derived(app.look.home === 'image' ? storedImage() : null);
 
-  // the folder's opencode sessions that are not agents here: one click carries on with it
+  // the folder's sessions that are not agents here: one click carries on with it
   let resumable = $state<SessionRow[]>([]);
   $effect(() => {
     const dir = app.ws?.dir;
@@ -148,10 +149,11 @@
           <button class="rrow" onclick={() => app.resume(r.id)} title="Carry on with it as an agent">
             <Icon name="refresh" size={12} />
             <span class="ellipsis">{r.title || 'Untitled session'}</span>
+            <span class="faint eng">{engineName(r.engine)}</span>
             <span class="faint when">{r.updated ? ago(r.updated) : ''}</span>
           </button>
         {:else}
-          <p class="faint none">No other opencode session in this folder.</p>
+          <p class="faint none">No other session in this folder.</p>
         {/each}
       </section>
     {/if}
@@ -317,6 +319,9 @@
   }
   .rrow .ellipsis {
     flex: 1;
+  }
+  .eng {
+    font-size: var(--text-xs);
   }
   .when {
     font-size: var(--text-xs);

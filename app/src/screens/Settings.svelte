@@ -8,7 +8,9 @@
   import { ago } from '../lib/format';
   import { copy } from '../lib/export';
   import { inTauri } from '../lib/api';
-  import type { SessionRow, Settings } from '../lib/types';
+  import type { SessionRow, Settings, ClaudeSettings } from '../lib/types';
+  import { engineName, modelGroups } from '../lib/engine';
+  import { MODES } from './agents/ModePicker.svelte';
   import type { Look } from '../lib/look';
   import { setHomeImage } from '../lib/homeImage';
   import Icon from '../components/Icon.svelte';
@@ -17,7 +19,7 @@
   type Section = 'general' | 'appearance' | 'defaults' | 'connectors' | 'machines' | 'history' | 'playbooks' | 'skills' | 'keyboard' | 'about';
   const SECTIONS: { group: string; items: { id: Section; label: string; icon: string; words: string }[] }[] = [
     { group: 'Personal', items: [
-      { id: 'general', label: 'General', icon: 'settings', words: 'opencode server command attach summaries' },
+      { id: 'general', label: 'General', icon: 'settings', words: 'opencode claude server command attach summaries permission' },
       { id: 'appearance', label: 'Appearance', icon: 'eye', words: 'theme dark light system color accent font size contrast density tool calls diff motion background zoom' },
       { id: 'defaults', label: 'Defaults', icon: 'sparkle', words: 'model effort reasoning variant new agent' },
       { id: 'history', label: 'Session history', icon: 'archive', words: 'sessions opencode archived agents restore resume' },
@@ -63,6 +65,10 @@
     app.toast('ok', app.ws ? 'Saved: it applies the next time a workspace opens' : 'Saved');
   }
 
+  // Claude Code: what it runs, how many at once, and what a new agent may do
+  const claude = $derived(app.snap?.claude ?? null);
+  const saveClaude = (patch: Partial<ClaudeSettings>) => save({ claude: { ...$state.snapshot(s!.claude), ...patch } });
+
   // Connectors
   type Status = { installed: boolean; ok: boolean; detail: string };
   let connectors = $state<Record<string, Status> | null>(null);
@@ -77,6 +83,7 @@
   });
   const CONNECTORS = [
     { id: 'opencode', name: 'opencode', icon: 'sparkle', what: 'Runs the agents. Found on PATH or where its installers put it.', how: 'curl -fsSL https://opencode.ai/install | bash', cat: 'Agents' },
+    { id: 'claude', name: 'Claude Code', icon: 'sparkle', what: 'Runs the Claude agents, with the sign-in you made in a terminal.', how: 'claude auth login', cat: 'Agents' },
     { id: 'gh', name: 'GitHub', icon: 'github', what: 'Pull requests, reviews and repositories, through the gh command.', how: 'gh auth login', cat: 'Source control' },
     { id: 'glab', name: 'GitLab', icon: 'gitlab', what: 'Merge requests and projects, through the glab command.', how: 'glab auth login', cat: 'Source control' },
     { id: 'ssh', name: 'OpenSSH', icon: 'terminal', what: 'Workspaces on other machines, with your keys.', how: 'ssh-keygen -t ed25519', cat: 'Machines' },
@@ -161,7 +168,7 @@
   async function archiveRow(r: SessionRow, archived: boolean) {
     histMenu = null;
     if ((await app.run('sessions.archive', { session: r.id, archived })) === null) return;
-    app.toast('ok', archived ? `Archived in opencode: ${r.title || 'the session'}` : `Back in opencode's lists: ${r.title || 'the session'}`);
+    app.toast('ok', archived ? `Archived: ${r.title || 'the session'}` : `Unarchived: ${r.title || 'the session'}`);
     void loadHistory();
   }
 
@@ -186,7 +193,7 @@
     ['Ctrl + / Ctrl −', 'Zoom in, zoom out'],
     ['Ctrl 0', 'Zoom back to 100%'],
     ['@ in a message', 'A file of the workspace, or another agent'],
-    ['/ in a message', "One of opencode's commands, at the start of it"],
+    ['/ in a message', "One of its engine's commands, at the start of it"],
   ];
 </script>
 
@@ -210,7 +217,7 @@
     <div class="page">
       {#if section === 'general'}
         <h1>General</h1>
-        <p class="lead">How nebula reaches opencode, and what it asks of each agent's model.</p>
+        <p class="lead">The two engines agents run on, and what nebula asks of each agent's model.</p>
         <h2>opencode</h2>
         <div class="seg" role="radiogroup" aria-label="How nebula reaches opencode">
           <button role="radio" aria-checked={mode === 'spawn'} class:on={mode === 'spawn'} onclick={() => (mode = 'spawn')}>Start it in each workspace</button>
@@ -228,10 +235,47 @@
         {/if}
         <div class="actions"><Button variant="quiet" onclick={saveOpencode}>Save</Button></div>
 
+        <h2>Claude</h2>
+        <p class="note faint">The Claude Code installed on {app.remote ?? 'this machine'}, unmodified, with your own sign-in, settings, skills and hooks. nebula never sees the sign-in.</p>
+        <div class="rows">
+          <div class="row">
+            <div class="rl">
+              <div class="rn">Claude agents</div>
+              <div class="rd">
+                {#if claude?.status === 'ready'}Ready{claude.plan ? `, on ${claude.plan}` : ''}.
+                {:else if claude?.status === 'starting'}Starting…
+                {:else if claude?.status === 'signed-out'}Signed out. Run <span class="mono">claude auth login</span> in a terminal{app.remote ? ` on ${app.remote}` : ''}, then check again.
+                {:else if claude?.status === 'failed'}{claude.error || 'It did not start.'}
+                {:else}Off.{/if}
+              </div>
+            </div>
+            {#if s?.claude.enabled}<button class="mini" onclick={() => app.run('claude.refresh')} aria-label="Check Claude again" title="Check again"><Icon name="refresh" size={12} /></button>{/if}
+            <button class="switch" role="switch" aria-checked={!!s?.claude.enabled} aria-label="Claude agents" onclick={() => saveClaude({ enabled: !s?.claude.enabled })}><span></span></button>
+          </div>
+          {#if s?.claude.enabled}
+            <div class="row">
+              <div class="rl"><div class="rn">Command</div><div class="rd">Found on PATH and where its installers put it, or a full path.</div></div>
+              <input class="mono" aria-label="Claude command" value={s.claude.command} onchange={(e) => saveClaude({ command: e.currentTarget.value.trim() || 'claude' })} spellcheck="false" autocomplete="off" />
+            </div>
+            <div class="row">
+              <div class="rl"><div class="rn">At the same time</div><div class="rd">How many Claude agents work at once. The others wait their turn, which spares your plan's limits.</div></div>
+              <select aria-label="Claude agents at the same time" value={String(s.claude.agents)} onchange={(e) => saveClaude({ agents: Number(e.currentTarget.value) })}>
+                {#each [1, 2, 3, 4, 6, 8] as n (n)}<option value={String(n)}>{n}</option>{/each}
+              </select>
+            </div>
+            <div class="row">
+              <div class="rl"><div class="rn">New agents may</div><div class="rd">{MODES.find((m) => m.id === s?.claude.mode)?.what}. Each agent can change its own.</div></div>
+              <select aria-label="What new Claude agents may do" value={s.claude.mode} onchange={(e) => saveClaude({ mode: e.currentTarget.value as ClaudeSettings['mode'] })}>
+                {#each MODES as m (m.id)}<option value={m.id}>{m.label}</option>{/each}
+              </select>
+            </div>
+          {/if}
+        </div>
+
         <h2>Agents</h2>
         <div class="table">
           <div class="tr">
-            <div class="tc grow"><div class="tname">Summaries</div><div class="faint small">After an agent works, its model writes the lines the sidebar shows (a short extra request, at most once a minute).</div></div>
+            <div class="tc grow"><div class="tname">Summaries</div><div class="faint small">After an opencode agent works, its model writes the lines the sidebar shows (a short extra request, at most once a minute). A Claude agent's line is its own last answer, with no extra request.</div></div>
             <button class="switch" role="switch" aria-checked={!!s?.summaries} aria-label="Summaries" onclick={() => save({ summaries: !s?.summaries })}><span></span></button>
           </div>
         </div>
@@ -378,10 +422,12 @@
         <p class="lead">What a new agent starts with. Each agent can change its own from its composer.</p>
         <div class="rows">
           <div class="row">
-            <div class="rl"><div class="rn">Default model</div><div class="rd">{app.ws ? "Among opencode's models." : "Open a workspace to choose among opencode's models."}</div></div>
+            <div class="rl"><div class="rn">Default model</div><div class="rd">{app.ws ? 'Its provider also says which engine the agent runs on: Claude, or opencode for the rest.' : 'Open a workspace to choose among the models.'}</div></div>
             <select id="s-model" aria-label="Default model" value={s?.defaultModel ?? ''} onchange={(e) => save({ defaultModel: e.currentTarget.value, defaultVariant: '' })} disabled={!app.ws}>
               <option value="">opencode's default{app.ws?.defaultModel?.name ? ` (${app.ws.defaultModel.name})` : ''}</option>
-              {#each app.ws?.models ?? [] as m (m.providerID + '/' + m.id)}<option value="{m.providerID}/{m.id}">{m.name}{m.free ? ' · free' : ''} — {m.providerID}</option>{/each}
+              {#each modelGroups(app.ws?.models ?? []) as g (g.id)}
+                <optgroup label={g.name}>{#each g.models as m (m.providerID + '/' + m.id)}<option value="{m.providerID}/{m.id}">{m.name}{m.free ? ' · free' : ''}{g.id === 'claude' ? '' : ` — ${m.providerID}`}</option>{/each}</optgroup>
+              {/each}
             </select>
           </div>
           <div class="row">
@@ -436,7 +482,7 @@
         {/if}
       {:else if section === 'history'}
         <h1>Session history</h1>
-        <p class="lead">opencode's sessions, the ones started in its own window or terminal too. Resume one as an agent, or archive it in opencode.</p>
+        <p class="lead">The sessions of opencode and Claude Code, the ones started in a terminal too. Resume one as an agent, or archive it.</p>
         {#if !app.ws}
           <p class="faint">Open a workspace: its opencode lists the sessions.</p>
         {:else}
@@ -460,17 +506,17 @@
                 <div class="tr">
                   <span class="grow">
                     <span class="tname ellipsis">{r.title || 'Untitled session'}</span>
-                    <span class="faint small ellipsis block2">{r.here ? app.ws.name : folderName(r.directory)}{#if !r.here} · <span class="mono">{r.directory}</span>{/if}</span>
+                    <span class="faint small ellipsis block2">{engineName(r.engine)} · {r.here ? app.ws.name : folderName(r.directory)}{#if !r.here} · <span class="mono">{r.directory}</span>{/if}</span>
                   </span>
                   <span class="w-cat faint small">{r.updated ? ago(r.updated) : ''}</span>
                   <span class="w-act hmore">
                     {#if r.agent && !r.archived}<button class="mini" onclick={() => ((app.settingsPage = false), app.select(r.id))}>Open</button>
-                    {:else if histTab === 'active'}<button class="mini" onclick={() => resumeRow(r)}>{r.archived ? 'Restore' : r.here ? 'Resume' : 'Move here'}</button>{/if}
+                    {:else if histTab === 'active'}<button class="mini" onclick={() => resumeRow(r, r.engine === 'claude' && !r.here ? r.directory : undefined)}>{r.archived ? 'Restore' : r.here || r.engine === 'claude' ? 'Resume' : 'Move here'}</button>{/if}
                     <button class="mini icon" aria-label="More for {r.title}" aria-expanded={histMenu === r.id} onclick={() => (histMenu = histMenu === r.id ? null : r.id)}><Icon name="more" size={13} /></button>
                     {#if histMenu === r.id}
                       <div class="hmenu" role="menu">
                         {#if !r.here && r.directory}<button role="menuitem" onclick={() => resumeRow(r, r.directory)}><Icon name="folder" size={13} /> Resume in {folderName(r.directory)}</button>{/if}
-                        <button role="menuitem" onclick={() => archiveRow(r, histTab === 'active')}><Icon name="archive" size={13} /> {histTab === 'active' ? 'Archive in opencode' : 'Unarchive'}</button>
+                        <button role="menuitem" onclick={() => archiveRow(r, histTab === 'active')}><Icon name="archive" size={13} /> {histTab === 'active' ? 'Archive' : 'Unarchive'}</button>
                         <button role="menuitem" onclick={async () => ((histMenu = null), app.toast((await copy(r.id)) ? 'ok' : 'error', 'Session ID copied'))}><Icon name="copy" size={13} /> Copy session ID</button>
                       </div>
                     {/if}
@@ -514,7 +560,7 @@
         </div>
       {:else}
         <h1>About</h1>
-        <p class="lead">nebula {app.snap?.version}: a workspace for investigations run by opencode agents.</p>
+        <p class="lead">nebula {app.snap?.version}: a workspace for agents running on opencode and Claude Code. It is not made or endorsed by Anthropic.</p>
         <div class="table">
           <div class="tr"><span class="grow">Core</span><span class="mono small">{app.snap?.version}</span></div>
           <div class="tr"><span class="grow">opencode</span><span class="mono small">{app.ws?.server.version ?? '—'}</span></div>
@@ -529,6 +575,11 @@
 <svelte:window onkeydown={(e) => e.key === 'Escape' && !(e.target as HTMLElement).closest('input, textarea, select') && (app.settingsPage = false)} />
 
 <style>
+  .note {
+    margin: -4px 0 10px;
+    font-size: var(--text-sm);
+    line-height: 1.5;
+  }
   .settings {
     position: fixed;
     inset: 0;

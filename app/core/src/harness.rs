@@ -581,6 +581,12 @@ impl Hub {
                     d @ ("once" | "always" | "reject") => d.to_string(),
                     other => bail!("unknown decision {other:?}"),
                 };
+                // a question with options (a form of opencode's)
+                if s("request").starts_with("frm_") {
+                    let answers = p.get("answers").filter(|_| decision != "reject");
+                    self.client()?.answer_form(&session, &s("request"), answers).await?;
+                    return Ok(json!(true));
+                }
                 self.client()?.reply_permission(&session, &s("request"), &decision).await?;
                 Ok(json!(true))
             }

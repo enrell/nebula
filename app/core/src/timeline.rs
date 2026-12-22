@@ -546,9 +546,13 @@ impl Activity {
                 set(self, "error");
                 self.error = d.pointer("/error/message").and_then(Value::as_str).or_else(|| d.get("error").and_then(Value::as_str)).map(str::to_string);
             }
-            "permission.asked" | "form.created" => {
+            "permission.asked" => {
                 set(self, "waiting");
                 self.permission = Some(d);
+            }
+            "form.created" => {
+                set(self, "waiting");
+                self.permission = Some(form_questions(d.get("form").unwrap_or(&d)));
             }
             "permission.replied" | "form.replied" | "form.cancelled" => {
                 self.permission = None;
@@ -578,9 +582,27 @@ impl Activity {
     }
 }
 
+/// A form of opencode's in the shape Claude Code's questions have, so the window shows both the same way. `key` says
+/// which field an answer is for; one with a `url` is answered elsewhere.
+fn form_questions(form: &Value) -> Value {
+    let fields = form.get("fields").and_then(Value::as_array).cloned().unwrap_or_default();
+    let questions: Vec<Value> = fields
+        .iter()
+        .filter(|f| f.get("hidden").and_then(Value::as_bool) != Some(true))
+        .map(|f| {
+            let ty = s(f, "type");
+            let title = Some(s(f, "title")).filter(|t| !t.is_empty()).unwrap_or_else(|| s(f, "key"));
+            let options = if ty == "boolean" { json!([{"label": "Yes", "value": true}, {"label": "No", "value": false}]) } else { f.get("options").cloned().unwrap_or(json!([])) };
+            let free = options.as_array().is_none_or(|o| o.is_empty()) || f.get("custom").and_then(Value::as_bool).unwrap_or(false);
+            json!({"key": s(f, "key"), "type": ty, "question": title, "header": "", "description": f.get("description"), "options": options, "multiSelect": ty == "multiselect", "custom": free, "url": f.get("url")})
+        })
+        .collect();
+    json!({"id": form.get("id"), "sessionID": form.get("sessionID"), "action": "question", "message": form.get("title"), "form": true, "questions": questions})
+}
+
 /// The session an event belongs to, if any
 pub fn session_of(ev: &Value) -> Option<String> {
-    ev.pointer("/data/sessionID").and_then(Value::as_str).map(str::to_string)
+    ev.pointer("/data/sessionID").or_else(|| ev.pointer("/data/form/sessionID")).and_then(Value::as_str).map(str::to_string)
 }
 
 #[cfg(test)]
@@ -605,6 +627,21 @@ mod tests {
         assert_eq!(t.items.len(), 1);
         assert_eq!(t.items[0].text, "Hello.");
         assert!(!t.items[0].streaming);
+    }
+
+    #[test]
+    fn a_form_becomes_questions() {
+        let e = ev("form.created", json!({"form": {"id": "frm_1", "sessionID": "s", "title": "Before I start", "fields": [
+            {"key": "db", "type": "string", "title": "Which database?", "options": [{"value": "pg", "label": "Postgres"}]},
+            {"key": "ok", "type": "boolean"}, {"key": "x", "type": "string", "hidden": true}
+        ]}}));
+        assert_eq!(session_of(&e).as_deref(), Some("s"));
+        let mut a = Activity::idle();
+        assert!(a.apply(&e));
+        assert_eq!(a.state, "waiting");
+        let q = a.permission.unwrap()["questions"].clone();
+        assert_eq!(q.as_array().unwrap().len(), 2);
+        assert_eq!((q[0]["custom"].clone(), q[1]["options"][1]["value"].clone()), (json!(false), json!(false)));
     }
 
     #[test]

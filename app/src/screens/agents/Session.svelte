@@ -13,6 +13,9 @@
   import { copy, timelineMarkdown } from '../../lib/export';
   import Permission from './Permission.svelte';
   import Composer from './Composer.svelte';
+  import QuestionCard from './QuestionCard.svelte';
+  import PlanCard from './PlanCard.svelte';
+  import { isSubagent, toolLabel } from '../../lib/engine';
   import BackgroundJobs from './BackgroundJobs.svelte';
 
   let { agent }: { agent: Agent } = $props();
@@ -24,7 +27,7 @@
   const shown = $derived(showAll || items.length <= SHOW ? items : items.slice(-SHOW));
 
   // what the conversation shows, item by item, or (Appearance > Tool calls: compact) with runs of tool calls folded
-  const FOLDABLE = (it: (typeof items)[number]) => (it.kind === 'tool' && it.name !== 'subagent' && it.name !== 'task') || it.kind === 'shell';
+  const FOLDABLE = (it: (typeof items)[number]) => (it.kind === 'tool' && !isSubagent(it.name)) || it.kind === 'shell';
   const blocks = $derived.by(() => {
     const compact = app.look.density === 'compact';
     const out: { key: string; items: typeof items; running: boolean; failed: number }[] = [];
@@ -41,7 +44,7 @@
   });
   let unfolded = $state<Record<string, boolean>>({});
   function toolNames(list: typeof items) {
-    const names = [...new Set(list.map((x) => (x.kind === 'shell' ? 'shell' : (x.name ?? 'tool').replace(/^nebula_/, '').replace(/_/g, ' '))))];
+    const names = [...new Set(list.map((x) => (x.kind === 'shell' ? 'shell' : toolLabel(x.name ?? 'tool'))))];
     return names.slice(0, 5).join(', ') + (names.length > 5 ? '…' : '');
   }
 
@@ -130,7 +133,7 @@
           <button role="menuitem" onclick={() => ((menu = false), app.run('agent.summarize', { session: agent.session }))}><Icon name="refresh" size={14} /> Summarize now</button>
           <button role="menuitem" onclick={() => ((menu = false), (name = agent.name), (editingName = true))}><Icon name="pencil" size={14} /> Rename</button>
           <button role="menuitem" onclick={() => ((menu = false), app.loadTimeline(agent.session, true))}><Icon name="refresh" size={14} /> Reload conversation</button>
-          <button role="menuitem" onclick={() => ((menu = false), (app.moving = agent.session))}><Icon name="folder" size={14} /> Move to another folder…</button>
+          {#if agent.engine !== 'claude'}<button role="menuitem" onclick={() => ((menu = false), (app.moving = agent.session))}><Icon name="folder" size={14} /> Move to another folder…</button>{/if}
           <div class="sep" role="separator"></div>
           <button role="menuitem" onclick={() => copyIt('Session ID', agent.session)}><Icon name="copy" size={14} /> Copy session ID</button>
           <button role="menuitem" onclick={() => copyIt('Working directory', app.ws?.dir ?? '')}><Icon name="folder" size={14} /> Copy working directory</button>
@@ -209,7 +212,12 @@
   {/if}
 
   {#if agent.activity.permission}
-    <Permission {agent} permission={agent.activity.permission} />
+    {@const p = agent.activity.permission}
+    {#key p.id}
+      {#if p.questions?.length}<QuestionCard {agent} permission={p} />
+      {:else if p.plan !== undefined && p.plan !== null}<PlanCard {agent} permission={p} />
+      {:else}<Permission {agent} permission={p} />{/if}
+    {/key}
   {/if}
   {#if agent.activity.state === 'error' && agent.activity.error}
     <div class="error-bar" transition:fly={{ y: 6, duration: 160 }}><Icon name="alert" size={14} /> <span class="selectable">{agent.activity.error}</span></div>

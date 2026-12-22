@@ -28,6 +28,53 @@ export interface Permission {
   action: string;
   resources?: string[];
   message?: string;
+  /** it can be allowed for the rest of the conversation (undefined: opencode, which always can) */
+  always?: boolean;
+  /** a question with options instead of a permission; `form`: opencode's, answered field by field */
+  questions?: Question[];
+  form?: boolean;
+  /** a plan to approve before the agent works on it */
+  plan?: string;
+}
+
+export interface Question {
+  question: string;
+  header?: string;
+  description?: string | null;
+  multiSelect?: boolean;
+  options: { label: string; description?: string; value?: string | boolean }[];
+  /** the field of the form it fills */
+  key?: string;
+  type?: string;
+  /** an answer of one's own is taken too (undefined: yes) */
+  custom?: boolean;
+  /** answered on a page of its own */
+  url?: string | null;
+}
+
+/** how full an agent's context is, and what fills it */
+export interface ContextUse {
+  total: number;
+  max: number | null;
+  percentage: number | null;
+  categories: { name: string; tokens: number; kind: string }[];
+}
+
+/** what a Claude agent may do without asking */
+export type Mode = 'default' | 'acceptEdits' | 'plan' | 'auto';
+
+export interface Limit {
+  utilization?: number;
+  resetsAt?: number;
+  status?: string;
+}
+
+/** the Claude Code of this machine */
+export interface Claude {
+  status: 'off' | 'starting' | 'ready' | 'signed-out' | 'failed';
+  error?: string | null;
+  plan?: string | null;
+  limits?: ({ rateLimitType?: string; unifiedWindows?: Record<string, Limit> } & Limit) | null;
 }
 
 export interface Activity {
@@ -65,6 +112,10 @@ export interface Agent {
   archived: boolean;
   activity: Activity;
   model: ModelRef | null;
+  engine: 'opencode' | 'claude';
+  /** a Claude agent's: what it may do without asking */
+  mode?: Mode;
+  context?: ContextUse | null;
   /** the subagents it launched (opencode's child sessions), at any depth, oldest first */
   subagents: Sub[];
   /** what it (or one of its subagents) left running in the background, oldest first */
@@ -89,6 +140,7 @@ export interface Job {
 /** an opencode session, to resume as an agent (sessions.browse) */
 export interface SessionRow {
   id: string;
+  engine?: string;
   title: string;
   directory: string;
   /** in the open workspace's folder */
@@ -175,7 +227,12 @@ export interface Model {
   providerID: string;
   name: string;
   free?: boolean;
-  context?: number;
+  context?: number | null;
+  /** the most it writes in one answer */
+  output?: number | null;
+  description?: string;
+  /** a previous version, listed after the others */
+  older?: boolean;
   /** it reads images (null: the model does not say) */
   image?: boolean | null;
   /** its efforts (opencode's variants: low, high, max…) */
@@ -210,8 +267,16 @@ export interface Launch {
   password?: string;
 }
 
+export interface ClaudeSettings {
+  enabled: boolean;
+  command: string;
+  agents: number;
+  mode: Mode;
+}
+
 export interface Settings {
   opencode: Launch;
+  claude: ClaudeSettings;
   summaries: boolean;
   recent: string[];
   theme: 'dark' | 'light' | 'system';
@@ -225,6 +290,7 @@ export interface Settings {
 export interface Snapshot {
   settings: Settings;
   workspace: Workspace | null;
+  claude: Claude;
   version: string;
   palette: number;
 }
@@ -248,6 +314,8 @@ export type CoreEvent =
   | { type: 'server'; status: string; error?: string | null }
   | { type: 'workspace'; snapshot: Snapshot }
   | { type: 'lists'; snapshot: Snapshot }
+  | { type: 'context'; session: string; context: ContextUse }
+  | { type: 'claude'; claude: Claude }
   | { type: 'review'; session: string }
   | { type: 'toast'; level: 'info' | 'ok' | 'warn' | 'error'; text: string }
   | { type: 'resync'; missed: number }

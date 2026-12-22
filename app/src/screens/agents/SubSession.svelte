@@ -85,16 +85,34 @@
     </div>
   </div>
 
+  {#if agent.engine === 'claude'}
+    <p class="faint only">Claude Code runs its subagents by itself: write to <button onclick={() => (app.sub = null)}>{agent.name}</button> to steer it.</p>
+  {:else}
   <form class="box" onsubmit={(e) => (e.preventDefault(), send())}>
     <label class="visually-hidden" for="sub-msg">Message to the subagent</label>
     <textarea id="sub-msg" rows="1" bind:value={text} placeholder={running ? 'A follow-up: it gets it while it works' : 'A follow-up: it starts another round'} onkeydown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), send())}></textarea>
     <button class="send" type="submit" aria-label="Send" disabled={!text.trim()}><Icon name="arrow" size={14} /></button>
   </form>
+  {/if}
 </section>
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && (menu ? (menu = false) : !(e.target as HTMLElement).closest('textarea, input') && (app.sub = null))} onclick={(e) => menu && !e.composedPath().some((n) => n instanceof HTMLElement && n.classList.contains('more-wrap')) && (menu = false)} />
 
 <style>
+  .only {
+    max-width: 768px;
+    margin: 0 auto;
+    padding: 10px 24px 16px;
+    font-size: var(--text-sm);
+  }
+  .only button {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--text);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
   .sub {
     display: flex;
     flex-direction: column;

@@ -467,7 +467,7 @@ test('a whole investigation', async ({ page }) => {
   const histRow = page.locator('.htable .tr', { hasText: 'Refresh 401' });
   await expect(histRow).toContainText('Open');
   await histRow.getByRole('button', { name: /^More for/ }).click();
-  await histRow.getByRole('menuitem', { name: 'Archive in opencode' }).click();
+  await histRow.getByRole('menuitem', { name: 'Archive', exact: true }).click();
   await expect(histRow).toHaveCount(0);
   await page.getByRole('tab', { name: 'Archived' }).click();
   await page.locator('.htable .tr', { hasText: 'Refresh 401' }).getByRole('button', { name: /^More for/ }).click();

@@ -357,6 +357,14 @@ class AppState {
       case 'lists':
         this.applySnapshot(ev.snapshot);
         break;
+      case 'context': {
+        const a = ws?.agents.find((x) => x.session === ev.session);
+        if (a) a.context = ev.context;
+        break;
+      }
+      case 'claude':
+        if (this.snap) this.snap.claude = ev.claude;
+        break;
       case 'review':
         void this.loadDiff(ev.session);
         break;
@@ -528,14 +536,30 @@ class AppState {
     this.loading = false;
   }
 
-  /** opencode's commands for the open workspace (the composer's / menu) */
-  commands = $state<Command[]>([]);
+  /** each engine's commands for the open workspace (the composer's / menu) */
+  private commandLists = $state<Record<string, Command[]>>({});
 
-  async loadCommands() {
+  commandsOf(agent: Agent | undefined): Command[] {
+    return this.commandLists[agent?.engine ?? 'opencode'] ?? [];
+  }
+
+  async loadCommands(agent?: Agent) {
+    const engine = agent?.engine ?? 'opencode';
     try {
-      this.commands = await api().call<Command[]>('commands.list');
+      this.commandLists[engine] = await api().call<Command[]>('commands.list', agent ? { session: agent.session } : {});
     } catch {
-      this.commands = [];
+      this.commandLists[engine] = [];
+    }
+  }
+
+  /** asks the engine how full the agent's context is */
+  async loadContext(session: string) {
+    try {
+      const c = await api().call<Agent['context']>('agent.context', { session });
+      const a = this.agentBy(session);
+      if (a && c) a.context = c;
+    } catch {
+      // an opencode without this, or a conversation with nothing in it yet
     }
   }
 
@@ -552,7 +576,7 @@ class AppState {
     if (!text && !c.files.length) return;
     // "/name what follows": one of opencode's commands
     const cmd = text.match(/^\/(\S+)\s*([\s\S]*)$/);
-    const command = cmd && this.commands.some((x) => x.name === cmd[1]) ? cmd[1] : null;
+    const command = cmd && this.commandsOf(this.agentBy(session)).some((x) => x.name === cmd[1]) ? cmd[1] : null;
     const agent = this.agentBy(session);
     const images = c.files.filter((f) => f.mime?.startsWith('image/'));
     const model = agent ? this.modelOf(agent) : null;
