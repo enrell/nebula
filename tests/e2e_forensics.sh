@@ -43,7 +43,8 @@ E1=$(j 'd["id"]' < "$HOME/e1.json")
 [ "$E1" = "E-0001" ] || fail "first evidence id: $E1"
 [ "$(j 'd["sha256"]' < "$HOME/e1.json")" = "$(sha256sum "$HOME/sample.txt" | cut -d' ' -f1)" ] || fail "evidence sha256"
 EFILE=$(fx evidence.get id="$E1" | j 'd["file"]')
-[ -f "$EFILE" ] && [ ! -w "$EFILE" ] || fail "the stored copy should exist and be read-only: $EFILE"
+# its permission bits, not -w: root (CI's container) can write anything
+[ -f "$EFILE" ] && [ -z "$(find "$EFILE" -perm /222)" ] || fail "the stored copy should exist and be read-only: $EFILE"
 [ "$(fx evidence.add path="$HOME/sample.txt" | j 'd.get("duplicate")')" = "true" ] || fail "a second copy of the same bytes should be reported as a duplicate"
 
 # --- the review gate: drafts by one role, reviewed by the reviewer (notes that say what was checked)
