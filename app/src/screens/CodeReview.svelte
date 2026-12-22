@@ -3,10 +3,12 @@
   // agent to review first. Without gh signed in, the hosts to connect.
   import { fly, slide } from '../lib/motion';
   import { cubicOut } from 'svelte/easing';
+  import { untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { ago } from '../lib/format';
   import { copy } from '../lib/export';
   import { openOutside } from '../lib/open';
+  import { Tools, TOOL_PAGE } from '../lib/tools.svelte';
   import Icon from '../components/Icon.svelte';
   import Button from '../components/Button.svelte';
 
@@ -19,19 +21,21 @@
     updatedAt?: string;
     isDraft?: boolean;
   }
-  type Status = { installed: boolean; ok: boolean; detail: string };
-  let status = $state<Record<string, Status> | null>(null);
+  const tools = new Tools();
+  const signedIn = $derived(!!tools.of.gh?.ok);
   let prs = $state<{ items: Pr[]; error?: string } | null>(null);
   let open = $state<string | null>(null);
   let diffs = $state<Record<string, string>>({});
   const key = (p: Pr) => `${p.repository?.nameWithOwner}#${p.number}`;
 
   async function load() {
-    status = await app.run('connectors.status');
-    if (status?.gh?.ok) prs = await app.run('review.requested');
+    prs = null;
+    prs = await app.run('review.requested');
   }
+  $effect(() => untrack(() => void tools.check(HOSTS.map((h) => h.id))));
+  // GitHub's are asked for as soon as gh answers
   $effect(() => {
-    void load();
+    if (signedIn) untrack(() => void load());
   });
 
   async function toggle(p: Pr) {
@@ -69,18 +73,20 @@
     <div class="label mono">Your code hosts</div>
     <div class="hosts">
       {#each HOSTS as h (h.id)}
-        {@const st = status?.[h.id]}
+        {@const st = tools.of[h.id]}
         <div class="host">
           <Icon name={h.id === 'gh' ? 'github' : 'gitlab'} size={16} />
           <div class="hmain"><div class="hname">{h.name}</div><div class="faint small ellipsis" title={h.what}>{h.what}</div></div>
-          {#if !status}<span class="faint small">Checking…</span>
-          {:else if st?.ok}<span class="state"><span class="okc"><Icon name="check" size={12} /></span> Connected</span>
+          {#if !st}<span class="faint small">Checking…</span>
+          {:else if st.ok}<span class="state"><span class="okc"><Icon name="check" size={12} /></span> Connected</span>
+          {:else if st.late}<span class="faint small" title={st.detail}>No answer</span>
+          {:else if !st.installed}<Button size="sm" variant="quiet" onclick={() => openOutside(TOOL_PAGE[h.id])}>Install</Button>
           {:else}<Button size="sm" variant="quiet" onclick={async () => app.toast((await copy(h.how)) ? 'ok' : 'error', `Copied: ${h.how}. Run it in a terminal${app.remote ? ` on ${app.remote}` : ''}, then come back.`)}>Connect</Button>{/if}
         </div>
       {/each}
     </div>
 
-    {#if status?.gh?.ok}
+    {#if signedIn}
       <div class="label mono head">Waiting for your review <button class="re" onclick={load} aria-label="Reload"><Icon name="refresh" size={12} /></button></div>
       {#if !prs}
         <p class="faint small">Asking GitHub…</p>

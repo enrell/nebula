@@ -1,7 +1,7 @@
 // What every screen owes, checked on the rendered page: text that can be read (WCAG AA), controls that say what they
 // are and can be hit, and nothing cut, covered or pushed out of the window.
 export interface Finding {
-  rule: 'contrast' | 'name' | 'target' | 'cut' | 'untold' | 'outside' | 'sideways' | 'covered' | 'id';
+  rule: 'contrast' | 'name' | 'target' | 'cut' | 'untold' | 'outside' | 'sideways' | 'covered' | 'over' | 'id';
   at: string;
   text: string;
   more: string;
@@ -44,8 +44,7 @@ export function look(): Finding[] {
   const add = (rule: Finding['rule'], e: Element, more = '') => out.push({ rule, at: where(e), text: (e.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 60), more });
   const shown = (e: Element) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && !e.closest('[inert], [aria-hidden="true"], .visually-hidden, .xterm');
   /** the part of it that can be seen: cut by the window and by what scrolls or clips around it */
-  const seen = (e: Element) => {
-    const r = e.getBoundingClientRect();
+  const seen = (e: Element, r: { left: number; top: number; right: number; bottom: number } = e.getBoundingClientRect()) => {
     let [l, t, rr, b] = [r.left, r.top, r.right, r.bottom];
     const fixed = getComputedStyle(e).position === 'fixed';
     for (let n = fixed ? null : e.parentElement; n; n = n.parentElement) {
@@ -102,6 +101,34 @@ export function look(): Finding[] {
     if (!slides && own && s.display !== 'inline' && (r.right > innerWidth + 1 || r.left < -1) && v.w > 1 && v.r - v.l < r.width - 1) add('outside', e, `${Math.round(r.left)}..${Math.round(r.right)} of ${innerWidth}`);
     if ((s.overflowX === 'auto' || s.overflowX === 'scroll') && e.scrollWidth > e.clientWidth + 1 && !slides) add('sideways', e, `${e.scrollWidth} in ${e.clientWidth}`);
   }
+
+  // text drawn over other text: a column too narrow for its word
+  const layer = (e: Element) => {
+    for (let n: Element | null = e; n; n = n.parentElement) if (['absolute', 'fixed', 'sticky'].includes(getComputedStyle(n).position)) return n;
+    return null;
+  };
+  const lines = all.flatMap((e) => {
+    const texts = [...e.childNodes].filter((n) => n.nodeType === 3 && n.textContent!.trim());
+    if (!texts.length) return [];
+    const own = getComputedStyle(e).overflowX !== 'visible' ? e.getBoundingClientRect() : { left: -Infinity, top: -Infinity, right: Infinity, bottom: Infinity };
+    return texts.flatMap((n) => {
+      const range = document.createRange();
+      range.selectNodeContents(n);
+      return [...range.getClientRects()].map((q) => {
+        return { e, ...seen(e, { left: Math.max(q.left, own.left), right: Math.min(q.right, own.right), top: Math.max(q.top, own.top), bottom: Math.min(q.bottom, own.bottom) }) };
+      });
+    });
+  });
+  const told = new Set<Element>();
+  lines.forEach((a, i) => {
+    for (const b of lines.slice(i + 1)) {
+      if (a.e === b.e || told.has(a.e) || a.e.contains(b.e) || b.e.contains(a.e)) continue;
+      const [w, h] = [Math.min(a.r, b.r) - Math.max(a.l, b.l), Math.min(a.b, b.b) - Math.max(a.t, b.t)];
+      if (w <= 2 || h <= 4 || layer(a.e) !== layer(b.e)) continue;
+      told.add(a.e);
+      add('over', a.e, `${Math.round(w)}x${Math.round(h)} on "${(b.e.textContent ?? '').trim().slice(0, 30)}"`);
+    }
+  });
 
   const hits = all.filter((e) => e.matches('button, a[href], input, select, textarea, [role="button"], [role="switch"], [role="radio"], [role="tab"], [role="menuitem"]'));
   const box = hits.map((e) => e.getBoundingClientRect());

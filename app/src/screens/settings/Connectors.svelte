@@ -9,6 +9,9 @@
   import Dialog from '../../components/Dialog.svelte';
   import ConnectDialog from '../../components/ConnectDialog.svelte';
   import { watch } from '../../lib/watch.svelte';
+  import { Tools, TOOL_PAGE } from '../../lib/tools.svelte';
+  import { openOutside } from '../../lib/open';
+  import { untrack } from 'svelte';
 
   const s = $derived(app.settings);
   const list = $derived(s?.connectors ?? []);
@@ -62,21 +65,20 @@
   const known = $derived(KNOWN.filter((k) => !list.some((c) => c.id === k.connector.id)));
 
   // the commands of this machine
-  type Status = { installed: boolean; ok: boolean; detail: string };
-  let tools = $state<Record<string, Status> | null>(null);
+  const tools = new Tools();
   let checking = $state(false);
   async function check() {
     checking = true;
-    tools = await app.run('connectors.status');
+    await tools.check(TOOLS.map((c) => c.id));
     checking = false;
   }
-  $effect(() => void check());
+  $effect(() => untrack(() => void check()));
   const TOOLS = [
-    { id: 'opencode', name: 'opencode', icon: 'sparkle', what: 'Runs the agents. Found on PATH or where its installers put it.', how: 'curl -fsSL https://opencode.ai/install | bash', cat: 'Agents' },
+    { id: 'opencode', name: 'opencode', icon: 'sparkle', what: 'Runs the agents. Found on PATH or where its installers put it.', how: '', cat: 'Agents' },
     { id: 'claude', name: 'Claude Code', icon: 'sparkle', what: 'Runs the Claude agents, with the sign-in you made in a terminal.', how: 'claude auth login', cat: 'Agents' },
     { id: 'gh', name: 'GitHub', icon: 'github', what: 'Pull requests, reviews and repositories, through the gh command.', how: 'gh auth login', cat: 'Source control' },
     { id: 'glab', name: 'GitLab', icon: 'gitlab', what: 'Merge requests and projects, through the glab command.', how: 'glab auth login', cat: 'Source control' },
-    { id: 'ssh', name: 'OpenSSH', icon: 'terminal', what: 'Workspaces on other machines, with your keys.', how: 'ssh-keygen -t ed25519', cat: 'Machines' },
+    { id: 'ssh', name: 'OpenSSH', icon: 'terminal', what: 'Workspaces on other machines, with your keys.', how: '', cat: 'Machines' },
   ];
   const copied = async (text: string) => app.toast((await copy(text)) ? 'ok' : 'error', `Copied: ${text}`);
 </script>
@@ -140,17 +142,19 @@
 <h2>On {app.remote ?? 'this machine'}</h2>
 <p class="faint small sub">The commands nebula uses, and whether they are ready. Nothing is installed or signed in for you.</p>
 <div class="table">
-  <div class="th mono"><span class="grow">Command</span><span class="w-desc">Description</span><span class="w-cat">Category</span><span class="w-act"><button class="mini" onclick={check} disabled={checking} aria-label="Check again"><Icon name="refresh" size={12} /></button></span></div>
+  <div class="th mono tools"><span class="grow">Command</span><span class="w-desc">Description</span><span class="w-cat">Category</span><span class="w-act"><button class="mini" onclick={check} disabled={checking} aria-label="Check again"><Icon name="refresh" size={12} /></button></span></div>
   {#each TOOLS as c (c.id)}
-    {@const st = tools?.[c.id]}
-    <div class="tr">
+    {@const st = tools.of[c.id]}
+    <div class="tr tools">
       <span class="grow tname"><Icon name={c.icon} size={14} /> {c.name}</span>
       <span class="w-desc faint small" title={st?.detail}>{c.what}</span>
       <span class="w-cat"><span class="cat mono">{c.cat}</span></span>
       <span class="w-act">
-        {#if !st}<span class="faint small">{checking ? 'Checking…' : ''}</span>
+        {#if !st}<span class="faint small">Checking…</span>
         {:else if st.ok}<span class="state ok"><Icon name="check" size={12} /> Ready</span>
-        {:else}<button class="mini wide" onclick={() => copied(c.how)} title="Copy the command that sets it up">{st.installed ? 'Sign in' : 'Install'}</button>{/if}
+        {:else if st.late}<span class="faint small" title={st.detail}>No answer</span>
+        {:else if !st.installed}<button class="mini wide" onclick={() => openOutside(TOOL_PAGE[c.id])} title="Open the page it is installed from">Install</button>
+        {:else}<button class="mini wide" onclick={() => copied(c.how)} title="Copy the command that signs you in">Sign in</button>{/if}
       </span>
     </div>
   {/each}
@@ -310,5 +314,11 @@
   form.form .seg {
     align-self: flex-start;
     margin: 12px 0 0;
+  }
+  /* the name and whether it is ready need the room more than what kind of command it is */
+  @media (max-width: 1100px) {
+    .tools .w-cat {
+      display: none;
+    }
   }
 </style>

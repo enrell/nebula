@@ -462,9 +462,11 @@
   }
   .dmeta {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 10px;
+    gap: 2px 10px;
     font-size: var(--text-sm);
+    white-space: nowrap;
   }
   .pane {
     min-height: 0;

@@ -76,6 +76,8 @@ test('models, providers, variables, connectors', async ({ page }) => {
 
   // a connector: on in this mode, signed in to for opencode
   await nav.getByRole('button', { name: 'Connectors' }).click();
+  // each command of the machine says how it is as soon as it answers: a slow one keeps no other waiting
+  for (const n of ['opencode', 'OpenSSH']) await expect(page.locator('.tr.tools', { hasText: n }).getByText('Ready')).toBeVisible({ timeout: 3000 });
   await page.locator('.card', { hasText: 'Higgsfield' }).click();
   const conn = page.getByRole('region', { name: 'Higgsfield' });
   await expect(conn.getByRole('switch', { name: 'Ask before each use' })).toHaveAttribute('aria-checked', 'true');

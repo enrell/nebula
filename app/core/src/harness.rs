@@ -510,7 +510,7 @@ impl Project {
                 Ok(json!({"text": out.stdout}))
             }
             "review.requested" => self.review_requested().await,
-            "connectors.status" => Ok(self.connectors().await),
+            "connectors.status" => Ok(self.connectors(&s("only")).await),
             "fs.mkdir" => Ok(json!({ "path": crate::fs::mkdir(&s("dir"), &s("name"))? })),
             "agent.create" => self.create_agent(&p).await,
             // a background job stopped: the command it runs is interrupted
@@ -1590,26 +1590,36 @@ impl Project {
         }
     }
 
-    /// Which tools nebula can use here: opencode, gh and glab (and whether they are signed in), ssh
-    async fn connectors(&self) -> Value {
+    /// Which tools nebula can use here: opencode, gh and glab (and whether they are signed in), ssh; `only` one of them,
+    /// or all when it is empty
+    async fn connectors(&self, only: &str) -> Value {
         let status = |r: Result<crate::cli::Output>| match r {
+            Err(e) if e.is::<crate::cli::Late>() => json!({"installed": true, "ok": false, "late": true, "detail": e.to_string()}),
             Ok(o) => json!({"installed": true, "ok": o.ok, "detail": format!("{}{}", o.stdout, o.stderr).trim().lines().take(4).collect::<Vec<_>>().join("\n")}),
             Err(e) => json!({"installed": false, "ok": false, "detail": e.to_string()}),
         };
-        let (gh, glab, ssh) = tokio::join!(
-            crate::cli::run("gh", &["auth", "status"], None, 10),
-            crate::cli::run("glab", &["auth", "status"], None, 10),
-            crate::cli::run("ssh", &["-V"], None, 5),
-        );
+        let ask = |id: &'static str, args: &'static [&'static str], secs: u64| async move {
+            if only.is_empty() || only == id {
+                status(crate::cli::run(id, args, None, secs).await)
+            } else {
+                Value::Null
+            }
+        };
+        // glab asks each of its servers, one after the other
+        let (gh, glab, ssh) = tokio::join!(ask("gh", &["auth", "status"], 15), ask("glab", &["auth", "status"], 30), ask("ssh", &["-V"], 5));
         let opencode = crate::opencode::resolve_program("opencode");
         let claude = self.0.sh.claude_state.lock().view();
-        json!({
-            "gh": status(gh),
-            "glab": status(glab),
-            "ssh": status(ssh),
+        let mut all = json!({
+            "gh": gh,
+            "glab": glab,
+            "ssh": ssh,
             "claude": {"installed": claude["status"] != "failed", "ok": claude["status"] == "ready", "detail": claude["error"].as_str().or(claude["plan"].as_str()).unwrap_or_default()},
             "opencode": {"installed": opencode.is_absolute() && opencode.is_file(), "ok": opencode.is_absolute(), "detail": opencode.to_string_lossy()},
-        })
+        });
+        if let (false, Some(all)) = (only.is_empty(), all.as_object_mut()) {
+            all.retain(|id, _| id == only);
+        }
+        all
     }
 
     /// The end of a turn: an agent that ends on a question waits for the examiner; one that was stopped says so; what

@@ -122,7 +122,7 @@
         </button>
         <span class="grow">
           <span class="tname">{m.name}{#if m.free}<span class="tag ok">free</span>{/if}{#if m === defaultModel}<span class="tag">default</span>{/if}{#if m.tools === false}<span class="tag warn" title="It cannot call tools, so an agent on it can only talk">no tools</span>{/if}</span>
-          <span class="mono id faint selectable">{ref(m)}</span>
+          <span class="mono id faint selectable" title={ref(m)}>{ref(m)}</span>
         </span>
         <span class="n mono" title={unsaid(m, m.context)}>{m.context ? tokens(m.context) : '—'}</span>
         <span class="n mono" title={unsaid(m, m.output)}>{m.output ? tokens(m.output) : '—'}</span>
@@ -272,5 +272,10 @@
     .r {
       display: none;
     }
+  }
+  /* what it is goes under its name before it squeezes it */
+  .models .tr .tname {
+    flex-wrap: wrap;
+    gap: 2px 9px;
   }
 </style>

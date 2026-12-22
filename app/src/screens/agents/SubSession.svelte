@@ -314,4 +314,13 @@
       max-width: 120px;
     }
   }
+  /* its letter alone still leads back to the agent */
+  @container sub (max-width: 460px) {
+    .crumb {
+      min-width: 0;
+    }
+    .crumb:first-child .ellipsis {
+      display: none;
+    }
+  }
 </style>

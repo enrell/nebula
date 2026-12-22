@@ -24,6 +24,15 @@ test('every screen holds together', async ({ page }) => {
     if (only && !only.test(name)) return;
     for (const [width, height] of SIZES) {
       await page.setViewportSize({ width, height });
+      // the end of a page, where the window is too small for all of it
+      if (/^settings-.*-end$/.test(name)) {
+        const more = await page.evaluate(() => {
+          const el = [...document.querySelectorAll<HTMLElement>('.scroll')].filter((e) => e.scrollHeight > e.clientHeight + 40 && e.clientWidth > 400).at(-1);
+          if (el) el.scrollTop = el.scrollHeight;
+          return !!el;
+        });
+        if (!more) continue;
+      }
       // one at a time in a window this small, the agent first
       if (width <= 820 && /^tool-/.test(name)) await page.getByRole('button', { name: 'Show the tools' }).click();
       for (const theme of ['dark', 'light']) {
@@ -187,12 +196,7 @@ test('every screen holds together', async ({ page }) => {
     await page.waitForTimeout(700);
     const slug = `settings-${n.toLowerCase().replace(' ', '-')}`;
     await see(slug);
-    const more = await page.evaluate(() => {
-      const el = [...document.querySelectorAll<HTMLElement>('.scroll')].filter((e) => e.scrollHeight > e.clientHeight + 40 && e.clientWidth > 500).at(-1);
-      if (el) el.scrollTop = el.scrollHeight;
-      return !!el;
-    });
-    if (more) await see(`${slug}-end`);
+    await see(`${slug}-end`);
   }
   await sn.getByRole('button', { name: 'Providers', exact: true }).click();
   await page.locator('.card', { hasText: 'DeepSeek' }).click();

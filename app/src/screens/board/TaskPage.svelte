@@ -42,20 +42,24 @@
   let loading = $state(false);
   watch(() => [task.number, task.stage, task.round, task.paused, !!task.worktree], () => {
     if (!task.worktree) {
+      loading = false;
       files = [];
       behind = 0;
       tab = 'task';
       return;
     }
-    const at = n;
+    // closed, or gone on to another step, before it answers
+    let live = true;
     loading = true;
-    void app.run<{ files: DiffFile[]; behind: number }>('board.diff', { number: at }).then((r) => {
+    void app.run<{ files: DiffFile[]; behind: number }>('board.diff', { number: n }).then((r) => {
+      if (!live) return;
       loading = false;
-      if (!r || at !== task.number) return;
+      if (!r) return;
       files = r.files;
       behind = r.behind;
       if (!files.some((f) => f.file === file)) file = files[0]?.file ?? '';
     });
+    return () => (live = false);
   });
   const shown = $derived(files.find((f) => f.file === file));
   const added = $derived(files.reduce((s, f) => s + f.additions, 0));
