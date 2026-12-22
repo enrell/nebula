@@ -1,18 +1,20 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { fade } from 'svelte/transition';
-  import { app, VIEWS } from './lib/app.svelte';
-  import TitleBar from './components/TitleBar.svelte';
+  import { app, KEYS } from './lib/app.svelte';
+  import Nav from './components/shell/Nav.svelte';
+  import Panel from './components/shell/Panel.svelte';
   import Toasts from './components/Toasts.svelte';
   import CommandPalette from './components/CommandPalette.svelte';
   import NewAgentDialog from './components/NewAgentDialog.svelte';
-  import SettingsDialog from './components/SettingsDialog.svelte';
-  import Welcome from './screens/Welcome.svelte';
+  import Settings from './screens/Settings.svelte';
+  import NewInvestigation from './components/NewInvestigation.svelte';
+  import ResumeDialog from './components/ResumeDialog.svelte';
+  import MoveAgentDialog from './components/MoveAgentDialog.svelte';
+  import Home from './screens/Home.svelte';
   import Agents from './screens/Agents.svelte';
-  import Case from './screens/Case.svelte';
-  import Requests from './screens/Requests.svelte';
-  import Tests from './screens/Tests.svelte';
-  import Review from './screens/Review.svelte';
+  import Automations from './screens/Automations.svelte';
+  import CodeReview from './screens/CodeReview.svelte';
 
   $effect(() => app.syncTitle());
 
@@ -41,15 +43,64 @@
       app.jumpWaiting();
       return;
     }
+    // the window's zoom, for reading from further away
+    if (mod && !e.altKey && (e.key === '=' || e.key === '+')) {
+      e.preventDefault();
+      app.setZoom(app.zoom + 0.1);
+      return;
+    }
+    if (mod && !e.altKey && (e.key === '-' || e.key === '_')) {
+      e.preventDefault();
+      app.setZoom(app.zoom - 0.1);
+      return;
+    }
+    if (mod && !e.altKey && e.key === '0') {
+      e.preventDefault();
+      app.setZoom(1);
+      return;
+    }
     if (mod && e.key === ',') {
       e.preventDefault();
-      app.settingsOpen = true;
+      app.settingsPage = true;
+      return;
+    }
+    // the tools' own keys: Ctrl+P files, Ctrl+` terminal, Ctrl+Shift+B browser, Ctrl+Alt+S side chat
+    if (app.ws && mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'p') {
+      e.preventDefault();
+      app.view = 'agents';
+      app.openTool('files');
+      app.focusFinder = true;
+      return;
+    }
+    if (app.ws && mod && e.key === '`') {
+      e.preventDefault();
+      app.view = 'agents';
+      app.toggleTool('terminal');
+      return;
+    }
+    if (app.ws && mod && e.shiftKey && e.key.toLowerCase() === 'b') {
+      e.preventDefault();
+      app.view = 'agents';
+      app.toggleTool('browser');
+      return;
+    }
+    if (app.ws && mod && e.altKey && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      app.view = 'agents';
+      app.toggleTool('chat');
+      return;
+    }
+    if (mod && e.key === '\\') {
+      e.preventDefault();
+      app.panel.open = !app.panel.open;
       return;
     }
     if (!app.ws) return;
     if (mod && !e.shiftKey && !e.altKey && /^[1-5]$/.test(e.key)) {
       e.preventDefault();
-      app.view = VIEWS[Number(e.key) - 1].id;
+      const k = KEYS[Number(e.key) - 1];
+      if (k === 'agents') app.view = 'agents';
+      else app.toggleTool(k);
       return;
     }
     if (e.altKey && !mod && /^[1-8]$/.test(e.key)) {
@@ -61,7 +112,7 @@
     if (mod && e.key.toLowerCase() === 'n') {
       e.preventDefault();
       if (e.shiftKey) app.newAgent = true;
-      else void app.quickAgent();
+      else app.showHome();
       return;
     }
     if (!typing(e.target) && !mod && !e.altKey && e.key === '/') {
@@ -71,42 +122,53 @@
   }
 </script>
 
-<svelte:window onkeydown={keys} />
+<!-- capture: the window's shortcuts work in the terminal too, as in an editor -->
+<svelte:window onkeydowncapture={keys} />
 
-<div class="shell">
-  <TitleBar />
+<div class="shell" class:with-panel={!!app.ws && !!app.agent && app.panel.open && app.view === 'agents'} class:expanded={app.panel.expanded}>
+  <Nav />
   <main class="stage">
     {#if app.loading && !app.snap}
       <div class="boot" in:fade={{ duration: 200, delay: 150 }}>
         <span class="spinner" aria-hidden="true"></span>
         <span class="faint">Starting…</span>
       </div>
+    {:else if app.view === 'automations'}
+      <div class="view" in:fade={{ duration: 140 }}><Automations /></div>
+    {:else if app.view === 'codereview'}
+      <div class="view" in:fade={{ duration: 140 }}><CodeReview /></div>
     {:else if !app.ws}
-      <Welcome />
+      <Home />
     {:else}
-      {#key app.view}
-        <div class="view" in:fade={{ duration: 140 }}>
-          {#if app.view === 'agents'}<Agents />
-          {:else if app.view === 'case'}<Case />
-          {:else if app.view === 'requests'}<Requests />
-          {:else if app.view === 'tests'}<Tests />
-          {:else}<Review />{/if}
-        </div>
-      {/key}
+      <div class="view" in:fade={{ duration: 140 }}><Agents /></div>
     {/if}
   </main>
+  {#if app.ws && app.agent && app.panel.open && app.view === 'agents'}<Panel />{/if}
 </div>
 
 <CommandPalette />
 <NewAgentDialog />
-<SettingsDialog />
+{#if app.settingsPage}<Settings />{/if}
+<NewInvestigation />
+<ResumeDialog />
+<MoveAgentDialog />
 <Toasts />
 
 <style>
   .shell {
     display: grid;
-    grid-template-rows: var(--titlebar) 1fr;
+    grid-template-columns: var(--nav) minmax(0, 1fr);
     height: 100%;
+  }
+  .shell.with-panel {
+    grid-template-columns: var(--nav) minmax(420px, 1fr) minmax(360px, var(--panel));
+  }
+  /* a tool that takes the whole window: the agent steps aside */
+  .shell.with-panel.expanded {
+    grid-template-columns: var(--nav) 0 minmax(0, 1fr);
+  }
+  .shell.with-panel.expanded .stage {
+    visibility: hidden;
   }
   .stage {
     position: relative;

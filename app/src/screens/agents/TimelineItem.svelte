@@ -42,8 +42,19 @@
 
 {#if item.kind === 'user'}
   <div class="user" class:queued={item.status === 'queued'}>
-    <div class="who"><span class="label">You</span>{#if item.name}<span class="chip"><Icon name="sparkle" size={11} /> {item.name}</span>{/if}{#if item.status === 'queued'}<span class="chip warn">queued</span>{/if}</div>
-    <div class="body">{item.text}</div>
+    {#if item.name || item.status === 'queued'}<div class="who">{#if item.name}<span class="chip"><Icon name="sparkle" size={11} /> {item.name}</span>{/if}{#if item.status === 'queued'}<span class="chip warn">queued</span>{/if}</div>{/if}
+    {#if item.text}<div class="body">{item.text}</div>{/if}
+    {#if item.files?.length}
+      <div class="files">
+        {#each item.files as f, i (i)}
+          {#if f.image}
+            <a class="shot" href={f.image} target="_blank" rel="noreferrer" title={f.name}><img src={f.image} alt={f.name} /></a>
+          {:else}
+            <span class="fchip" title={f.uri ?? f.name}><Icon name={f.uri ? 'file' : 'link'} size={11} /> <span class="ellipsis">{f.name}</span></span>
+          {/if}
+        {/each}
+      </div>
+    {/if}
   </div>
 {:else if item.kind === 'text'}
   <div class="text" style="--c: var(--agent-{color % 8})">
@@ -64,14 +75,53 @@
 {:else if item.kind === 'reasoning'}
   <div class="reasoning">
     <button class="row" onclick={() => (open = !open)} aria-expanded={open}>
-      <Icon name={open ? 'chevron-down' : 'chevron-right'} size={13} />
-      <span>{item.streaming ? 'Thinking…' : 'Thought'}</span>
-      {#if took}<span class="faint">{took}</span>{/if}
+      <span class="tw">{item.streaming ? 'Thinking…' : 'Thought'}</span>
+      {#if took}<span class="faint">for {took}</span>{/if}
+      <Icon name={open ? 'chevron-down' : 'chevron-right'} size={13} class="chev" />
     </button>
     {#if open || item.streaming}
       <div class="thought" transition:slide={{ duration: 180, easing: cubicOut }}>{item.text}</div>
     {/if}
   </div>
+{:else if item.kind === 'tool' && (item.name === 'subagent' || item.name === 'task')}
+  <!-- a subagent it launched: its state, and a click opens its conversation -->
+  {@const inp = (item.input ?? {}) as { description?: string; agent?: string }}
+  {@const found = item.child ? app.subOf(item.child) : null}
+  {@const st = found?.sub.status ?? (item.status === 'error' ? 'failed' : item.child ? 'running' : 'starting')}
+  {@const spent = found ? (found.sub.completed ?? Date.now()) - found.sub.started : 0}
+  <button class="subrow s-{st}" disabled={!item.child} onclick={() => item.child && app.openSub(item.child)} title={item.child ? 'Open its conversation' : ''}>
+    <span class="ic">
+      {#if st === 'running' || st === 'starting'}<span class="spin" aria-label="running"></span>
+      {:else if st === 'completed'}<Icon name="check" size={13} />
+      {:else}<Icon name="x" size={13} />{/if}
+    </span>
+    <span class="subtext">
+      <span class="subtitle"><span class="ellipsis">{inp.description || found?.sub.title || 'Subagent'}</span><span class="faint kind">{found?.sub.agent || inp.agent || 'subagent'}</span></span>
+      <span class="faint substate">{st === 'completed' ? 'Completed' : st === 'running' || st === 'starting' ? 'Running' : st === 'cancelled' ? 'Cancelled' : 'Failed'}{#if item.error} · {item.error}{/if}</span>
+    </span>
+    {#if spent > 0}<span class="took faint mono">{duration(spent)}</span>{/if}
+  </button>
+{:else if item.kind === 'context' && (item.text ?? '').startsWith('<background-result')}
+  <!-- work that ran in the background came back: a subagent opens to its conversation; a command shows its output -->
+  {@const raw = item.text ?? ''}
+  {@const head = raw.slice(0, raw.indexOf('>') + 1)}
+  {@const at = Object.fromEntries([...head.matchAll(/([\w-]+)="([^"]*)"/g)].map((m) => [m[1], m[2]]))}
+  {@const what = (at.description || item.name || '').replace(/\s+/g, ' ').trim()}
+  {@const body = raw.slice(head.length).replace(/<\/background-result>\s*$/, '').trim()}
+  {#if (at.kind ?? 'subagent') === 'subagent'}
+    <button class="received" onclick={() => at.sessionID && app.openSub(at.sessionID)} disabled={!at.sessionID || !app.subOf(at.sessionID)} title={what}>
+      <span class="rlabel">Received result for</span> <span class="rwhat faint ellipsis">{what || 'a subagent'}</span>
+    </button>
+  {:else}
+    <div class="context">
+      <button class="received" onclick={() => (open = !open)} aria-expanded={open} title={what}>
+        <span class="rlabel">{at.kind === 'shell' || at.kind === 'bash' ? 'Background command' : `Background ${at.kind}`}{at.state ? ` ${at.state}` : ' done'}</span>
+        <span class="rwhat faint mono ellipsis">{what}</span>
+        <Icon name={open ? 'chevron-down' : 'chevron-right'} size={13} />
+      </button>
+      {#if open}<pre class="ctx mono scroll" transition:slide={{ duration: 180 }}>{what ? `$ ${what}\n\n` : ''}{body || '(no output)'}</pre>{/if}
+    </div>
+  {/if}
 {:else if item.kind === 'tool' || item.kind === 'shell'}
   {@const st = item.status ?? 'running'}
   <div class="tool s-{st}">
@@ -103,6 +153,8 @@
       </div>
     {/if}
   </div>
+{:else if item.kind === 'context' && item.name === 'moved to another folder'}
+  <div class="notice"><Icon name="folder" size={13} /> <span class="selectable">{item.text}</span></div>
 {:else if item.kind === 'context'}
   <div class="context">
     <button class="row" onclick={() => (open = !open)} aria-expanded={open}>
@@ -123,11 +175,11 @@
 
 <style>
   .user {
-    margin: 16px 0 4px;
-    padding: 10px 14px 11px;
-    border-radius: var(--radius-lg);
-    background: var(--raised);
-    box-shadow: var(--shadow-card);
+    margin: 16px -12px 4px;
+    padding: 10px 12px;
+    border: 1px solid var(--line-2);
+    border-radius: var(--radius);
+    background: var(--bubble);
   }
   .user.queued {
     opacity: 0.8;
@@ -139,7 +191,34 @@
     gap: 8px;
     margin-bottom: 3px;
   }
+  .files {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 6px;
+    margin-top: 8px;
+  }
+  .shot img {
+    display: block;
+    max-width: 240px;
+    max-height: 160px;
+    border-radius: var(--radius);
+    border: 1px solid var(--line-2);
+  }
+  .fchip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    max-width: 280px;
+    height: 22px;
+    padding: 0 7px;
+    border-radius: var(--radius);
+    background: var(--bg-4);
+    color: var(--text-2);
+    font-size: var(--text-sm);
+  }
   .body {
+    font-family: var(--font-content);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     line-height: 1.55;
@@ -163,6 +242,84 @@
   .text {
     position: relative;
     padding: 2px 0;
+  }
+  .subrow {
+    width: calc(100% + 16px);
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    margin: 2px -8px;
+    padding: 6px 8px;
+    border: 0;
+    border-radius: var(--radius);
+    background: transparent;
+    text-align: left;
+    color: var(--text-2);
+  }
+  .subrow:not(:disabled):hover {
+    background: var(--hover);
+  }
+  .subrow .ic {
+    display: grid;
+    place-items: center;
+    width: 14px;
+    height: 20px;
+    flex: none;
+    background: none;
+    border-radius: 0;
+  }
+  .subrow.s-completed .ic {
+    color: var(--ok);
+  }
+  .subrow.s-failed .ic,
+  .subrow.s-cancelled .ic {
+    color: var(--bad);
+  }
+  .subtext {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .subtitle {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    min-width: 0;
+    color: var(--text);
+    font-weight: 500;
+  }
+  .kind,
+  .substate {
+    font-size: var(--text-xs);
+    font-weight: 400;
+  }
+  .received {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    width: 100%;
+    min-width: 0;
+    margin: 4px 0;
+    padding: 2px 0;
+    border: 0;
+    background: transparent;
+    color: var(--text-2);
+    font-size: var(--text-sm);
+    text-align: left;
+    white-space: nowrap;
+  }
+  .rlabel {
+    flex: none;
+  }
+  .rwhat {
+    min-width: 0;
+    flex: 0 1 auto;
+  }
+  .received:not(:disabled):hover .rwhat {
+    color: var(--text);
+    text-decoration: underline;
   }
   .fwd {
     display: flex;
@@ -190,6 +347,7 @@
     opacity: 1;
   }
   .md {
+    font-family: var(--font-content);
     line-height: 1.62;
     overflow-wrap: anywhere;
   }
@@ -220,7 +378,7 @@
   .md :global(pre code) {
     padding: 0;
     background: none;
-    font-size: 12px;
+    font-size: var(--text-code);
     line-height: 1.55;
   }
   .md :global(ul),
@@ -305,6 +463,9 @@
     font-size: var(--text-sm);
     color: var(--text-3);
     width: auto;
+  }
+  .reasoning .tw {
+    color: var(--text-2);
   }
   .thought {
     margin: 2px 0 6px 22px;
@@ -401,6 +562,10 @@
   }
   .ctx {
     margin: 0 8px 8px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 360px;
+    overflow-y: auto;
   }
   .notice {
     display: flex;

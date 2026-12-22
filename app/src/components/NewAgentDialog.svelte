@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
   import Dialog from './Dialog.svelte';
   import Button from './Button.svelte';
@@ -14,17 +15,19 @@
   const shownSkills = $derived((app.ws?.skills ?? []).filter((x) => !skillQuery.trim() || `${x.name} ${x.description ?? ''}`.toLowerCase().includes(skillQuery.trim().toLowerCase())));
   const models = $derived([...(app.ws?.models ?? [])].sort((a, b) => Number(!!b.free) - Number(!!a.free) || a.name.localeCompare(b.name)));
 
+  // filled when it opens, and only then: a new snapshot while it is open must not undo what is typed
   $effect(() => {
-    if (app.newAgent) {
-      const p = app.newAgentPreset;
-      name = p?.name ?? '';
-      goal = p?.goal ?? '';
-      prompt = '';
-      skills = p?.skills ?? [];
-      skillQuery = '';
-      model = app.settings?.defaultModel ?? '';
-      app.newAgentPreset = null;
-    }
+    if (app.newAgent)
+      untrack(() => {
+        const p = app.newAgentPreset;
+        name = p?.name ?? '';
+        goal = p?.goal ?? '';
+        prompt = '';
+        skills = p?.skills ?? [];
+        skillQuery = '';
+        model = app.settings?.defaultModel ?? '';
+        app.newAgentPreset = null;
+      });
   });
 
   async function create() {

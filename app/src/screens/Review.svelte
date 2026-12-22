@@ -57,6 +57,36 @@
     return out.filter((l) => l.kind !== 'meta' || l.text.startsWith('\\'));
   }
   const lines = $derived(sel ? parse(sel.f.patch) : []);
+  // side by side (Appearance > Diff view): what was on the left, what is on the right; removed lines face the lines
+  // that replaced them
+  interface Row {
+    i: number;
+    full?: Line;
+    left?: Line;
+    right?: Line;
+  }
+  const rows = $derived.by(() => {
+    const out: Row[] = [];
+    for (let k = 0; k < lines.length; ) {
+      const l = lines[k];
+      if (l.kind === 'hunk' || l.kind === 'meta') {
+        out.push({ i: k, full: l });
+        k++;
+      } else if (l.kind === 'ctx') {
+        out.push({ i: k, left: l, right: l });
+        k++;
+      } else {
+        const dels: Line[] = [];
+        const adds: Line[] = [];
+        const at = k;
+        while (k < lines.length && lines[k].kind === 'del') dels.push(lines[k++]);
+        while (k < lines.length && lines[k].kind === 'add') adds.push(lines[k++]);
+        for (let j = 0; j < Math.max(dels.length, adds.length); j++) out.push({ i: at + j, left: dels[j], right: adds[j] });
+      }
+    }
+    return out;
+  });
+  const split = $derived(app.look.diffView === 'split');
 
   async function mark(session: string, f: DiffFile, reviewed = !f.reviewed) {
     f.reviewed = reviewed;
@@ -138,13 +168,28 @@
         <Button size="sm" variant={sel.f.reviewed ? 'quiet' : 'primary'} icon="check" kbd="R" onclick={() => mark(sel.session, sel.f)}>{sel.f.reviewed ? 'Reviewed' : 'Mark reviewed'}</Button>
       </header>
       <div class="code scroll selectable" role="table" aria-label="Changes to {sel.f.file}">
+        {#if split}
+          {#each rows as r (r.i)}
+            {#if r.full}
+              <div class="ln diff-row k-{r.full.kind}" role="row"><span class="t diff-line full" role="cell">{r.full.text}{#if r.full.kind === 'hunk'}<button class="ask-hunk" onclick={() => askHunk(r.i)}><Icon name="send2" size={11} /> Ask {selAgent?.letter} about this</button>{/if}</span></div>
+            {:else}
+              <div class="sl diff-row" role="row">
+                <span class="num" role="cell">{r.left?.a ?? ''}</span>
+                <span class="t diff-line half k-{r.left?.kind ?? 'none'}" class:diff-del-bg={r.left?.kind === 'del'} role="cell">{r.left?.text ?? ''}</span>
+                <span class="num" role="cell">{r.right?.b ?? ''}</span>
+                <span class="t diff-line half k-{r.right?.kind ?? 'none'}" class:diff-add-bg={r.right?.kind === 'add'} role="cell">{r.right?.text ?? ''}</span>
+              </div>
+            {/if}
+          {/each}
+        {:else}
         {#each lines as l, i (i)}
-          <div class="ln k-{l.kind}" role="row">
+          <div class="ln diff-row k-{l.kind}" class:diff-add-bg={l.kind === 'add'} class:diff-del-bg={l.kind === 'del'} role="row">
             <span class="num" role="cell">{l.a ?? ''}</span><span class="num" role="cell">{l.b ?? ''}</span>
-            <span class="sign" role="cell">{l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : ''}</span>
-            <span class="t" role="cell">{l.text}{#if l.kind === 'hunk'}<button class="ask-hunk" onclick={() => askHunk(i)}><Icon name="send2" size={11} /> Ask {selAgent?.letter} about this</button>{/if}</span>
+            <span class="sign diff-sign" role="cell">{l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : ''}</span>
+            <span class="t diff-line" role="cell">{l.text}{#if l.kind === 'hunk'}<button class="ask-hunk" onclick={() => askHunk(i)}><Icon name="send2" size={11} /> Ask {selAgent?.letter} about this</button>{/if}</span>
           </div>
         {/each}
+        {/if}
         {#if sel.f.patch === ''}<p class="faint empty">No textual changes (a binary file, or only its mode changed).</p>{/if}
       </div>
     {:else}
@@ -311,7 +356,7 @@
     flex: 1;
     min-height: 0;
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: var(--text-code);
     line-height: 1.6;
     padding: 6px 0 24px;
   }
@@ -319,6 +364,29 @@
     display: grid;
     grid-template-columns: 48px 48px 18px 1fr;
     min-width: max-content;
+  }
+  .sl {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) 44px minmax(0, 1fr);
+    min-width: max-content;
+  }
+  .t.half {
+    min-width: 0;
+    overflow: hidden;
+  }
+  .sl .k-del.t {
+    background: var(--diff-del);
+    color: var(--diff-del-text);
+  }
+  .sl .k-add.t {
+    background: var(--diff-add);
+    color: var(--diff-add-text);
+  }
+  .sl .k-none.t {
+    background: color-mix(in srgb, var(--bg-2) 60%, transparent);
+  }
+  .t.full {
+    grid-column: 1 / -1;
   }
   .num {
     padding-right: 10px;

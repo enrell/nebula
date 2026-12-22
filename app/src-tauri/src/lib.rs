@@ -81,6 +81,14 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .setup(move |app| {
             let hub = Hub::new(Settings::load());
+            {
+                let h = hub.clone();
+                tauri::async_runtime::spawn(async move { h.automation_loop().await });
+                let h = hub.clone();
+                tauri::async_runtime::spawn(async move { h.restart_loop().await });
+                let h = hub.clone();
+                tauri::async_runtime::spawn(async move { h.background_loop().await });
+            }
             // the agents' MCP endpoint (the UI itself talks to the hub directly, not over the network)
             let served = tauri::async_runtime::block_on(web::serve(hub.clone(), 0, false, None))?;
             tracing::info!("nebula's MCP endpoint is on port {}", served.port);

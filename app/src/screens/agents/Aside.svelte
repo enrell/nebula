@@ -8,7 +8,8 @@
   import Icon from '../../components/Icon.svelte';
   import Button from '../../components/Button.svelte';
 
-  let { agent, onclose }: { agent: Agent; onclose: () => void } = $props();
+  // embedded: inside the tools panel, whose tab already names it
+  let { agent, onclose, embedded = false }: { agent: Agent; onclose: () => void; embedded?: boolean } = $props();
   let now = $state(Date.now());
   $effect(() => {
     const t = setInterval(() => (now = Date.now()), 10_000);
@@ -56,10 +57,11 @@
 <aside class="aside scroll" style="--c: var(--agent-{agent.color % 8})" aria-label="Live working and playbook">
   <section class="live">
     <header>
-      <span class="label">Live working</span>
+      {#if !embedded}<span class="label">Live working</span>{/if}
       <span class="faint sub">what {agent.letter} tries, as it tries it</span>
-      <button class="x" aria-label="Hide the panel" title="Hide (Ctrl+\)" onclick={onclose}><Icon name="sidebar" size={14} /></button>
+      {#if !embedded}<button class="x" aria-label="Hide the panel" title="Hide (Ctrl+\)" onclick={onclose}><Icon name="sidebar" size={14} /></button>{/if}
     </header>
+    {#if agent.summary}<p class="doing selectable" title="Its summary, rewritten as it works">{agent.summary}</p>{/if}
     <ul class="entries">
       {#each live as l (key(l))}
         <li class="entry st-{l.state}" animate:flip={{ duration: 200 }} in:fly={{ y: 6, duration: 180, easing: cubicOut }}>
@@ -150,6 +152,15 @@
     gap: 8px;
     padding: 12px 12px 8px 16px;
     background: var(--bg);
+  }
+  .doing {
+    margin: 0 16px 10px;
+    padding: 10px 12px;
+    border-radius: var(--radius);
+    background: var(--bg-2);
+    color: var(--text);
+    font-size: 12.5px;
+    line-height: 1.5;
   }
   .sub {
     font-size: var(--text-xs);

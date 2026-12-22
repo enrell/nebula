@@ -1,0 +1,422 @@
+<script lang="ts">
+  // The start: what should the agents work on. A task typed here opens an agent with it as its first message, in the
+  // workspace picked below (this machine or one reached over SSH, and a folder there).
+  import { fly } from 'svelte/transition';
+  import { cubicOut } from 'svelte/easing';
+  import { app } from '../lib/app.svelte';
+  import { inTauri } from '../lib/api';
+  import ModelPicker from './agents/ModelPicker.svelte';
+  import { ago } from '../lib/format';
+  import type { SessionRow } from '../lib/types';
+  import Icon from '../components/Icon.svelte';
+  import Dither from '../components/Dither.svelte';
+  import { reducedMotion } from '../lib/look';
+  import { homeImage as storedImage } from '../lib/homeImage';
+  import FolderBrowser from '../components/FolderBrowser.svelte';
+
+  let task = $state('');
+  let area: HTMLTextAreaElement | undefined = $state();
+  let menu = $state<'machine' | 'folder' | null>(null);
+  let host = $state('');
+  let busy = $state(false);
+  const name = (dir: string) => dir.split(/[\\/]/).filter(Boolean).pop() ?? dir;
+  const machine = $derived(app.remote ?? 'Local');
+  const recent = $derived((app.settings?.recent ?? []).slice(0, 6));
+  // by the click's path as it began: what the click replaced still counts as inside
+  const inside = (e: Event, cls: string) => e.composedPath().some((n) => n instanceof HTMLElement && n.classList.contains(cls));
+
+  $effect(() => {
+    if (app.focusHome && area) {
+      area.focus();
+      app.focusHome = false;
+    }
+  });
+
+  async function start() {
+    const t = task.trim();
+    if (!t || busy) return;
+    if (!app.ws) {
+      menu = 'folder';
+      app.toast('info', 'Choose the folder to work in first');
+      return;
+    }
+    busy = true;
+    const ok = await app.quickAgent(undefined, t);
+    busy = false;
+    if (ok) task = '';
+  }
+  async function pickLocal() {
+    menu = null;
+    const { open } = await import('@tauri-apps/plugin-dialog');
+    const dir = await open({ directory: true, title: 'Open a workspace' });
+    if (typeof dir === 'string') await app.openWorkspace(dir);
+  }
+  // Appearance > Home background: an image of the examiner's own, kept in this window's storage
+  const homeImage = $derived(app.look.home === 'image' ? storedImage() : null);
+
+  // the folder's opencode sessions that are not agents here: one click carries on with it
+  let resumable = $state<SessionRow[]>([]);
+  $effect(() => {
+    const dir = app.ws?.dir;
+    void app.agents.length;
+    resumable = [];
+    if (!dir) return;
+    let live = true;
+    app.run<SessionRow[]>('sessions.browse', { all: false }).then((r) => {
+      if (live) resumable = (r ?? []).filter((x) => !x.agent || x.archived).slice(0, 4);
+    });
+    return () => (live = false);
+  });
+  async function openDir(dir: string) {
+    menu = null;
+    await app.openWorkspace(dir);
+    area?.focus();
+  }
+</script>
+
+<div class="home">
+  {#if app.look.home === 'dots'}{#key reducedMotion(app.look)}<Dither still={reducedMotion(app.look)} />{/key}
+  {:else if app.look.home === 'grid'}<div class="bgx grid" aria-hidden="true"></div>
+  {:else if app.look.home === 'glow'}<div class="bgx glow" aria-hidden="true"></div>
+  {:else if app.look.home === 'image' && homeImage}<div class="bgx image" style="background-image: url({homeImage})" aria-hidden="true"></div>{/if}
+  <div class="center" in:fly={{ y: 8, duration: 360, easing: cubicOut }}>
+    <svg class="mark" width="76" height="76" viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.1" opacity="0.4" />
+      <circle cx="12" cy="12" r="4.2" fill="currentColor" />
+      <g class="orbit"><circle cx="19" cy="6.5" r="1.4" fill="var(--accent)" /></g>
+    </svg>
+    <h1>What should we work on?</h1>
+
+    <form class="box" onsubmit={(e) => (e.preventDefault(), start())}>
+      <label class="visually-hidden" for="home-task">The task</label>
+      <!-- svelte-ignore a11y_autofocus -->
+      <textarea id="home-task" bind:this={area} bind:value={task} rows="2" placeholder="Describe a task or ask a question" autofocus onkeydown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), start())}></textarea>
+      <div class="row">
+        <button type="button" class="opt" title="With a name, goal, model and skills (Ctrl+Shift+N)" onclick={() => (app.newAgent = true)} disabled={!app.ws}><Icon name="plus" size={14} /></button>
+        <span class="grow"></span>
+        <ModelPicker bare />
+        <button class="send" type="submit" aria-label="Start" disabled={!task.trim() || busy}><Icon name="arrow" size={14} /></button>
+      </div>
+    </form>
+
+    <div class="pickers">
+      {#if inTauri()}
+        <div class="pick">
+          <button class="pbtn" onclick={() => (menu = menu === 'machine' ? null : 'machine')} aria-expanded={menu === 'machine'}>
+            <Icon name="display" size={13} /> {machine} <Icon name="chevron-down" size={11} />
+          </button>
+          {#if menu === 'machine'}
+            <div class="pop" transition:fly={{ y: -4, duration: 120 }}>
+              <button class:on={!app.remote} onclick={() => ((menu = null), app.remote && app.disconnectRemote())}><Icon name="display" size={13} /> Local <span class="faint">this machine</span></button>
+              {#each app.remoteHosts as h (h)}
+                <button class:on={app.remote === h} onclick={() => ((menu = null), app.remote !== h && app.connectRemote(h))}><Icon name="terminal" size={13} /> {h} <span class="faint">over SSH</span></button>
+              {/each}
+              <form class="hostform" onsubmit={(e) => (e.preventDefault(), (menu = null), app.connectRemote(host))}>
+                <input bind:value={host} placeholder="Another host: name or user@host" aria-label="SSH host" autocomplete="off" spellcheck="false" />
+                <button type="submit" disabled={!host.trim()}>Connect</button>
+              </form>
+            </div>
+          {/if}
+        </div>
+      {/if}
+      <div class="pick">
+        <button class="pbtn" onclick={() => (menu = menu === 'folder' ? null : 'folder')} aria-expanded={menu === 'folder'} disabled={!!app.connecting}>
+          <Icon name="folder" size={13} /> {app.connecting ? `Connecting to ${app.connecting}…` : (app.ws?.name ?? 'Choose a folder')} <Icon name="chevron-down" size={11} />
+        </button>
+        {#if menu === 'folder'}
+          <div class="pop wide" transition:fly={{ y: -4, duration: 120 }}>
+            {#if recent.length}
+              {#each recent as dir (dir)}
+                <button class:on={dir === app.ws?.dir} onclick={() => openDir(dir)} title={dir}><Icon name="folder" size={13} /> {name(dir)} <span class="faint ellipsis">{dir}</span></button>
+              {/each}
+              <div class="sep"></div>
+            {/if}
+            {#if inTauri() && !app.remote}
+              <button onclick={pickLocal}><Icon name="search" size={13} /> Browse…</button>
+            {:else}
+              <div class="browse"><FolderBrowser onopen={(d) => openDir(d)} /></div>
+            {/if}
+          </div>
+        {/if}
+      </div>
+    </div>
+
+    {#if app.ws}
+      <section class="resume" aria-label="Resume a session">
+        <div class="rhead"><span>Resume a session</span><button class="link" onclick={() => (app.resumeOpen = true)}>All sessions…</button></div>
+        {#each resumable as r (r.id)}
+          <button class="rrow" onclick={() => app.resume(r.id)} title="Carry on with it as an agent">
+            <Icon name="refresh" size={12} />
+            <span class="ellipsis">{r.title || 'Untitled session'}</span>
+            <span class="faint when">{r.updated ? ago(r.updated) : ''}</span>
+          </button>
+        {:else}
+          <p class="faint none">No other opencode session in this folder.</p>
+        {/each}
+      </section>
+    {/if}
+  </div>
+</div>
+
+<svelte:window onclick={(e) => menu && !inside(e, 'pick') && (menu = null)} />
+
+<style>
+  .bgx {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  .bgx.grid {
+    background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px);
+    background-size: 44px 44px;
+    mask-image: radial-gradient(ellipse 70% 70% at 50% 45%, transparent 25%, black 80%);
+    opacity: 0.6;
+  }
+  .bgx.glow {
+    background: radial-gradient(ellipse 55% 45% at 50% 105%, color-mix(in srgb, var(--cta) 32%, transparent), transparent 70%),
+      radial-gradient(ellipse 35% 30% at 85% 0%, color-mix(in srgb, var(--cta) 12%, transparent), transparent 70%);
+  }
+  .bgx.image {
+    background-size: cover;
+    background-position: center;
+    opacity: 0.35;
+  }
+  .home {
+    position: relative;
+    height: 100%;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    background: #070707;
+  }
+  .center {
+    position: relative;
+    width: min(672px, calc(100% - 48px));
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    margin-top: -6vh;
+  }
+  .mark {
+    color: var(--text-2);
+    margin-bottom: 20px;
+  }
+  .orbit {
+    transform-origin: 12px 12px;
+    animation: orbit 14s linear infinite;
+  }
+  @keyframes orbit {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  h1 {
+    margin: 0 0 40px;
+    font-size: 24px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+  }
+  .box {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 10px 8px 12px;
+    border: 1px solid var(--line-2);
+    border-radius: var(--radius);
+    background: #0d0d0d;
+    transition: border-color var(--dur-1) var(--ease);
+  }
+  .box:focus-within {
+    border-color: var(--line-3);
+  }
+  textarea {
+    min-height: 44px;
+    max-height: 240px;
+    border: 0;
+    outline: none;
+    resize: none;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    field-sizing: content;
+  }
+  textarea:focus-visible {
+    box-shadow: none;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .grow {
+    flex: 1;
+  }
+  .opt,
+  .send {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-2);
+  }
+  .opt:hover:not(:disabled) {
+    background: var(--hover);
+    color: var(--text);
+  }
+  .send {
+    background: var(--bg-4);
+    color: var(--text-3);
+    transform: rotate(-90deg);
+  }
+  .send:not(:disabled) {
+    background: var(--text);
+    color: var(--bg);
+  }
+  .resume {
+    align-self: stretch;
+    margin-top: 36px;
+  }
+  .rhead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 4px;
+    color: var(--text-3);
+    font-size: var(--text-sm);
+  }
+  .link {
+    border: 0;
+    background: none;
+    color: var(--text-2);
+    font-size: var(--text-sm);
+  }
+  .link:hover {
+    color: var(--text);
+  }
+  .rrow {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    height: 30px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--radius);
+    background: transparent;
+    color: var(--text-2);
+    font-size: 12.5px;
+    text-align: left;
+  }
+  .rrow:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+  .rrow .ellipsis {
+    flex: 1;
+  }
+  .when {
+    font-size: var(--text-xs);
+    white-space: nowrap;
+  }
+  .none {
+    margin: 4px 8px;
+    font-size: var(--text-sm);
+  }
+  .pickers {
+    align-self: flex-start;
+    display: flex;
+    gap: 6px;
+    margin-top: 8px;
+  }
+  .pick {
+    position: relative;
+  }
+  .pbtn {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 26px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text);
+    font-size: var(--text-sm);
+  }
+  .pbtn:hover:not(:disabled) {
+    background: var(--hover);
+  }
+  .pop {
+    position: absolute;
+    top: 30px;
+    left: 0;
+    z-index: 30;
+    min-width: 260px;
+    padding: 5px;
+    border-radius: var(--radius-lg);
+    background: var(--bg-2);
+    box-shadow: var(--shadow-pop);
+  }
+  .pop.wide {
+    width: 460px;
+  }
+  .pop > button {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    height: 32px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text);
+    text-align: left;
+    min-width: 0;
+  }
+  .pop > button:hover,
+  .pop > button.on {
+    background: var(--hover);
+  }
+  .pop .faint {
+    font-size: var(--text-sm);
+    min-width: 0;
+  }
+  .sep {
+    height: 1px;
+    margin: 5px 4px;
+    background: var(--line);
+  }
+  .hostform {
+    display: flex;
+    gap: 6px;
+    margin-top: 4px;
+    padding: 4px;
+    border-top: 1px solid var(--line);
+  }
+  .hostform input {
+    flex: 1;
+    min-width: 0;
+    height: 28px;
+    padding: 0 8px;
+    border: 1px solid var(--line-2);
+    border-radius: var(--radius-sm);
+    background: var(--bg);
+    font-family: var(--font-mono);
+    font-size: 12px;
+  }
+  .hostform button {
+    height: 28px;
+    padding: 0 10px;
+    border: 1px solid var(--line-2);
+    border-radius: var(--radius-sm);
+    background: var(--bg);
+  }
+  .browse {
+    padding: 4px;
+  }
+</style>

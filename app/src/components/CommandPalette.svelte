@@ -1,7 +1,7 @@
 <script lang="ts">
   import { fade, scale } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
-  import { app, VIEWS } from '../lib/app.svelte';
+  import { app, TOOLS } from '../lib/app.svelte';
   import { inTauri } from '../lib/api';
   import Icon from './Icon.svelte';
   import AgentBadge from './AgentBadge.svelte';
@@ -30,10 +30,13 @@
       );
       out.push({ id: 'new-agent', group: 'Agents', label: 'New agent', hint: 'its first message is its task', icon: 'plus', kbd: 'Ctrl N', run: () => app.quickAgent() });
       out.push({ id: 'new-agent-options', group: 'Agents', label: 'New agent with options…', hint: 'name, goal, model, skills', icon: 'plus', kbd: 'Ctrl Shift N', run: () => (app.newAgent = true) });
-      VIEWS.forEach((v) => out.push({ id: `view:${v.id}`, group: 'Go to', label: v.label, icon: 'arrow', kbd: `Ctrl ${v.key}`, run: () => (app.view = v.id) }));
+      out.push({ id: 'view:agents', group: 'Go to', label: 'Agents', icon: 'arrow', kbd: 'Ctrl 1', run: () => (app.view = 'agents') });
+      out.push({ id: 'view:automations', group: 'Go to', label: 'Automations', icon: 'arrow', run: () => (app.view = 'automations') });
+      out.push({ id: 'view:codereview', group: 'Go to', label: 'Code Review', icon: 'arrow', run: () => (app.view = 'codereview') });
+      TOOLS.forEach((t) => out.push({ id: `tool:${t.id}`, group: 'Tools', label: t.label, hint: t.hint, icon: t.icon, kbd: t.key, run: () => ((app.view = 'agents'), app.openTool(t.id)) }));
       const a = app.agent;
       if (a) {
-        for (const p of ws.playbooks) out.push({ id: `pb:${p.id}`, group: `Playbooks for ${a.letter}`, label: `Playbook “${p.name}” for ${a.letter}`, hint: p.description, icon: 'book', run: () => (app.select(a.session), (app.playbookPreview = p.id)) });
+        for (const p of ws.playbooks) out.push({ id: `pb:${p.id}`, group: `Playbooks for ${a.letter}`, label: `Playbook “${p.name}” for ${a.letter}`, hint: p.description, icon: 'book', run: () => (app.select(a.session), app.openTool('live'), (app.playbookPreview = p.id)) });
         for (const sk of ws.skills) out.push({ id: `skill:${sk.id}`, group: `Skills for ${a.letter}`, label: `Load skill “${sk.name}” into ${a.letter}`, hint: sk.description, icon: 'sparkle', run: () => app.loadSkill(a.session, sk.id) });
         out.push({ id: 'summarize', group: `${a.letter} · ${a.name}`, label: 'Summarize now', icon: 'refresh', run: () => app.run('agent.summarize', { session: a.session }) });
         out.push({ id: 'interrupt', group: `${a.letter} · ${a.name}`, label: 'Stop the agent', icon: 'stop', kbd: 'Ctrl .', run: () => app.run('agent.interrupt', { session: a.session }) });
@@ -47,8 +50,11 @@
     }
     if (app.remote) out.push({ id: 'disconnect', group: 'Workspace', label: `Disconnect from ${app.remote}`, hint: 'Back to this machine; nebula-core and opencode end there', icon: 'x', run: () => app.disconnectRemote() });
     else if (inTauri()) for (const h of app.remoteHosts) out.push({ id: `ssh:${h}`, group: 'Open workspace', label: `Connect to ${h} over SSH`, icon: 'link', run: () => app.connectRemote(h) });
+    out.push({ id: 'new-investigation', group: 'Workspace', label: 'New investigation…', hint: 'a template, a folder, its agents', icon: 'plus', run: () => app.newInvestigation() });
+    if (app.ws) out.push({ id: 'resume', group: 'Workspace', label: 'Resume a session…', hint: "carry on with one of opencode's sessions as an agent", icon: 'refresh', run: () => (app.resumeOpen = true) });
+    if (app.ws && app.selected && !app.sub) out.push({ id: 'move', group: 'Workspace', label: 'Move this agent to another folder…', hint: 'that folder becomes its workspace', icon: 'folder', run: () => (app.moving = app.selected) });
     if (ws) out.push({ id: 'close', group: 'Workspace', label: 'Close the workspace', icon: 'x', run: () => app.run('workspace.close').then(() => app.refresh()) });
-    out.push({ id: 'settings', group: 'nebula', label: 'Settings', icon: 'settings', kbd: 'Ctrl ,', run: () => (app.settingsOpen = true) });
+    out.push({ id: 'settings', group: 'nebula', label: 'Settings', icon: 'settings', kbd: 'Ctrl ,', run: () => (app.settingsPage = true) });
     out.push({
       id: 'theme',
       group: 'nebula',

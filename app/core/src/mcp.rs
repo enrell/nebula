@@ -13,6 +13,8 @@ pub trait Host: Send + Sync {
     fn catalog_text(&self, kind: Option<&str>) -> String;
     fn playbook_step(&self, session: &str, step: usize, state: &str, note: &str) -> Result<String, String>;
     fn agents_text(&self, session: &str) -> String;
+    /// an automation the agent sets up for the examiner: a task that runs on a schedule in this workspace
+    fn automation_put(&self, session: &str, name: &str, prompt: &str, schedule: &Value) -> Result<String, String>;
 }
 
 pub fn tools() -> Value {
@@ -49,6 +51,15 @@ pub fn tools() -> Value {
                 "state": {"type": "string", "enum": ["now", "done", "blocked"]},
                 "note": {"type": "string"}
             }, "required": ["step", "state"]}
+        },
+        {
+            "name": "nebula_automation",
+            "description": "Set up an automation the examiner asked for: a task an agent runs on its own, on a schedule, in this workspace (every N minutes, every day at a time, or on weekdays at a time). Each run opens a new agent with the task as its first message, so write the task so that it stands alone. Only when the examiner asks for one.",
+            "inputSchema": {"type": "object", "properties": {
+                "name": {"type": "string", "description": "a short name: \"Morning recap\", \"Nightly load test\""},
+                "prompt": {"type": "string", "description": "the task, complete in itself"},
+                "schedule": {"type": "object", "description": "{\"kind\": \"interval\", \"minutes\": 60} (at least 5), {\"kind\": \"daily\", \"time\": \"09:30\"} or {\"kind\": \"weekdays\", \"time\": \"09:30\"}, in the examiner's local time"}
+            }, "required": ["name", "prompt", "schedule"]}
         },
         {
             "name": "nebula_agents",
@@ -91,6 +102,7 @@ fn call(host: &dyn Host, name: &str, args: &Value, session: &str) -> Value {
             host.playbook_step(session, step, s("state"), s("note"))
         }
         "nebula_agents" => Ok(host.agents_text(session)),
+        "nebula_automation" => host.automation_put(session, s("name"), s("prompt"), args.get("schedule").unwrap_or(&Value::Null)),
         _ => Err(format!("no tool {name}")),
     };
     match r {
@@ -159,6 +171,10 @@ mod tests {
         fn agents_text(&self, session: &str) -> String {
             format!("agents but {session}")
         }
+        fn automation_put(&self, session: &str, name: &str, _: &str, schedule: &Value) -> Result<String, String> {
+            self.calls.lock().push(format!("automation {session} {name} {schedule}"));
+            Ok("set up".into())
+        }
     }
 
     fn call_tool(h: &Fake, name: &str, args: Value, session: Option<&str>) -> Value {
@@ -176,7 +192,7 @@ mod tests {
         assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
         assert!(handle(&h, &json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).is_none());
         let list = handle(&h, &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})).unwrap();
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 5);
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 6, "live, catalog put, catalog, playbook step, automation, agents");
         let bad = handle(&h, &json!({"jsonrpc": "2.0", "id": 3, "method": "nope"})).unwrap();
         assert_eq!(bad["error"]["code"], -32601);
     }

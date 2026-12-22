@@ -117,3 +117,132 @@ mod tests {
         assert_eq!(expand("/srv"), PathBuf::from("/srv"));
     }
 }
+
+/// Folders a file search never walks into: dependencies, builds and version control
+const SKIP: &[&str] = &[".git", "node_modules", "target", ".nebula", "dist", "build", ".venv", "venv", "__pycache__", ".gradle", ".idea", ".next", ".cache"];
+
+/// `path` inside `root` (the workspace), or an error: the Files tool never reads outside the workspace
+pub fn inside(root: &std::path::Path, path: &str) -> Result<PathBuf> {
+    let root = root.canonicalize()?;
+    let p = expand(path);
+    let p = if p.is_absolute() { p } else { root.join(p) };
+    let p = p.canonicalize().with_context(|| format!("no file {}", p.display()))?;
+    if !p.starts_with(&root) {
+        bail!("{} is outside the workspace", p.display());
+    }
+    Ok(p)
+}
+
+/// A folder of the workspace: its folders, then its files, each with its size
+pub fn entries(root: &std::path::Path, dir: &str) -> Result<Value> {
+    let d = inside(root, if dir.is_empty() { "." } else { dir })?;
+    let mut out = vec![];
+    for e in std::fs::read_dir(&d)?.flatten().take(5000) {
+        let name = e.file_name().to_string_lossy().to_string();
+        let path = e.path();
+        let is_dir = path.is_dir();
+        out.push(json!({
+            "name": name,
+            "path": path.to_string_lossy(),
+            "rel": path.strip_prefix(root.canonicalize()?).unwrap_or(&path).to_string_lossy(),
+            "dir": is_dir,
+            "size": if is_dir { Value::Null } else { json!(e.metadata().map(|m| m.len()).unwrap_or(0)) },
+        }));
+    }
+    out.sort_by_key(|e| (!e["dir"].as_bool().unwrap_or(false), e["name"].as_str().unwrap_or_default().to_lowercase()));
+    Ok(json!({ "dir": d.to_string_lossy(), "entries": out }))
+}
+
+/// A text file of the workspace, up to 1 MiB; a binary file says so instead
+pub fn read(root: &std::path::Path, path: &str) -> Result<Value> {
+    const MAX: u64 = 1 << 20;
+    let p = inside(root, path)?;
+    let size = std::fs::metadata(&p)?.len();
+    let mut bytes = vec![];
+    std::io::Read::read_to_end(&mut std::io::Read::take(std::fs::File::open(&p)?, MAX), &mut bytes)?;
+    let binary = bytes.iter().take(8192).any(|b| *b == 0);
+    let rel = p.strip_prefix(root.canonicalize()?).unwrap_or(&p).to_string_lossy().to_string();
+    Ok(json!({
+        "path": p.to_string_lossy(),
+        "rel": rel,
+        "size": size,
+        "truncated": size > MAX,
+        "binary": binary,
+        "text": if binary { String::new() } else { String::from_utf8_lossy(&bytes).to_string() },
+    }))
+}
+
+/// Files of the workspace whose path holds the query's letters in order (a fuzzy match), best first
+pub fn find(root: &std::path::Path, query: &str, limit: usize) -> Result<Value> {
+    let root = root.canonicalize()?;
+    let q: Vec<char> = query.to_lowercase().chars().filter(|c| !c.is_whitespace()).collect();
+    let mut all = vec![];
+    let mut stack = vec![root.clone()];
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            let Ok(ft) = e.file_type() else { continue };
+            if ft.is_dir() {
+                if !SKIP.contains(&name.as_str()) && !name.starts_with('.') || name == ".github" {
+                    stack.push(e.path());
+                }
+            } else if ft.is_file() {
+                all.push(e.path().strip_prefix(&root).unwrap_or(&e.path()).to_string_lossy().replace('\\', "/"));
+            }
+            if all.len() >= 50_000 {
+                break;
+            }
+        }
+    }
+    let mut scored: Vec<(i64, String)> = all.into_iter().filter_map(|p| score(&p, &q).map(|s| (s, p))).collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.len().cmp(&b.1.len())));
+    Ok(json!({ "files": scored.into_iter().take(limit).map(|(_, p)| p).collect::<Vec<_>>() }))
+}
+
+/// How well a path matches: letters in order, more for matches in the file name and for runs of letters
+fn score(path: &str, q: &[char]) -> Option<i64> {
+    if q.is_empty() {
+        return Some(0);
+    }
+    let lower: Vec<char> = path.to_lowercase().chars().collect();
+    let name_at = path.rfind('/').map(|i| path[..=i].chars().count()).unwrap_or(0);
+    let (mut qi, mut s, mut run) = (0, 0i64, 0i64);
+    for (i, c) in lower.iter().enumerate() {
+        if qi < q.len() && *c == q[qi] {
+            qi += 1;
+            run += 1;
+            s += 1 + run * 2 + if i >= name_at { 3 } else { 0 };
+        } else {
+            run = 0;
+        }
+    }
+    (qi == q.len()).then_some(s)
+}
+
+#[cfg(test)]
+mod files_tests {
+    use super::*;
+
+    #[test]
+    fn workspace_files() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path();
+        std::fs::create_dir_all(root.join("src/auth")).unwrap();
+        std::fs::create_dir_all(root.join("node_modules/x")).unwrap();
+        std::fs::write(root.join("src/auth/refresh.ts"), "export const x = 1;\n").unwrap();
+        std::fs::write(root.join("node_modules/x/refresh.js"), "nope").unwrap();
+        std::fs::write(root.join("blob.bin"), [0u8, 1, 2, 0]).unwrap();
+        let f = find(root, "refr", 10).unwrap();
+        assert_eq!(f["files"], json!(["src/auth/refresh.ts"]), "dependencies are not searched");
+        let r = read(root, "src/auth/refresh.ts").unwrap();
+        assert_eq!(r["text"], "export const x = 1;\n");
+        assert_eq!(r["rel"], "src/auth/refresh.ts");
+        assert_eq!(read(root, "blob.bin").unwrap()["binary"], true);
+        assert!(read(root, "/etc/hostname").is_err(), "nothing outside the workspace");
+        assert!(read(root, "../").is_err());
+        let e = entries(root, "").unwrap();
+        let names: Vec<&str> = e["entries"].as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["node_modules", "src", "blob.bin"], "folders first");
+    }
+}

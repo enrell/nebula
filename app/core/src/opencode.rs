@@ -86,6 +86,9 @@ pub struct Server {
     pub client: Client,
     pub version: String,
     child: Option<Child>,
+    /// the last lines it wrote, to say why it ended
+    log: std::sync::Arc<parking_lot::Mutex<Vec<String>>>,
+    started: std::time::Instant,
 }
 
 impl Server {
@@ -96,7 +99,7 @@ impl Server {
             Launch::Attach { url, password } => {
                 let client = Client::new(url, password)?;
                 let version = client.info().await.with_context(|| format!("no opencode server answers at {url}"))?.version;
-                Ok(Server { client, version, child: None })
+                Ok(Server { client, version, child: None, log: Default::default(), started: std::time::Instant::now() })
             }
             Launch::Spawn { command, env } => {
                 let (program, args) = command.split_first().ok_or_else(|| anyhow!("the opencode command is empty"))?;
@@ -128,9 +131,10 @@ impl Server {
                         while let Ok(Some(line)) = lines.next_line().await {
                             tracing::debug!(target: "opencode", "{line}");
                             let mut l = log.lock();
-                            if l.len() < 40 {
-                                l.push(line);
+                            if l.len() >= 40 {
+                                l.remove(0);
                             }
+                            l.push(line);
                         }
                     });
                 }
@@ -141,7 +145,7 @@ impl Server {
                         bail!("opencode exited ({status}) before it answered: {}", log.lock().join(" / "));
                     }
                     if let Ok(info) = client.info().await {
-                        return Ok(Server { client, version: info.version, child: Some(child) });
+                        return Ok(Server { client, version: info.version, child: Some(child), log, started: std::time::Instant::now() });
                     }
                     if tokio::time::Instant::now() > deadline {
                         let _ = child.kill().await;
@@ -151,6 +155,19 @@ impl Server {
                 }
             }
         }
+    }
+
+    /// When nebula started it and it has ended: its exit status and its last lines
+    pub fn ended(&mut self) -> Option<String> {
+        let status = self.child.as_mut()?.try_wait().ok()??;
+        let log = self.log.lock();
+        let tail = log.iter().rev().take(3).rev().cloned().collect::<Vec<_>>().join(" / ");
+        Some(if tail.is_empty() { status.to_string() } else { format!("{status}: {tail}") })
+    }
+
+    /// How long it has been up
+    pub fn uptime(&self) -> Duration {
+        self.started.elapsed()
     }
 
     pub async fn stop(&mut self) {
@@ -253,6 +270,25 @@ impl Client {
         Ok(v.as_array().cloned().unwrap_or_default())
     }
 
+    /// Root sessions (not subagents) anywhere on this opencode, newest first; `search` filters by title
+    pub async fn root_sessions(&self, dir: Option<&Path>, search: &str, archived: bool, limit: usize) -> Result<Vec<Value>> {
+        let mut q = format!("/api/session?parentID=null&order=desc&limit={limit}&archived={archived}");
+        if let Some(d) = dir {
+            q.push_str(&format!("&directory={}", enc(&d.to_string_lossy())));
+        }
+        if !search.trim().is_empty() {
+            q.push_str(&format!("&search={}", enc(search.trim())));
+        }
+        let v = Self::data(self.get(&q).await?);
+        Ok(v.as_array().cloned().unwrap_or_default())
+    }
+
+    /// Moves a session to another folder: its tools work there from its next step on (after the work it is doing)
+    pub async fn move_session(&self, id: &str, dir: &Path) -> Result<()> {
+        self.post(&format!("/api/session/{id}/move"), &json!({ "directory": dir.to_string_lossy(), "delivery": "queue" })).await?;
+        Ok(())
+    }
+
     /// A session's messages, oldest first, page by page (at most `MESSAGE_PAGES` pages of 200)
     pub async fn messages(&self, id: &str) -> Result<Vec<Value>> {
         let mut out = vec![];
@@ -273,9 +309,66 @@ impl Client {
         Ok(v.as_array().cloned().unwrap_or_default())
     }
 
-    pub async fn prompt(&self, id: &str, text: &str, skills: &[String]) -> Result<Value> {
+    /// A message: its text, the skills to load with it and the files it carries (`{uri, name, mention}`, a `file:` or a
+    /// `data:` URL)
+    pub async fn prompt(&self, id: &str, text: &str, skills: &[String], files: &[Value]) -> Result<Value> {
         let skills: Vec<Value> = skills.iter().map(|s| json!({ "id": s })).collect();
-        Ok(Self::data(self.post(&format!("/api/session/{id}/prompt"), &json!({ "text": text, "skills": skills })).await?))
+        let mut body = json!({ "text": text, "skills": skills });
+        if !files.is_empty() {
+            body["files"] = json!(files);
+        }
+        Ok(Self::data(self.post(&format!("/api/session/{id}/prompt"), &body).await?))
+    }
+
+    /// One of opencode's commands (`/review`, the user's own): `text` is what follows its name
+    pub async fn command(&self, id: &str, name: &str, text: &str, files: &[Value]) -> Result<()> {
+        let mut body = json!({ "name": name, "text": text });
+        if !files.is_empty() {
+            body["files"] = json!(files);
+        }
+        self.post(&format!("/api/session/{id}/command"), &body).await?;
+        Ok(())
+    }
+
+    /// The background jobs opencode has as running (shell commands, subagents, images…), every session's. It keeps them
+    /// on disk: one whose opencode died stays "running" there for ever, so a shell is checked with `shell`.
+    pub async fn jobs(&self) -> Result<Vec<Value>> {
+        let v = Self::data(self.get("/api/experimental/job?status=running").await?);
+        Ok(v.as_array().cloned().unwrap_or_default())
+    }
+
+    /// Stops a background job and the work it started. opencode answers the same when there was nothing to stop.
+    pub async fn cancel_job(&self, id: &str) -> Result<()> {
+        self.post(&format!("/api/experimental/job/{}/cancel", enc(id)), &json!({})).await?;
+        Ok(())
+    }
+
+    /// What a shell command printed, from byte `cursor` on: `{output, cursor, size, truncated}`
+    pub async fn shell_output(&self, dir: &Path, id: &str, cursor: u64, limit: u64) -> Result<Value> {
+        let at = enc(&dir.to_string_lossy());
+        Ok(Self::data(self.get(&format!("/api/shell/{}/output?location%5Bdirectory%5D={at}&cursor={cursor}&limit={limit}", enc(id))).await?))
+    }
+
+    /// A shell command this opencode runs or ran (`{status: running|exited|timeout|killed, exit, time}`); None when it
+    /// does not know it: another opencode runs it, or the one that did has ended
+    pub async fn shell(&self, dir: &Path, id: &str) -> Result<Option<Value>> {
+        match self.get(&format!("/api/shell/{}?location%5Bdirectory%5D={}", enc(id), enc(&dir.to_string_lossy()))).await {
+            Ok(v) => Ok(Some(Self::data(v))),
+            Err(e) if e.to_string().contains("404") => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The sessions working right now in this opencode
+    pub async fn active(&self) -> Result<std::collections::HashSet<String>> {
+        let v = Self::data(self.get("/api/session/active").await?);
+        Ok(v.as_object().ok_or_else(|| anyhow!("opencode did not list its active sessions"))?.keys().cloned().collect())
+    }
+
+    /// The commands opencode has for a folder: its own, the user's, the folder's
+    pub async fn commands(&self, dir: &Path) -> Result<Vec<Value>> {
+        let v = Self::data(self.get(&format!("/api/command?directory={}", enc(&dir.to_string_lossy()))).await?);
+        Ok(v.as_array().cloned().unwrap_or_default())
     }
 
     /// Text added to a session as context (another agent's findings, the case's catalog): the agent sees it, the
@@ -301,6 +394,12 @@ impl Client {
 
     pub async fn set_model(&self, id: &str, model: &ModelRef) -> Result<()> {
         self.post(&format!("/api/session/{id}/model"), &json!({ "model": model })).await?;
+        Ok(())
+    }
+
+    /// Archives a session in opencode (hidden from its lists), or brings it back
+    pub async fn archive(&self, id: &str, archived: bool) -> Result<()> {
+        self.patch(&format!("/api/session/{id}"), &json!({ "archived": archived })).await?;
         Ok(())
     }
 

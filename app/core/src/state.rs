@@ -72,6 +72,9 @@ pub struct Agent {
     /// opened without a name: its model names it in its first summary
     #[serde(default)]
     pub auto_name: bool,
+    /// its side chat: an opencode session for questions about it that leave it alone
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -160,6 +163,12 @@ pub struct Settings {
     /// the model a new agent starts with ("" = opencode's default)
     #[serde(default)]
     pub default_model: String,
+    /// the effort a new agent starts with, one of its model's variants ("" = the model's default)
+    #[serde(default)]
+    pub default_variant: String,
+    /// how the window looks (colors, fonts, sizes, density, diffs): the UI's to read and write
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+    pub appearance: serde_json::Value,
 }
 
 fn yes() -> bool {
@@ -171,7 +180,7 @@ fn dark() -> String {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { opencode: Launch::default(), summaries: true, recent: vec![], theme: dark(), default_model: String::new() }
+        Settings { opencode: Launch::default(), summaries: true, recent: vec![], theme: dark(), default_model: String::new(), default_variant: String::new(), appearance: serde_json::Value::Null }
     }
 }
 

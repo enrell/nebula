@@ -13,13 +13,13 @@
     flex: none;
     width: var(--s);
     height: var(--s);
-    border-radius: calc(var(--s) * 0.3);
+    border-radius: var(--radius);
     font-family: var(--font-mono);
     font-size: calc(var(--s) * 0.56);
     font-weight: 600;
-    color: var(--c);
-    background: color-mix(in srgb, var(--c) 20%, transparent);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 28%, transparent);
+    color: var(--text-2);
+    background: var(--bg-4);
+    box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--c) 70%, transparent);
   }
   .pulse::after {
     content: '';

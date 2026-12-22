@@ -1,7 +1,7 @@
 // Starts the fake opencode and nebula-core (serving the built UI) in a throw-away workspace; the URL with its token
 // goes to the tests through NEBULA_E2E_URL. Both stop when the tests end.
 import { spawn, type ChildProcess } from 'node:child_process';
-import { createWriteStream, mkdirSync, mkdtempSync } from 'node:fs';
+import { createWriteStream, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -29,6 +29,10 @@ export default async function setup() {
   const tmp = mkdtempSync(join(tmpdir(), 'nebula-e2e-'));
   const ws = join(tmp, 'lume');
   mkdirSync(ws);
+  // a few files, for the Files tool
+  mkdirSync(join(ws, 'src/auth'), { recursive: true });
+  writeFileSync(join(ws, 'src/auth/refresh.ts'), "export async function refresh(session: string) {\n  return fetch('/auth/refresh', { method: 'POST', headers: { 'x-device-sig': sign(session) } });\n}\n");
+  writeFileSync(join(ws, 'README.md'), '# lume\n\nThe app under investigation.\n');
   const port = 4900 + Math.floor(Math.random() * 90);
   const fake = spawn('bun', [join(root, 'tests/fake-opencode.ts'), '--port', String(port), '--speed', process.env.FAKE_SPEED ?? '3'], { stdio: ['ignore', 'pipe', 'pipe'] });
   console.log(`e2e logs in ${tmp}`);
@@ -43,6 +47,7 @@ export default async function setup() {
   const url = await waitLine(core, /listening on (http\S+)/, 'nebula-core');
   process.env.NEBULA_E2E_URL = url;
   process.env.NEBULA_E2E_WS = ws;
+  process.env.NEBULA_E2E_FAKE = `http://127.0.0.1:${port}`;
   return async () => {
     core.kill();
     fake.kill();

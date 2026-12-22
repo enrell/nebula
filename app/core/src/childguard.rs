@@ -5,6 +5,9 @@
 //! - Windows: the child goes into a job object that kills what it holds when its last handle closes; nebula keeps the
 //!   only handle, and the system closes it when nebula ends.
 //! - Elsewhere: only the usual kill on drop.
+//!
+//! On Windows the child also gets no console window: nebula is a window, and a console it opened could be closed by
+//! hand, ending opencode.
 
 use tokio::process::{Child, Command};
 
@@ -20,7 +23,10 @@ pub fn prepare(cmd: &mut Command) {
             Ok(())
         });
     }
-    #[cfg(not(target_os = "linux"))]
+    // a console program started by a window has a console window of its own unless it is told not to
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    #[cfg(not(any(target_os = "linux", windows)))]
     let _ = cmd;
 }
 

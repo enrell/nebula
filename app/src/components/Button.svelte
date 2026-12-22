@@ -15,7 +15,7 @@
     title,
     tone,
   }: {
-    variant?: 'primary' | 'quiet' | 'ghost' | 'danger';
+    variant?: 'primary' | 'cta' | 'quiet' | 'ghost' | 'danger';
     size?: 'sm' | 'md';
     icon?: string;
     kbd?: string;
@@ -41,7 +41,7 @@
     align-items: center;
     justify-content: center;
     gap: 7px;
-    height: 30px;
+    height: 28px;
     padding: 0 11px;
     border-radius: var(--radius);
     border: 1px solid transparent;
@@ -66,8 +66,22 @@
   .primary:hover:not(:disabled) {
     background: color-mix(in srgb, var(--tone) 86%, var(--bg));
   }
+  /* the one call to action on a screen */
+  .cta {
+    background: var(--cta);
+    color: var(--cta-text);
+  }
+  .cta:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--cta) 88%, white);
+  }
+  .cta kbd {
+    background: transparent;
+    color: inherit;
+    opacity: 0.65;
+    border-color: currentColor;
+  }
   .quiet {
-    background: var(--bg-2);
+    background: var(--bg);
     border-color: var(--line-2);
     color: var(--text);
   }

@@ -1,12 +1,16 @@
 //! nebula's core: the harness that drives opencode servers for the examiner's agents, the case catalog, playbooks,
 //! and the local server the agents (MCP) and a browser UI reach. The desktop app (src-tauri) embeds it.
 
+pub mod automations;
 pub mod catalog;
 pub mod childguard;
+pub mod term;
+pub mod cli;
 pub mod fs;
 pub mod harness;
 pub mod mcp;
 pub mod opencode;
+mod orphan;
 pub mod playbooks;
 pub mod state;
 pub mod summary;

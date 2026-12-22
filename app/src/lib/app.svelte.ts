@@ -3,17 +3,31 @@
 
 import { api, inTauri, useRemote } from './api';
 import { notifyWaiting, setTitle } from './attention';
-import type { Agent, Change, CoreEvent, DiffFile, Entry, Item, Settings, Snapshot, Workspace } from './types';
+import { applyLook, lookOf, type Look } from './look';
+import type { Agent, Attachment, Change, Command, CoreEvent, DiffFile, Entry, Item, Settings, Snapshot, Sub, Workspace } from './types';
 
-export type View = 'agents' | 'case' | 'requests' | 'tests' | 'review';
+/** what the middle of the window shows */
+export type View = 'agents' | 'automations' | 'codereview';
 
-export const VIEWS: { id: View; label: string; key: string }[] = [
-  { id: 'agents', label: 'Agents', key: '1' },
-  { id: 'case', label: 'Case', key: '2' },
-  { id: 'requests', label: 'Requests', key: '3' },
-  { id: 'tests', label: 'Tests', key: '4' },
-  { id: 'review', label: 'Review', key: '5' },
+/** what the right panel can hold, as tabs */
+export type Tool = 'live' | 'subagents' | 'case' | 'requests' | 'tests' | 'review' | 'files' | 'terminal' | 'browser' | 'chat' | 'prs';
+
+export const TOOLS: { id: Tool; label: string; icon: string; key?: string; hint: string }[] = [
+  { id: 'live', label: 'Live working', icon: 'activity', key: 'Ctrl \\', hint: 'what the agent tries, and its playbook' },
+  { id: 'case', label: 'Case', icon: 'database', key: 'Ctrl 2', hint: 'the source of truth the agents keep' },
+  { id: 'requests', label: 'Requests', icon: 'request', key: 'Ctrl 3', hint: 'the flow and every request recorded' },
+  { id: 'tests', label: 'Tests', icon: 'beaker', key: 'Ctrl 4', hint: 'hypotheses and measurements' },
+  { id: 'review', label: 'Review', icon: 'diff', key: 'Ctrl 5', hint: 'what the agents changed' },
+  { id: 'subagents', label: 'Subagents', icon: 'sparkle', hint: 'what the agent launched' },
+  { id: 'files', label: 'Files', icon: 'file', key: 'Ctrl P', hint: "the workspace's files" },
+  { id: 'terminal', label: 'Terminal', icon: 'terminal', key: 'Ctrl `', hint: 'a shell in the workspace' },
+  { id: 'browser', label: 'Browser', icon: 'link', key: 'Ctrl Shift B', hint: 'a page beside the agent' },
+  { id: 'chat', label: 'Side chat', icon: 'note', key: 'Ctrl Alt S', hint: 'ask about the session without touching it' },
+  { id: 'prs', label: 'Pull requests', icon: 'diff', hint: "the repository's open pull and merge requests" },
 ];
+
+/** Ctrl+1..5: the agent, then the tools that were screens */
+export const KEYS: (Tool | 'agents')[] = ['agents', 'case', 'requests', 'tests', 'review'];
 
 export interface Toast {
   id: number;
@@ -28,9 +42,25 @@ export interface Composer {
   /** sessions whose context goes with the next message */
   share: string[];
   catalog: boolean;
+  /** files and images going with it */
+  files: Attachment[];
 }
 
-const EMPTY_COMPOSER: Composer = { text: '', share: [], catalog: false };
+const EMPTY_COMPOSER: Composer = { text: '', share: [], catalog: false, files: [] };
+
+/** the whole window scaled: the webview's own zoom in the desktop app, CSS zoom in a browser */
+async function applyZoom(z: number) {
+  if (inTauri()) {
+    try {
+      const { getCurrentWebview } = await import('@tauri-apps/api/webview');
+      await getCurrentWebview().setZoom(z);
+      return;
+    } catch {
+      // an older webview without zoom: CSS does it
+    }
+  }
+  document.documentElement.style.zoom = z === 1 ? '' : String(z);
+}
 
 class AppState {
   snap = $state<Snapshot | null>(null);
@@ -46,7 +76,6 @@ class AppState {
   newAgent = $state(false);
   /** what the New agent dialog opens with (a template from the empty screen) */
   newAgentPreset = $state<{ name: string; goal: string; skills?: string[] } | null>(null);
-  settingsOpen = $state(false);
   composers = $state<Record<string, Composer>>({});
   diffs = $state<Record<string, DiffFile[]>>({});
   /** the machine the workspace is on, when it is not this one (over SSH) */
@@ -54,6 +83,79 @@ class AppState {
   connecting = $state<string | null>(null);
   /** hosts connected to before, most recent first (kept in this window's storage) */
   remoteHosts = $state<string[]>([]);
+  /** the right panel: its tabs, the one in front ('launcher' for the Tools page), and whether it covers the middle */
+  panel = $state<{ open: boolean; tabs: Tool[]; active: Tool | 'launcher'; expanded: boolean }>({ open: true, tabs: ['live'], active: 'live', expanded: false });
+  /** the full-window settings page */
+  settingsPage = $state(false);
+  /** the New investigation dialog */
+  investigationOpen = $state(false);
+  /** what the Files and Browser tools open next (from Recent) */
+  fileToOpen = $state<string | null>(null);
+  browserUrl = $state<string | null>(null);
+
+  newInvestigation() {
+    this.investigationOpen = true;
+  }
+
+  /** the Resume a session dialog, and the agent being moved to another folder */
+  resumeOpen = $state(false);
+  moving = $state<string | null>(null);
+
+  /** an opencode session made an agent here; `inFolder` opens that folder first and resumes it there */
+  async resume(id: string, inFolder?: string) {
+    if (inFolder && inFolder !== this.ws?.dir) {
+      await this.openWorkspace(inFolder);
+      if (this.ws?.dir !== inFolder) return false;
+    }
+    const r = await this.run<{ session: string }>('agent.adopt', { session: id });
+    if (!r) return false;
+    this.select(r.session);
+    return true;
+  }
+
+  /** an agent taken to another folder: that folder becomes the workspace, the agent in it */
+  async moveAgent(session: string, dir: string) {
+    this.loading = true;
+    const r = await this.run<{ session: string; dir: string }>('agent.move', { session, dir });
+    this.loading = false;
+    if (!r) return false;
+    const snap = await this.run<Snapshot>('app.snapshot');
+    if (snap) this.applySnapshot(snap);
+    this.select(r.session);
+    const a = this.agents.find((x) => x.session === r.session);
+    this.toast('ok', `${a ? `${a.letter} · ${a.name}` : 'The agent'} now works in ${r.dir}`);
+    return true;
+  }
+
+  openTool(t: Tool) {
+    if (!this.panel.tabs.includes(t)) this.panel.tabs.push(t);
+    this.panel.active = t;
+    this.panel.open = true;
+  }
+
+  /** a tool's tab in front, or the panel closed if it already was */
+  toggleTool(t: Tool) {
+    if (this.panel.open && this.panel.active === t) this.panel.open = false;
+    else this.openTool(t);
+  }
+
+  closeTool(t: Tool) {
+    const i = this.panel.tabs.indexOf(t);
+    if (i < 0) return;
+    this.panel.tabs.splice(i, 1);
+    if (this.panel.active === t) this.panel.active = this.panel.tabs[Math.max(0, i - 1)] ?? 'launcher';
+  }
+
+  /** the subagent in view, inside the selected agent (null: the agent itself) */
+  sub = $state<string | null>(null);
+  /** bumped when the automations change, so their page reloads */
+  automationsRev = $state(0);
+  /** the Files tool's finder takes the focus (Ctrl+P) */
+  focusFinder = $state(false);
+  /** each open terminal's output: base64 data, or its end */
+  termListeners = new Map<string, (data: string | null, exit: boolean) => void>();
+  /** the start screen's task box takes the focus */
+  focusHome = $state(false);
   /** the agent whose message box takes the focus when it shows (a new agent: type its task) */
   focusComposer = $state<string | null>(null);
   /** a playbook to show in the right panel's preview (from the command palette), before it starts */
@@ -95,7 +197,7 @@ class AppState {
   }
 
   ensureComposer(session: string) {
-    this.composers[session] ??= { text: '', share: [], catalog: false };
+    this.composers[session] ??= { text: '', share: [], catalog: false, files: [] };
   }
 
   /** Case entries (requests have their own screen) that changed since the examiner last looked */
@@ -114,10 +216,27 @@ class AppState {
     return this.agents.filter((a) => a.activity.state === 'waiting');
   }
 
+  /** the window's zoom (Ctrl +, Ctrl -, Ctrl 0), kept in this window's storage */
+  zoom = $state(1);
+  private zoomToast = 0;
+
+  setZoom(z: number, quiet = false) {
+    z = Math.round(Math.min(2.5, Math.max(0.5, z)) * 10) / 10;
+    this.zoom = z;
+    localStorage.setItem('nebula.zoom', String(z));
+    void applyZoom(z);
+    if (quiet) return;
+    this.dismiss(this.zoomToast);
+    this.toast('info', `Zoom ${Math.round(z * 100)}%${z === 1 ? '' : ' · Ctrl 0 resets it'}`);
+    this.zoomToast = this.toastSeq;
+  }
+
   async start() {
     if (this.started) return;
     this.started = true;
     api().listen((ev) => this.onEvent(ev));
+    const z = Number(localStorage.getItem('nebula.zoom') ?? '1');
+    if (z && z !== 1) this.setZoom(z, true);
     try {
       this.remoteHosts = JSON.parse(localStorage.getItem('nebula.remote.hosts') ?? '[]');
     } catch {
@@ -160,13 +279,15 @@ class AppState {
     if (prev !== ws.dir) {
       this.timelines = {};
       this.diffs = {};
+      void this.loadCommands();
       try {
         this.seenSummary = JSON.parse(localStorage.getItem(`nebula.seen.${this.remote ? `${this.remote}:` : ''}${ws.dir}`) ?? '{}');
       } catch {
         this.seenSummary = {};
       }
     }
-    if (!this.selected || !ws.agents.some((a) => a.session === this.selected)) {
+    // a workspace just opened shows its first agent; the start screen (nothing selected) stays as it is
+    if (prev !== ws.dir || (this.selected && !ws.agents.some((a) => a.session === this.selected))) {
       this.selected = this.agents[0]?.session ?? null;
     }
     if (this.selected) void this.loadTimeline(this.selected);
@@ -176,6 +297,17 @@ class AppState {
     const t = this.settings?.theme ?? 'dark';
     const dark = t === 'system' ? matchMedia('(prefers-color-scheme: dark)').matches : t === 'dark';
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    applyLook(this.look, dark);
+  }
+
+  /** colors, fonts, sizes, density, diffs: the settings' appearance with nebula's own values filled in */
+  get look(): Look {
+    return lookOf(this.settings?.appearance);
+  }
+
+  async saveLook(patch: Partial<Look>) {
+    if (!this.settings) return;
+    await this.saveSettings({ ...$state.snapshot(this.settings), appearance: { ...this.look, ...patch } } as Settings);
   }
 
   onEvent(ev: CoreEvent) {
@@ -234,6 +366,12 @@ class AppState {
       case 'resync':
         void this.refresh();
         break;
+      case 'automations':
+        this.automationsRev++;
+        break;
+      case 'term':
+        this.termListeners.get(ev.id)?.(ev.data ?? null, !!ev.exit);
+        break;
     }
   }
 
@@ -290,7 +428,27 @@ class AppState {
     }
   }
 
+  /** a subagent of any agent: the agent and the subagent */
+  subOf(session: string): { agent: Agent; sub: Sub } | null {
+    for (const a of this.ws?.agents ?? []) {
+      const sub = a.subagents?.find((s) => s.session === session);
+      if (sub) return { agent: a, sub };
+    }
+    return null;
+  }
+
+  /** shows a subagent's conversation inside its agent */
+  openSub(session: string) {
+    const found = this.subOf(session);
+    if (!found) return;
+    if (this.selected !== found.agent.session) this.select(found.agent.session);
+    this.view = 'agents';
+    this.sub = session;
+    void this.loadTimeline(session, true);
+  }
+
   select(session: string) {
+    this.sub = null;
     if (this.selected) this.markSeen(this.selected);
     this.markSeen(session);
     this.selected = session;
@@ -370,17 +528,51 @@ class AppState {
     this.loading = false;
   }
 
+  /** opencode's commands for the open workspace (the composer's / menu) */
+  commands = $state<Command[]>([]);
+
+  async loadCommands() {
+    try {
+      this.commands = await api().call<Command[]>('commands.list');
+    } catch {
+      this.commands = [];
+    }
+  }
+
+  /** the model an agent uses, as the workspace lists it (with whether it reads images, and its efforts) */
+  modelOf(agent: Agent) {
+    const m = agent.model ?? this.ws?.defaultModel ?? null;
+    return m ? (this.ws?.models.find((x) => x.id === m.id && x.providerID === m.providerID) ?? null) : null;
+  }
+
   async send(session: string) {
     this.ensureComposer(session);
     const c = this.composers[session];
     const text = c.text.trim();
-    if (!text) return;
-    const params = { session, text, share: [...c.share], catalog: c.catalog };
+    if (!text && !c.files.length) return;
+    // "/name what follows": one of opencode's commands
+    const cmd = text.match(/^\/(\S+)\s*([\s\S]*)$/);
+    const command = cmd && this.commands.some((x) => x.name === cmd[1]) ? cmd[1] : null;
+    const agent = this.agentBy(session);
+    const images = c.files.filter((f) => f.mime?.startsWith('image/'));
+    const model = agent ? this.modelOf(agent) : null;
+    if (images.length && model && model.image === false) {
+      this.toast('warn', `${model.name} does not read images: pick another model for ${agent?.letter ?? 'this agent'}, or remove the image`);
+      return;
+    }
+    // where each file is named in the text (@path): opencode ties the file to those words
+    const files = c.files.map((f) => {
+      const at = f.path ? text.indexOf(`@${f.path}`) : -1;
+      return { name: f.name, path: f.path, data: f.data, ...(at >= 0 ? { mention: { start: at, end: at + f.path!.length + 1, text: `@${f.path}` } } : {}) };
+    });
+    const sent: Composer = { text: c.text, share: [...c.share], catalog: c.catalog, files: [...c.files] };
+    const params = { session, text: command ? cmd![2].trim() : text, command, files, share: sent.share, catalog: sent.catalog };
     c.text = '';
     c.share = [];
     c.catalog = false;
+    c.files = [];
     const r = await this.run('agent.prompt', params);
-    if (r === null) c.text = text;
+    if (r === null) Object.assign(c, sent);
   }
 
   /** text composed elsewhere (a hunk, a request, another agent's answer) added to an agent's draft. The examiner stays
@@ -411,15 +603,25 @@ class AppState {
 
   /** a new agent at once, with no dialog: every skill is there for it to load, the first message is its task, and its
    *  model names it. A template gives it a name and goal up front. */
-  async quickAgent(preset?: { name: string; goal: string; skills?: string[] }) {
+  async quickAgent(preset?: { name: string; goal: string; skills?: string[] }, prompt?: string): Promise<boolean> {
     if ((this.ws?.agents.length ?? 0) >= 8) {
       this.toast('warn', '8 agents are open: archive one first');
-      return;
+      return false;
     }
-    const r = await this.run<{ session: string }>('agent.create', preset ? { name: preset.name, goal: preset.goal, skills: preset.skills ?? [] } : {});
-    if (!r) return;
-    this.focusComposer = r.session;
+    const r = await this.run<{ session: string }>('agent.create', { ...(preset ? { name: preset.name, goal: preset.goal, skills: preset.skills ?? [] } : {}), ...(prompt ? { prompt } : {}) });
+    if (!r) return false;
+    if (!prompt) this.focusComposer = r.session;
     this.select(r.session);
+    return true;
+  }
+
+  /** the start screen, its task box focused: what the next agent works on */
+  showHome() {
+    if (this.selected) this.markSeen(this.selected);
+    this.selected = null;
+    this.sub = null;
+    this.view = 'agents';
+    this.focusHome = true;
   }
 
   async loadSkill(session: string, id: string) {

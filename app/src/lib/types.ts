@@ -65,6 +65,51 @@ export interface Agent {
   archived: boolean;
   activity: Activity;
   model: ModelRef | null;
+  /** the subagents it launched (opencode's child sessions), at any depth, oldest first */
+  subagents: Sub[];
+  /** what it (or one of its subagents) left running in the background, oldest first */
+  jobs?: Job[];
+}
+
+/** a background job of opencode's: a shell command, mostly */
+export interface Job {
+  id: string;
+  kind: 'shell' | 'image' | 'video' | 'codemode' | string;
+  sessionID: string;
+  /** ended: it is over, and nobody can say when or how (its opencode died with it) */
+  status: 'running' | 'completed' | 'error' | 'cancelled' | 'ended';
+  /** another opencode runs it, not nebula's: its output is not readable here */
+  elsewhere?: boolean;
+  title?: string;
+  command?: string;
+  shellID?: string;
+  time: { started: number; completed?: number };
+}
+
+/** an opencode session, to resume as an agent (sessions.browse) */
+export interface SessionRow {
+  id: string;
+  title: string;
+  directory: string;
+  /** in the open workspace's folder */
+  here: boolean;
+  updated: number | null;
+  /** its letter when it already is an agent here */
+  agent: string | null;
+  archived: boolean;
+}
+
+export interface Sub {
+  session: string;
+  parent: string;
+  title: string;
+  /** the kind of agent opencode ran it as: General, Explore… */
+  agent: string;
+  description: string;
+  status: 'running' | 'completed' | 'failed' | 'cancelled' | string;
+  started: number;
+  completed?: number | null;
+  activity: Activity;
 }
 
 export type ItemKind = 'user' | 'text' | 'reasoning' | 'tool' | 'context' | 'skill' | 'shell' | 'error' | 'notice';
@@ -82,6 +127,25 @@ export interface Item {
   error?: string;
   streaming?: boolean;
   ended?: number;
+  /** a subagent call: the session it started */
+  child?: string;
+  /** what came with a message */
+  files?: { name: string; mime?: string; uri?: string; image?: string }[];
+}
+
+/** a file going with the next message: one of the workspace's by its path, or one from this machine (an image pasted
+ *  or dropped) as a data: URL */
+export interface Attachment {
+  name: string;
+  path?: string;
+  data?: string;
+  mime?: string;
+}
+
+/** one of opencode's commands, for the composer's / menu */
+export interface Command {
+  name: string;
+  description?: string;
 }
 
 export type Change = { op: 'upsert'; item: Item } | { op: 'append'; id: string; text: string };
@@ -112,6 +176,10 @@ export interface Model {
   name: string;
   free?: boolean;
   context?: number;
+  /** it reads images (null: the model does not say) */
+  image?: boolean | null;
+  /** its efforts (opencode's variants: low, high, max…) */
+  variants?: string[];
 }
 
 export interface Skill {
@@ -148,6 +216,10 @@ export interface Settings {
   recent: string[];
   theme: 'dark' | 'light' | 'system';
   defaultModel: string;
+  /** the effort a new agent starts with ('' = its model's default) */
+  defaultVariant?: string;
+  /** how the window looks (see lib/look.ts) */
+  appearance?: unknown;
 }
 
 export interface Snapshot {
@@ -178,4 +250,21 @@ export type CoreEvent =
   | { type: 'lists'; snapshot: Snapshot }
   | { type: 'review'; session: string }
   | { type: 'toast'; level: 'info' | 'ok' | 'warn' | 'error'; text: string }
-  | { type: 'resync'; missed: number };
+  | { type: 'resync'; missed: number }
+  | { type: 'term'; id: string; data?: string; exit?: boolean }
+  | { type: 'automations' };
+
+export type Schedule = { kind: 'interval'; minutes: number } | { kind: 'daily'; time: string } | { kind: 'weekdays'; time: string };
+
+export interface Automation {
+  id: string;
+  name: string;
+  prompt: string;
+  schedule: Schedule;
+  workspace: string;
+  enabled: boolean;
+  created: number;
+  by: string;
+  runs: { time: number; agent: string; error: string }[];
+  nextRun?: number | null;
+}

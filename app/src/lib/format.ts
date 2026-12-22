@@ -17,7 +17,27 @@ export function duration(ms: number): string {
   const s = ms / 1000;
   if (s < 60) return `${s < 10 ? s.toFixed(1) : Math.round(s)} s`;
   const m = Math.floor(s / 60);
-  return `${m}m ${Math.round(s % 60)}s`;
+  if (m >= 60) return `${Math.floor(m / 60)}h ${m % 60}m`;
+  return `${m}m ${Math.floor(s % 60)}s`;
+}
+
+/** A shell command in one line that says what it runs: the scripts it writes on the way (heredocs) are left out */
+export function commandLine(command: string): string {
+  const out: string[] = [];
+  let end: string | null = null;
+  for (const line of command.split('\n')) {
+    if (end !== null) {
+      if (line.trim() === end) end = null;
+      continue;
+    }
+    const doc = line.match(/<<-?\s*(['"]?)([A-Za-z_]\w*)\1/);
+    if (doc) end = doc[2];
+    const text = line.replace(/\s+/g, ' ').trim();
+    // a line that only writes the script says nothing when something runs after it
+    if (text) out.push(doc && /^cat\s*>/.test(text) && !/[;|&]/.test(text) ? `\0${text}` : text);
+  }
+  const runs = out.filter((l) => !l.startsWith('\0'));
+  return (runs.length ? runs : out.map((l) => l.replace('\0', ''))).join(' ⏎ ');
 }
 
 export function tokens(n: number): string {

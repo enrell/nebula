@@ -4,7 +4,8 @@
   import { app } from '../../lib/app.svelte';
   import type { Agent } from '../../lib/types';
   import Icon from '../../components/Icon.svelte';
-  import AgentBadge from '../../components/AgentBadge.svelte';
+  import ModelPicker from './ModelPicker.svelte';
+  import EffortPicker from './EffortPicker.svelte';
 
   let { agent }: { agent: Agent } = $props();
   // the Session around this composer is keyed by the agent: this runs once per agent
@@ -29,6 +30,8 @@
     const t = setTimeout(() => (flash = false), 1200);
     return () => clearTimeout(t);
   });
+  let plusOpen = $state(false);
+  let wrap: HTMLDivElement | undefined = $state();
   let skillsOpen = $state(false);
   let skillQuery = $state('');
   let skillIndex = $state(0);
@@ -47,12 +50,110 @@
   });
 
   async function send() {
-    if (!c.text.trim()) return;
+    if (!c.text.trim() && !c.files.length) return;
+    sug = null;
     await app.send(agent.session);
     area?.focus();
   }
 
+  // the menus the text opens: / at the start for opencode's commands, @ for the workspace's files and the other agents
+  type Option = { kind: 'command'; name: string; description?: string } | { kind: 'file'; path: string } | { kind: 'agent'; session: string; letter: string; name: string; color: number };
+  let sug = $state<{ kind: 'command' | 'mention'; start: number; query: string } | null>(null);
+  let options = $state<Option[]>([]);
+  let optIndex = $state(0);
+  let seq = 0;
+  let findTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function detect() {
+    if (!area || area.selectionStart !== area.selectionEnd) return void (sug = null);
+    const before = c.text.slice(0, area.selectionStart);
+    const cmd = before.match(/^\/(\S*)$/);
+    const at = before.match(/(?:^|\s)@([^\s@]*)$/);
+    if (cmd && app.commands.length) sug = { kind: 'command', start: 0, query: cmd[1] };
+    else if (at) sug = { kind: 'mention', start: before.length - at[1].length - 1, query: at[1] };
+    else sug = null;
+    refresh();
+  }
+
+  function refresh() {
+    const n = ++seq;
+    clearTimeout(findTimer);
+    if (!sug) return void (options = []);
+    const q = sug.query.toLowerCase();
+    optIndex = 0;
+    if (sug.kind === 'command') {
+      options = app.commands.filter((x) => x.name.toLowerCase().includes(q)).slice(0, 12).map((x) => ({ kind: 'command' as const, ...x }));
+      return;
+    }
+    const agents: Option[] = others
+      .filter((o) => !q || o.letter.toLowerCase() === q || o.name.toLowerCase().includes(q))
+      .map((o) => ({ kind: 'agent', session: o.session, letter: o.letter, name: o.name, color: o.color }));
+    options = agents;
+    const query = sug.query;
+    findTimer = setTimeout(async () => {
+      const r = await app.run<{ files: string[] }>('files.find', { query });
+      if (n !== seq) return;
+      options = [...agents, ...(r?.files ?? []).slice(0, 10).map((path) => ({ kind: 'file' as const, path }))];
+    }, 90);
+  }
+
+  function pick(o: Option) {
+    if (!sug || !area) return;
+    const end = area.selectionStart;
+    let insert: string;
+    if (o.kind === 'command') insert = `/${o.name} `;
+    else if (o.kind === 'agent') {
+      insert = `@${o.letter} `;
+      if (!c.share.includes(o.session)) c.share = [...c.share, o.session];
+    } else {
+      insert = `@${o.path} `;
+      if (!c.files.some((f) => f.path === o.path)) c.files = [...c.files, { name: o.path, path: o.path }];
+    }
+    const caret = sug.start + insert.length;
+    c.text = c.text.slice(0, sug.start) + insert + c.text.slice(end);
+    sug = null;
+    options = [];
+    queueMicrotask(() => (area?.focus(), area?.setSelectionRange(caret, caret)));
+  }
+
+  // images and files from this machine: pasted, dropped, or picked; they go as data: URLs (20 MB at most each)
+  const MAX = 20 * 1024 * 1024;
+  let dragging = $state(false);
+  let picker: HTMLInputElement | undefined = $state();
+  async function addFiles(list: Iterable<File>) {
+    for (const f of list) {
+      if (f.size > MAX) {
+        app.toast('error', `${f.name} is larger than 20 MB`);
+        continue;
+      }
+      const data = await new Promise<string>((res, rej) => {
+        const r = new FileReader();
+        r.onload = () => res(r.result as string);
+        r.onerror = () => rej(r.error);
+        r.readAsDataURL(f);
+      });
+      c.files = [...c.files, { name: f.name || 'pasted image.png', data, mime: f.type || 'application/octet-stream' }];
+    }
+  }
+  function paste(e: ClipboardEvent) {
+    const files = Array.from(e.clipboardData?.files ?? []);
+    if (!files.length) return;
+    e.preventDefault();
+    void addFiles(files);
+  }
+  function drop(e: DragEvent) {
+    e.preventDefault();
+    dragging = false;
+    if (e.dataTransfer?.files.length) void addFiles(Array.from(e.dataTransfer.files));
+  }
+
   function key(e: KeyboardEvent) {
+    if (sug && options.length) {
+      if (e.key === 'ArrowDown') return void (e.preventDefault(), (optIndex = (optIndex + 1) % options.length));
+      if (e.key === 'ArrowUp') return void (e.preventDefault(), (optIndex = (optIndex - 1 + options.length) % options.length));
+      if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey && !e.isComposing) return void (e.preventDefault(), pick(options[optIndex]));
+      if (e.key === 'Escape') return void (e.preventDefault(), e.stopPropagation(), (sug = null), (options = []));
+    }
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       void send();
@@ -65,6 +166,7 @@
 
   async function loadSkill(id: string) {
     skillsOpen = false;
+    plusOpen = false;
     skillQuery = '';
     await app.loadSkill(agent.session, id);
     area?.focus();
@@ -74,52 +176,44 @@
     if (e.key === 'ArrowDown') (e.preventDefault(), (skillIndex = Math.min(skillIndex + 1, skills.length - 1)));
     else if (e.key === 'ArrowUp') (e.preventDefault(), (skillIndex = Math.max(skillIndex - 1, 0)));
     else if (e.key === 'Enter' && skills[skillIndex]) (e.preventDefault(), loadSkill(skills[skillIndex].id));
-    else if (e.key === 'Escape') (e.stopPropagation(), (skillsOpen = false));
+    else if (e.key === 'Escape') (e.stopPropagation(), (skillsOpen = false), (plusOpen = false));
   }
 </script>
 
 <div class="composer" style="--c: var(--agent-{agent.color % 8})">
-  <div class="chips" role="group" aria-label="Attach to the message">
-    <div class="pop-wrap">
-      <button class="chip" onclick={() => ((skillsOpen = !skillsOpen), (skillIndex = 0))} aria-expanded={skillsOpen} title="Load a skill into {agent.letter}">
-        <Icon name="sparkle" size={13} /> Load skill
-      </button>
-      {#if skillsOpen}
-        <div class="pop" transition:fly={{ y: 6, duration: 150, easing: cubicOut }}>
-          <!-- svelte-ignore a11y_autofocus -->
-          <input class="pop-search" placeholder="Load a skill into {agent.letter}…" bind:value={skillQuery} onkeydown={skillKey} oninput={() => (skillIndex = 0)} autofocus aria-label="Search skills" />
-          <ul class="scroll" role="listbox" aria-label="Skills">
-            {#each skills as s, i (s.id)}
-              <li>
-                <button role="option" aria-selected={i === skillIndex} class:on={i === skillIndex} onclick={() => loadSkill(s.id)} onmouseenter={() => (skillIndex = i)}>
-                  <span class="sname">{s.name}{#if agent.skills.includes(s.id)}<span class="loaded"> · loaded</span>{/if}</span>
-                  {#if s.description}<span class="sdesc ellipsis">{s.description}</span>{/if}
-                </button>
-              </li>
-            {:else}
-              <li class="none faint">No skill matches</li>
-            {/each}
-          </ul>
-        </div>
-      {/if}
+  {#if c.share.length || c.catalog || c.files.length}
+    <div class="with" transition:fly={{ y: 3, duration: 140 }}>
+      <span class="faint">With</span>
+      {#each c.share as x (x)}
+        {@const o = app.agentBy(x)}
+        {#if o}<button class="att" onclick={() => toggleShare(x)} title="{o.letter}'s goal, summary, recent attempts and last answer: click to remove"><span class="ol" style="--oc: var(--agent-{o.color % 8})">{o.letter}</span> {o.name}'s context <Icon name="x" size={10} /></button>{/if}
+      {/each}
+      {#if c.catalog}<button class="att" onclick={() => (c.catalog = false)} title="Click to remove"><Icon name="database" size={11} /> the case catalog <Icon name="x" size={10} /></button>{/if}
+      {#each c.files as f, i (f.path ?? `${i}:${f.name}`)}
+        <span class="att file" title={f.path ? `${f.path}, from the workspace` : f.name}>
+          {#if f.data && f.mime?.startsWith('image/')}<img src={f.data} alt="" />{:else}<Icon name={f.path ? 'file' : 'link'} size={11} />{/if}
+          <span class="ellipsis">{f.name}</span>
+          <button class="rm" aria-label="Remove {f.name}" onclick={() => (c.files = c.files.filter((_, j) => j !== i))}><Icon name="x" size={10} /></button>
+        </span>
+      {/each}
     </div>
-    <span class="sep" aria-hidden="true"></span>
-    <span class="attach faint">Attach context</span>
-    {#each others as o (o.session)}
-      <button class="chip share" class:on={c.share.includes(o.session)} style="--oc: var(--agent-{o.color % 8})" aria-pressed={c.share.includes(o.session)} onclick={() => toggleShare(o.session)} title="Attach what {o.letter} · {o.name} is doing to this message">
-        {#if c.share.includes(o.session)}<Icon name="check" size={12} />{/if}
-        <span class="ol">{o.letter}</span><span class="ellipsis oname">{o.name}</span>
-      </button>
-    {/each}
-    <button class="chip" class:on={c.catalog} aria-pressed={c.catalog} onclick={() => (c.catalog = !c.catalog)} title="Attach the case catalog to this message">
-      {#if c.catalog}<Icon name="check" size={12} />{:else}<Icon name="database" size={12} />{/if} Case catalog
-    </button>
-  </div>
+  {/if}
 
-  <div class="box" class:has-text={!!c.text.trim()}>
-    <span class="to" class:flash aria-hidden="true" title="This message goes to {agent.letter} · {agent.name}">
-      <span class="tl">{agent.letter}</span><span class="tn ellipsis">{agent.name}</span>
-    </span>
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="box" class:has-text={!!c.text.trim()} class:dragging ondragover={(e) => (e.preventDefault(), (dragging = true))} ondragleave={() => (dragging = false)} ondrop={drop}>
+    {#if sug && options.length}
+      <ul class="sug scroll" role="listbox" aria-label={sug.kind === 'command' ? 'Commands' : 'Files and agents'} transition:fly={{ y: 4, duration: 120 }}>
+        {#each options as o, i (o.kind === 'command' ? `c:${o.name}` : o.kind === 'agent' ? `a:${o.session}` : `f:${o.path}`)}
+          <li>
+            <button role="option" aria-selected={i === optIndex} class:on={i === optIndex} onmousedown={(e) => (e.preventDefault(), pick(o))} onmouseenter={() => (optIndex = i)}>
+              {#if o.kind === 'command'}<span class="oname mono">/{o.name}</span>{#if o.description}<span class="odesc faint ellipsis">{o.description}</span>{/if}
+              {:else if o.kind === 'agent'}<span class="ol" style="--oc: var(--agent-{o.color % 8})">{o.letter}</span><span class="oname">{o.name}</span><span class="odesc faint">its context</span>
+              {:else}<Icon name="file" size={12} /><span class="oname mono ellipsis">{o.path}</span>{/if}
+            </button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
     <label class="visually-hidden" for="composer-{agent.session}">Message to {agent.letter} · {agent.name}</label>
     <textarea
       id="composer-{agent.session}"
@@ -127,118 +221,350 @@
       bind:this={area}
       bind:value={c.text}
       onkeydown={key}
+      oninput={detect}
+      onclick={detect}
+      onpaste={paste}
+      onblur={() => setTimeout(() => (sug = null), 120)}
       rows="1"
-      placeholder={working ? 'It is working: your message waits its turn' : !agent.goal ? 'Its task: what should it find out or do?' : 'Message'}
+      placeholder={working ? 'It is working: your message waits its turn' : !agent.goal ? 'Its task: what should it find out or do?' : `Message ${agent.name}: @ for files, / for commands`}
       spellcheck="true"
     ></textarea>
-    {#if !c.text.trim()}<span class="hint faint" aria-hidden="true"><kbd>Enter</kbd> send · <kbd>⇧ Enter</kbd> line</span>{/if}
-    {#if working && !c.text.trim()}
-      <button class="send stop" aria-label="Stop the agent" title="Stop (Ctrl+.)" onclick={() => app.run('agent.interrupt', { session: agent.session })}><Icon name="stop" size={14} /></button>
-    {:else}
-      <button class="send" aria-label="Send to {agent.letter}" title="Send to {agent.letter} (Enter)" disabled={!c.text.trim()} onclick={send}><Icon name="send" size={15} stroke={2} /></button>
-    {/if}
-  </div>
-  {#if c.share.length || c.catalog}
-    <div class="with faint" transition:fly={{ y: -3, duration: 140 }}>
-      With {[...c.share.map((x) => app.agentBy(x)).filter(Boolean).map((x) => `${x!.letter}'s goal, summary, recent attempts and last answer`), ...(c.catalog ? ['the case catalog'] : [])].join(', and ')}
+    <div class="bar">
+      <div class="pop-wrap" bind:this={wrap}>
+        <button class="plus" onclick={() => ((plusOpen = !plusOpen), (skillsOpen = false), (skillIndex = 0))} aria-expanded={plusOpen} aria-label="Add to the message" title="Load a skill, attach another agent's context or the case catalog"><Icon name="plus" size={15} /></button>
+        {#if plusOpen}
+          <div class="pop" transition:fly={{ y: 6, duration: 150, easing: cubicOut }}>
+            {#if skillsOpen}
+              <!-- svelte-ignore a11y_autofocus -->
+              <input class="pop-search" placeholder="Load a skill into {agent.letter}…" bind:value={skillQuery} onkeydown={skillKey} oninput={() => (skillIndex = 0)} autofocus aria-label="Search skills" />
+              <ul class="scroll" role="listbox" aria-label="Skills">
+                {#each skills as s, i (s.id)}
+                  <li>
+                    <button role="option" aria-selected={i === skillIndex} class:on={i === skillIndex} onclick={() => loadSkill(s.id)} onmouseenter={() => (skillIndex = i)}>
+                      <span class="sname">{s.name}{#if agent.skills.includes(s.id)}<span class="loaded"> · loaded</span>{/if}</span>
+                      {#if s.description}<span class="sdesc ellipsis">{s.description}</span>{/if}
+                    </button>
+                  </li>
+                {:else}
+                  <li class="none faint">No skill matches</li>
+                {/each}
+              </ul>
+            {:else}
+              <div class="menu" role="menu">
+                <button role="menuitem" onclick={() => (skillsOpen = true)}><Icon name="sparkle" size={14} /> Load skill <span class="faint more">{app.ws?.skills.length ?? 0}</span></button>
+                <button role="menuitem" onclick={() => ((plusOpen = false), picker?.click())}><Icon name="file" size={14} /> Attach a file or image…</button>
+                {#if others.length}<div class="mlabel">Attach context</div>{/if}
+                {#each others as o (o.session)}
+                  <button role="menuitemcheckbox" aria-checked={c.share.includes(o.session)} class="share" onclick={() => toggleShare(o.session)} title="Attach what {o.letter} · {o.name} is doing">
+                    <span class="ol" style="--oc: var(--agent-{o.color % 8})">{o.letter}</span><span class="ellipsis">{o.name}</span>{#if c.share.includes(o.session)}<Icon name="check" size={13} />{/if}
+                  </button>
+                {/each}
+                <button role="menuitemcheckbox" aria-checked={c.catalog} onclick={() => (c.catalog = !c.catalog)}><Icon name="database" size={14} /> Case catalog {#if c.catalog}<Icon name="check" size={13} />{/if}</button>
+              </div>
+            {/if}
+          </div>
+        {/if}
+      </div>
+      <span class="to" class:flash title="This message goes to {agent.letter} · {agent.name}. Enter sends, Shift+Enter adds a line"><span class="dot-c" aria-hidden="true"></span><span class="ellipsis">{agent.name}</span></span>
+      <span class="grow"></span>
+      <ModelPicker {agent} bare />
+      <EffortPicker {agent} />
+      {#if working && !c.text.trim() && !c.files.length}
+        <button class="send stop" aria-label="Stop the agent" title="Stop (Ctrl+.)" onclick={() => app.run('agent.interrupt', { session: agent.session })}><Icon name="stop" size={12} /></button>
+      {:else}
+        <button class="send" aria-label="Send to {agent.letter}" title="Send to {agent.letter} (Enter)" disabled={!c.text.trim() && !c.files.length} onclick={send}><Icon name="arrow" size={13} /></button>
+      {/if}
     </div>
-  {/if}
+  </div>
+  <input class="visually-hidden" type="file" multiple bind:this={picker} tabindex="-1" aria-hidden="true" onchange={(e) => { const t = e.currentTarget; void addFiles(Array.from(t.files ?? [])).then(() => (t.value = '')); }} />
 </div>
 
-<svelte:window onclick={(e) => skillsOpen && !(e.target as HTMLElement).closest('.pop-wrap') && (skillsOpen = false)} />
+<!-- the path as it was when the click began: a menu item the click replaces is no longer inside the menu -->
+<svelte:window onclick={(e) => plusOpen && wrap && !e.composedPath().includes(wrap) && ((plusOpen = false), (skillsOpen = false))} />
 
 <style>
   .composer {
-    padding: 8px 24px 14px;
-    border-top: 1px solid var(--line);
+    padding: 6px 24px 16px;
     background: var(--bg-1);
   }
-  .chips,
-  .box,
-  .with {
-    max-width: 800px;
+  .with,
+  .box {
+    max-width: 768px;
     margin-left: auto;
     margin-right: auto;
   }
-  .chips {
-    margin-bottom: 8px;
+  .with {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    gap: 5px;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 6px;
+    font-size: var(--text-sm);
   }
-  .attach {
-    font-size: var(--text-xs);
-    margin: 0 2px 0 4px;
-  }
-  .chip {
+  .att {
     display: inline-flex;
     align-items: center;
     gap: 5px;
     height: 22px;
-    max-width: 200px;
-    padding: 0 8px;
-    border: 0;
-    border-radius: 11px;
-    background: var(--raised);
+    padding: 0 7px;
+    border: 1px solid var(--line-2);
+    border-radius: var(--radius-sm);
+    background: var(--bg-2);
     color: var(--text-2);
-    font-size: var(--text-xs);
-    font-weight: 500;
-    transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+    font-size: var(--text-sm);
   }
-  .chip:hover {
+  .att:hover {
     color: var(--text);
-    background: var(--raised-2);
+    border-color: var(--line-3);
   }
-  .chip.on {
+  .box {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 12px 8px 8px 12px;
+    border: 1px solid var(--line-2);
+    border-radius: var(--radius);
+    background: transparent;
+    transition: border-color var(--dur-1) var(--ease);
+  }
+  .box {
+    position: relative;
+  }
+  .box.dragging {
+    border-color: var(--accent);
+    background: var(--accent-bg);
+  }
+  .sug {
+    position: absolute;
+    left: -1px;
+    right: -1px;
+    bottom: calc(100% + 6px);
+    z-index: 35;
+    max-height: 300px;
+    overflow-y: auto;
+    margin: 0;
+    padding: 4px;
+    list-style: none;
+    border-radius: var(--radius-lg);
+    background: var(--bg-2);
+    box-shadow: var(--shadow-pop);
+  }
+  .sug button {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    height: 30px;
+    padding: 0 9px;
+    border: 0;
+    border-radius: var(--radius);
+    background: transparent;
     color: var(--text);
-    background: color-mix(in srgb, var(--oc, var(--accent)) 16%, transparent);
-  }
-  .chip.on :global(.icon) {
-    color: var(--oc, var(--accent));
-  }
-  .ol {
-    font-family: var(--font-mono);
-    font-weight: 600;
-    color: var(--oc);
-  }
-  .oname {
+    text-align: left;
     min-width: 0;
   }
-  .sep {
-    width: 1px;
-    height: 14px;
-    background: var(--line-2);
-    margin: 0 3px;
+  .sug button.on {
+    background: var(--bg-4);
+  }
+  .oname {
+    flex: none;
+    max-width: 60%;
+  }
+  .odesc {
+    min-width: 0;
+    font-size: var(--text-sm);
+  }
+  .att.file {
+    max-width: 260px;
+    padding-right: 2px;
+  }
+  .att.file img {
+    width: 16px;
+    height: 16px;
+    object-fit: cover;
+    border-radius: 2px;
+  }
+  .att .rm {
+    display: grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    border: 0;
+    border-radius: var(--radius);
+    background: transparent;
+    color: var(--text-3);
+  }
+  .att .rm:hover {
+    color: var(--text);
+    background: var(--hover);
+  }
+  .box:focus-within {
+    border-color: color-mix(in srgb, var(--c) 45%, var(--line-3));
+  }
+  textarea {
+    min-height: 52px;
+    max-height: 40vh;
+    padding: 0 4px 0 0;
+    border: 0;
+    outline: none;
+    resize: none;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    line-height: 1.5;
+  }
+  textarea:focus-visible {
+    box-shadow: none;
+  }
+  textarea::placeholder {
+    color: var(--text-3);
+  }
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .grow {
+    flex: 1;
   }
   .pop-wrap {
     position: relative;
   }
+  .plus {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    margin-left: -4px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-2);
+  }
+  .plus:hover,
+  .plus[aria-expanded='true'] {
+    background: var(--hover);
+    color: var(--text);
+  }
+  .to {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    max-width: 260px;
+    color: var(--text-2);
+    font-size: var(--text-sm);
+  }
+  .to.flash {
+    animation: flash 1.2s var(--ease);
+  }
+  @keyframes flash {
+    20%,
+    60% {
+      color: var(--c);
+    }
+  }
+  .dot-c {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--c);
+    flex: none;
+  }
+  .send {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: var(--text);
+    color: var(--bg);
+    transform: rotate(-90deg);
+    transition: background var(--dur-1) var(--ease), opacity var(--dur-1) var(--ease);
+  }
+  .send:disabled {
+    background: #393939;
+    color: var(--text-3);
+  }
+  .send.stop {
+    transform: none;
+    background: var(--bg-4);
+    color: var(--text);
+  }
   .pop {
     position: absolute;
-    bottom: 30px;
-    left: 0;
-    z-index: 30;
-    width: 340px;
+    bottom: 32px;
+    left: -6px;
+    z-index: 40;
+    width: 300px;
+    padding: 5px;
     border-radius: var(--radius-lg);
     background: var(--bg-2);
     box-shadow: var(--shadow-pop);
-    overflow: hidden;
+  }
+  .menu button {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    height: 32px;
+    padding: 0 9px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text);
+    text-align: left;
+    min-width: 0;
+  }
+  .menu button:hover {
+    background: var(--hover);
+  }
+  .menu .ellipsis {
+    flex: 1;
+  }
+  .more {
+    margin-left: auto;
+    font-size: var(--text-xs);
+  }
+  .mlabel {
+    padding: 8px 9px 4px;
+    color: var(--text-3);
+    font-size: var(--text-xs);
+  }
+  .ol {
+    display: inline-grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--oc) 20%, transparent);
+    color: var(--oc);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 600;
+    flex: none;
   }
   .pop-search {
     width: 100%;
-    height: 36px;
-    padding: 0 12px;
+    height: 32px;
+    padding: 0 9px;
     border: 0;
-    border-bottom: 1px solid var(--line-2);
-    background: transparent;
+    border-bottom: 1px solid var(--line);
     outline: none;
+    background: transparent;
+    margin-bottom: 4px;
+  }
+  .pop-search:focus-visible {
+    box-shadow: none;
   }
   .pop ul {
     list-style: none;
     margin: 0;
-    padding: 4px;
+    padding: 0;
     max-height: 280px;
+    overflow-y: auto;
   }
   .pop li button {
     width: 100%;
@@ -248,134 +574,27 @@
     gap: 1px;
     padding: 6px 9px;
     border: 0;
-    border-radius: var(--radius);
+    border-radius: var(--radius-sm);
     background: transparent;
     text-align: left;
   }
   .pop li button.on {
-    background: var(--bg-4);
+    background: var(--hover);
   }
   .sname {
-    font-weight: 500;
+    color: var(--text);
   }
   .loaded {
     color: var(--ok);
-    font-weight: 400;
-    font-size: var(--text-sm);
+    font-size: var(--text-xs);
   }
   .sdesc {
     width: 100%;
-    font-size: var(--text-sm);
     color: var(--text-3);
+    font-size: var(--text-xs);
   }
   .none {
-    padding: 10px;
+    padding: 10px 9px;
     font-size: var(--text-sm);
-  }
-  .box {
-    display: flex;
-    align-items: flex-end;
-    gap: 10px;
-    padding: 7px 7px 7px 7px;
-    border: 1px solid color-mix(in srgb, var(--c) 32%, var(--line-2));
-    border-radius: var(--radius-xl);
-    background: var(--raised);
-    transition: border-color var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease);
-  }
-  .box:focus-within {
-    border-color: color-mix(in srgb, var(--c) 62%, transparent);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 15%, transparent);
-  }
-  .box :global(textarea:focus-visible) {
-    box-shadow: none;
-  }
-  .to {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    max-width: 190px;
-    height: 30px;
-    padding: 0 10px 0 4px;
-    border-radius: 9px;
-    background: color-mix(in srgb, var(--c) 14%, transparent);
-    color: var(--c);
-    font-weight: 600;
-    font-size: var(--text-sm);
-    flex: none;
-  }
-  .tl {
-    display: grid;
-    place-items: center;
-    width: 22px;
-    height: 22px;
-    border-radius: 6px;
-    background: var(--c);
-    color: var(--text-inverse);
-    font-family: var(--font-mono);
-    font-size: 12px;
-  }
-  .flash {
-    animation: flash 0.4s var(--ease) 3;
-  }
-  @keyframes flash {
-    50% {
-      background: color-mix(in srgb, var(--c) 40%, transparent);
-      transform: scale(1.04);
-    }
-  }
-  textarea {
-    flex: 1;
-    min-height: 30px;
-    max-height: 40vh;
-    padding: 5px 0;
-    border: 0;
-    outline: none;
-    resize: none;
-    background: transparent;
-    line-height: 1.5;
-  }
-  textarea::placeholder {
-    color: var(--text-3);
-  }
-  .hint {
-    align-self: center;
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    font-size: var(--text-xs);
-    white-space: nowrap;
-    opacity: 0.7;
-  }
-  .send {
-    display: grid;
-    place-items: center;
-    width: 30px;
-    height: 30px;
-    border: 0;
-    border-radius: 50%;
-    background: var(--c);
-    color: var(--text-inverse);
-    flex: none;
-    transition: transform var(--dur-1) var(--spring), opacity var(--dur-1) var(--ease);
-  }
-  .send:hover:not(:disabled) {
-    transform: scale(1.06);
-  }
-  .send:disabled {
-    opacity: 0.25;
-  }
-  .stop {
-    background: var(--bg-4);
-    color: var(--text);
-  }
-  .with {
-    margin-top: 6px;
-    padding-left: 6px;
-    font-size: var(--text-xs);
-  }
-  @media (max-width: 1350px) {
-    .hint {
-      display: none;
-    }
   }
 </style>

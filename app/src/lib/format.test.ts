@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ago, decodeJwt, duration, mask, money, tokens, until } from './format';
+import { ago, commandLine, decodeJwt, duration, mask, money, tokens, until } from './format';
 
 const enc = (o: object) => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(o)))).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
 
@@ -15,6 +15,15 @@ describe('format', () => {
     expect(duration(850)).toBe('850 ms');
     expect(duration(2500)).toBe('2.5 s');
     expect(duration(125_000)).toBe('2m 5s');
+    expect(duration(358 * 60_000 + 25_000)).toBe('5h 58m');
+  });
+
+  it('commands in one line', () => {
+    expect(commandLine('sleep 5;\n  echo x')).toBe('sleep 5; ⏎ echo x');
+    // a script written and then run: what runs is what matters
+    expect(commandLine("cat > /tmp/a.py <<'PY'\nimport os\nprint(1)\nPY\npython3 /tmp/a.py | tee a.log")).toBe('python3 /tmp/a.py | tee a.log');
+    expect(commandLine("cat > /tmp/a.py <<'PY'\nimport os\nPY")).toBe("cat > /tmp/a.py <<'PY'");
+    expect(commandLine("python3 - <<EOF\nprint(1)\nEOF")).toBe('python3 - <<EOF');
   });
 
   it('numbers', () => {

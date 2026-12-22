@@ -3,7 +3,7 @@
 //! then kept current from the server's events, which arrive in small pieces (text deltas, tool input, tool results).
 
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 
 /// The most of a tool's output the timeline keeps; the rest is a click away in opencode's own session
@@ -36,6 +36,52 @@ pub struct Item {
     pub streaming: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ended: Option<f64>,
+    /// for a subagent call: the session it started
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub child: Option<String>,
+    /// what came with a message: files, folders, images (see `attachment`)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<Value>,
+}
+
+/// The largest image kept in the timeline to show it (base64): bigger ones show by name only
+const IMAGE_SHOWN: usize = 1_500_000;
+
+/// A file sent with a message, as the timeline shows it: its name and type, where it came from, and a small image itself
+pub fn attachment(f: &Value) -> Value {
+    let mime = f.get("mime").and_then(Value::as_str).unwrap_or_default();
+    let uri = f.pointer("/source/uri").or_else(|| f.get("uri")).and_then(Value::as_str).unwrap_or_default();
+    let name = f.get("name").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| uri.rsplit(['/', '\\']).next().unwrap_or("file").to_string());
+    let mut out = json!({ "name": name, "mime": mime });
+    if uri.starts_with("file:") {
+        out["uri"] = json!(uri);
+    }
+    let data = f.get("data").and_then(Value::as_str).unwrap_or_default();
+    if mime.starts_with("image/") && !data.is_empty() && data.len() <= IMAGE_SHOWN {
+        out["image"] = json!(format!("data:{mime};base64,{data}"));
+    } else if uri.starts_with("data:image/") && uri.len() <= IMAGE_SHOWN {
+        out["image"] = json!(uri);
+        out["mime"] = json!(uri[5..].split(';').next().unwrap_or_default());
+    }
+    out
+}
+
+fn attachments(v: &Value) -> Vec<Value> {
+    v.get("files").and_then(Value::as_array).map(|a| a.iter().map(attachment).collect()).unwrap_or_default()
+}
+
+/// The child session a subagent call started or spoke to: its input's sessionID, or the one its output names
+pub fn subagent_child(name: &str, input: Option<&Value>, output: Option<&str>) -> Option<String> {
+    if !matches!(name, "subagent" | "task") {
+        return None;
+    }
+    if let Some(id) = input.and_then(|i| i.get("sessionID").or_else(|| i.get("session_id"))).and_then(Value::as_str) {
+        return Some(id.to_string());
+    }
+    let out = output?;
+    let at = out.find("ses_")?;
+    let id: String = out[at..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+    (id.len() > 8).then_some(id)
 }
 
 fn is_false(b: &bool) -> bool {
@@ -157,6 +203,9 @@ impl Timeline {
         for m in messages {
             t.add_message(m);
         }
+        for it in t.items.iter_mut().filter(|i| i.kind == "tool" && i.child.is_none()) {
+            it.child = subagent_child(it.name.as_deref().unwrap_or_default(), it.input.as_ref(), it.output.as_deref());
+        }
         t
     }
 
@@ -168,6 +217,7 @@ impl Timeline {
             "user" => {
                 let mut it = base("user");
                 it.text = s(m, "text");
+                it.files = attachments(m);
                 let skills: Vec<String> = m.get("skills").and_then(Value::as_array).map(|a| a.iter().map(|x| s(x, "name")).filter(|x| !x.is_empty()).collect()).unwrap_or_default();
                 if !skills.is_empty() {
                     it.name = Some(skills.join(", "));
@@ -178,6 +228,15 @@ impl Timeline {
                 let mut it = base("context");
                 it.text = s(m, "text");
                 it.name = m.get("description").and_then(Value::as_str).map(str::to_string);
+                self.put(it);
+            }
+            // the session was moved to another folder: its tools work there from then on
+            "location-switched" => {
+                let mut it = base("context");
+                let to = m.pointer("/location/directory").and_then(Value::as_str).unwrap_or_default();
+                let from = m.pointer("/previous/location/directory").and_then(Value::as_str).unwrap_or_default();
+                it.text = if from.is_empty() { format!("Moved to {to}") } else { format!("Moved from {from} to {to}") };
+                it.name = Some("moved to another folder".into());
                 self.put(it);
             }
             "skill" => {
@@ -266,14 +325,15 @@ impl Timeline {
                 let p = item.get("payload").cloned().unwrap_or_default();
                 let text = p.get("text").and_then(Value::as_str).map(str::to_string);
                 if let Some(text) = text {
-                    let id = s(&item, "id");
-                    if self.index.contains_key(&id) {
+                    // opencode 2.5 puts the id in the item, 2.6 only in the event (inboxID)
+                    let id = Some(s(&item, "id")).filter(|i| !i.is_empty()).unwrap_or_else(|| s(&d, "inboxID"));
+                    if id.is_empty() || self.index.contains_key(&id) {
                         return out; // already shown (stored, or added when it was sent)
                     }
                     let kind = if item.get("type").and_then(Value::as_str) == Some("synthetic") || p.get("type").and_then(Value::as_str) == Some("synthetic") { "context" } else { "user" };
                     let name = p.get("description").and_then(Value::as_str).map(str::to_string);
                     let queued = item.get("delivery").is_some() && ev.pointer("/data/inboxID").is_none();
-                    out.push(self.put(Item { id, kind: kind.into(), time: created(&item), text, name, status: queued.then(|| "queued".to_string()), ..Default::default() }));
+                    out.push(self.put(Item { id, kind: kind.into(), time: created(&item), text, name, status: queued.then(|| "queued".to_string()), files: attachments(&p), ..Default::default() }));
                 }
             }
             "session.inbox.delivered" => {
@@ -346,6 +406,7 @@ impl Timeline {
                     it.output = output;
                     it.error = error;
                     it.ended = Some(now);
+                    it.child = it.child.take().or_else(|| subagent_child(it.name.as_deref().unwrap_or_default(), it.input.as_ref(), it.output.as_deref()));
                 }));
             }
             "session.skill.activated" => {
@@ -600,5 +661,56 @@ mod tests {
         assert_eq!(a.state, "error");
         assert_eq!(a.error.as_deref(), Some("rate limited"));
         assert!(!a.apply(&ev("session.renamed", json!({}))));
+    }
+
+    #[test]
+    fn files_and_images_sent_with_a_message() {
+        let m = json!({"id": "m1", "type": "user", "time": {"created": 1.0}, "text": "look at @src/a.ts", "files": [
+            {"data": "ZXhw", "mime": "text/plain", "source": {"type": "uri", "uri": "file:///w/src/a.ts"}, "name": "src/a.ts", "mention": {"start": 8, "end": 17, "text": "@src/a.ts"}},
+            {"data": "iVBO", "mime": "image/png", "source": {"type": "inline"}, "name": "shot.png"}
+        ]});
+        let t = Timeline::from_messages(&[m]);
+        let f = &t.items[0].files;
+        assert_eq!(f.len(), 2);
+        assert_eq!(f[0], json!({"name": "src/a.ts", "mime": "text/plain", "uri": "file:///w/src/a.ts"}));
+        assert_eq!(f[1]["image"], "data:image/png;base64,iVBO");
+        // the file's text itself never comes along
+        assert!(f[0].get("data").is_none());
+    }
+
+    #[test]
+    fn a_move_to_another_folder_is_shown() {
+        let t = Timeline::from_messages(&[json!({"id": "m1", "type": "location-switched", "time": {"created": 1.0}, "location": {"directory": "/work/y"}, "previous": {"location": {"directory": "/work/x"}}})]);
+        assert_eq!(t.items.len(), 1);
+        assert_eq!(t.items[0].kind, "context");
+        assert_eq!(t.items[0].text, "Moved from /work/x to /work/y");
+    }
+
+    #[test]
+    fn a_sent_message_is_shown_once() {
+        let mut t = Timeline::default();
+        // shown when it is sent (the prompt's answer, as nebula adds it), then the server's own events, in 2.5's shape
+        // (the id in the item) and in 2.6's (only inboxID)
+        let sent = json!({"type": "session.inbox.enqueued", "data": {"sessionID": "s", "inboxID": "m1", "item": {"id": "m1", "type": "user", "payload": {"text": "ola"}}}});
+        assert_eq!(t.apply(&sent).len(), 1);
+        let v26 = json!({"type": "session.inbox.enqueued", "data": {"sessionID": "s", "inboxID": "m1", "item": {"type": "user", "payload": {"text": "ola"}, "delivery": "steer"}}});
+        assert!(t.apply(&v26).is_empty(), "the 2.6 event names the same message");
+        assert!(t.apply(&sent).is_empty());
+        assert_eq!(t.items.iter().filter(|i| i.kind == "user").count(), 1);
+        // a message sent from elsewhere (opencode's own UI) still shows, under its inbox id
+        let other = json!({"type": "session.inbox.enqueued", "data": {"sessionID": "s", "inboxID": "m2", "item": {"type": "user", "payload": {"text": "from the TUI"}}}});
+        assert_eq!(t.apply(&other).len(), 1);
+        assert_eq!(t.items.last().unwrap().id, "m2");
+    }
+
+    #[test]
+    fn a_subagent_call_names_its_session() {
+        let mut t = Timeline::default();
+        t.apply(&ev("session.tool.input.started", json!({"assistantMessageID": "m", "id": "c1", "name": "subagent"})));
+        t.apply(&ev("session.tool.called", json!({"assistantMessageID": "m", "id": "c1", "input": {"agent": "general", "description": "Reply only Olá", "prompt": "x"}})));
+        t.apply(&ev("session.tool.success", json!({"assistantMessageID": "m", "id": "c1", "content": [{"type": "text", "text": "The subagent is working in the background (sessionID: ses_d66602bbdffetEwPCxeOsUpZfj). You will receive"}]})));
+        assert_eq!(t.items[0].child.as_deref(), Some("ses_d66602bbdffetEwPCxeOsUpZfj"));
+        assert_eq!(subagent_child("subagent", Some(&json!({"sessionID": "ses_abcdefghij"})), None).as_deref(), Some("ses_abcdefghij"));
+        assert!(subagent_child("bash", None, Some("ses_abcdefghij")).is_none());
     }
 }

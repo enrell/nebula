@@ -4,7 +4,8 @@
   import type { Agent, Model } from '../../lib/types';
   import Icon from '../../components/Icon.svelte';
 
-  let { agent }: { agent: Agent } = $props();
+  // with an agent: the model it uses; without one: the model new agents start with (nebula's default)
+  let { agent, bare = false }: { agent?: Agent; bare?: boolean } = $props();
   let open = $state(false);
   let q = $state('');
   const models = $derived(
@@ -12,7 +13,11 @@
       .filter((m) => !q || `${m.name} ${m.providerID}/${m.id}`.toLowerCase().includes(q.toLowerCase()))
       .sort((a, b) => Number(!!b.free) - Number(!!a.free) || a.name.localeCompare(b.name)),
   );
-  const current = $derived(agent.model ?? app.ws?.defaultModel ?? null);
+  const chosen = $derived.by(() => {
+    const [providerID, ...rest] = (app.settings?.defaultModel ?? '').split('/');
+    return providerID && rest.length ? { providerID, id: rest.join('/') } : null;
+  });
+  const current = $derived((agent ? agent.model : chosen) ?? app.ws?.defaultModel ?? null);
   const label = $derived.by(() => {
     if (!current) return 'Default model';
     const m = app.ws?.models.find((x) => x.id === current.id && x.providerID === current.providerID);
@@ -22,13 +27,14 @@
   async function pick(m: Model) {
     open = false;
     q = '';
-    await app.run('agent.model', { session: agent.session, model: { id: m.id, providerID: m.providerID } });
+    if (agent) await app.run('agent.model', { session: agent.session, model: { id: m.id, providerID: m.providerID } });
+    else if (app.settings) await app.saveSettings({ ...$state.snapshot(app.settings), defaultModel: `${m.providerID}/${m.id}` });
   }
 </script>
 
-<div class="picker">
-  <button class="trigger" onclick={() => (open = !open)} aria-expanded={open} title="The model this agent uses">
-    <Icon name="sparkle" size={13} />
+<div class="picker" class:bare>
+  <button class="trigger" onclick={() => (open = !open)} aria-expanded={open} title={agent ? 'The model this agent uses' : 'The model new agents start with'} disabled={!app.ws}>
+    {#if !bare}<Icon name="sparkle" size={13} />{/if}
     <span class="ellipsis">{label}</span>
     <Icon name="chevron-down" size={12} />
   </button>
@@ -53,7 +59,8 @@
   {/if}
 </div>
 
-<svelte:window onclick={(e) => open && !(e.target as HTMLElement).closest('.picker') && (open = false)} />
+<!-- the path as it was when the click began: what the click replaced still counts as inside -->
+<svelte:window onclick={(e) => open && !e.composedPath().some((n) => n instanceof HTMLElement && n.classList.contains('picker')) && (open = false)} />
 
 <style>
   .picker {
@@ -75,6 +82,21 @@
   .trigger:hover {
     color: var(--text);
     background: var(--bg-2);
+  }
+  .bare .trigger {
+    height: 24px;
+    padding: 0 6px;
+    border: 0;
+    color: var(--text);
+    font-weight: 500;
+    font-size: var(--text-sm);
+  }
+  .bare .trigger:hover {
+    background: var(--hover);
+  }
+  .bare .pop {
+    top: auto;
+    bottom: 30px;
   }
   .pop {
     position: absolute;

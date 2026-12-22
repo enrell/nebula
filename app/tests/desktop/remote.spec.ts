@@ -14,11 +14,16 @@ test('a workspace on another machine over SSH', async () => {
   page.on('pageerror', (e) => errors.push(e.message));
   const shot = (name: string) => page.screenshot({ path: `${process.env.NEBULA_DESKTOP_SHOTS ?? '.'}/remote-${name}.png` });
 
-  await expect(page.getByRole('heading', { name: 'Open a workspace' })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('heading', { name: 'What should we work on?' })).toBeVisible({ timeout: 30_000 });
+  const machine = page.locator('.pick .pbtn').first();
+  const folder = page.locator('.pick .pbtn').nth(1);
+  await machine.click();
   await page.getByLabel('SSH host').fill(host);
   await shot('welcome');
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
-  await expect(page.getByRole('heading', { name: `Open a workspace on ${host}` })).toBeVisible({ timeout: 60_000 });
+  await expect(machine).toContainText(host, { timeout: 60_000 });
+  await expect(folder).toBeEnabled({ timeout: 60_000 });
+  await folder.click();
   // the folders there, browsed: a path typed in the filter goes there, then that folder is opened
   const folders = page.locator('.browser');
   await expect(folders.locator('.crumb').first()).toBeVisible({ timeout: 20_000 });
@@ -40,15 +45,16 @@ test('a workspace on another machine over SSH', async () => {
   await dialog.getByRole('button', { name: 'Create agent' }).click();
   const session = page.getByRole('region', { name: 'A · Login and session' });
   await expect(session.locator('.text .md').last()).toContainText('x-device-sig', { timeout: 30_000 });
-  await expect(page.locator('.sidebar .card .doing')).toContainText('x-device-sig', { timeout: 30_000 });
+  await expect(page.locator('.nav .agent').first()).toHaveAttribute('title', /x-device-sig/, { timeout: 30_000 });
   await shot('agents');
 
   // back to this machine
   await page.keyboard.press('Control+k');
   await page.getByLabel('Search commands').fill(`disconnect from ${host}`);
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('heading', { name: 'Open a workspace', exact: true })).toBeVisible({ timeout: 20_000 });
-  await expect(page.locator('.host', { hasText: host })).toBeVisible(); // remembered for next time
+  await expect(machine).toContainText('Local', { timeout: 20_000 });
+  await machine.click();
+  await expect(page.locator('.pick .pop button', { hasText: host })).toBeVisible(); // remembered for next time
   expect(errors).toEqual([]);
   await browser.close();
 });

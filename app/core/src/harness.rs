@@ -9,6 +9,8 @@ use crate::summary;
 use crate::timeline::{session_of, Activity, Timeline};
 use anyhow::{anyhow, bail, Context, Result};
 use parking_lot::Mutex;
+use base64::Engine as _;
+use serde::Serialize;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -44,6 +46,94 @@ struct Ws {
     version: String,
     url: String,
     status: String,
+    /// the subagents the agents launched (opencode's child sessions), by their own session
+    children: HashMap<String, Sub>,
+    /// work the agents left running in the background (shell commands, mostly), by job id, with its agent as "root"
+    jobs: HashMap<String, Value>,
+}
+
+/// A subagent: a child session an agent (or another subagent) launched with opencode's subagent tool
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Sub {
+    session: String,
+    parent: String,
+    title: String,
+    /// the kind of agent opencode ran it as (General, Explore, ...)
+    agent: String,
+    description: String,
+    /// running | completed | failed | cancelled
+    status: String,
+    started: f64,
+    completed: Option<f64>,
+    /// a side chat, not a subagent: not listed with them
+    #[serde(skip)]
+    side: bool,
+}
+
+impl Sub {
+    fn from_session(info: &Value, parent: &str) -> Sub {
+        let st = |k: &str| info.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+        let done = info.pointer("/time/idle").and_then(Value::as_f64).is_some() || info.get("outcome").is_some();
+        Sub {
+            session: st("id"),
+            parent: parent.to_string(),
+            title: st("title"),
+            agent: st("agent"),
+            description: String::new(),
+            status: if done { info.get("outcome").and_then(Value::as_str).map(|o| if o == "succeeded" { "completed" } else { o }).unwrap_or("completed").to_string() } else { "running".into() },
+            started: info.pointer("/time/created").and_then(Value::as_f64).unwrap_or_else(now_ms),
+            completed: info.pointer("/time/idle").and_then(Value::as_f64),
+            side: false,
+        }
+    }
+}
+
+/// What a background command shown (or listed) as running really is, from what opencode knows of its shell. `alive` is
+/// whether another opencode runs it, for a shell this one does not know.
+fn settle(job: &mut Value, shell: Option<&Value>, alive: bool) {
+    let status = match shell.and_then(|s| s.get("status")).and_then(Value::as_str) {
+        Some("running") => "running",
+        Some("exited") => "completed",
+        Some("killed") => "cancelled",
+        Some(_) => "error",
+        None if alive => {
+            job["elsewhere"] = json!(true);
+            "running"
+        }
+        // it ended, and nobody can say when or how
+        None => "ended",
+    };
+    job["status"] = json!(status);
+    if let Some(t) = shell.and_then(|s| s.pointer("/time/completed")) {
+        job["time"]["completed"] = t.clone();
+    }
+}
+
+impl Ws {
+    /// the agent a session belongs to: itself, or the agent whose subagent (at any depth) it is
+    fn root_of(&self, session: &str) -> Option<String> {
+        let mut at = session.to_string();
+        for _ in 0..16 {
+            if self.state.agent(&at).is_some() {
+                return Some(at);
+            }
+            at = self.children.get(&at)?.parent.clone();
+        }
+        None
+    }
+
+    fn subagents_of(&self, agent: &str) -> Vec<Value> {
+        let mut subs: Vec<&Sub> = self.children.values().filter(|s| !s.side && self.root_of(&s.session).as_deref() == Some(agent)).collect();
+        subs.sort_by(|a, b| a.started.total_cmp(&b.started));
+        subs.iter()
+            .map(|s| {
+                let mut v = serde_json::to_value(s).unwrap_or_default();
+                v["activity"] = serde_json::to_value(self.activity.get(&s.session).cloned().unwrap_or_else(Activity::idle)).unwrap_or_default();
+                v
+            })
+            .collect()
+    }
 }
 
 struct Inner {
@@ -55,6 +145,10 @@ struct Inner {
     mcp_url: Mutex<String>,
     generation: AtomicU64,
     summaries: Mutex<(HashSet<String>, HashMap<String, f64>)>,
+    terms: crate::term::Terms,
+    /// a workspace whose opencode ended, to open again (restart_loop)
+    restart: Mutex<Option<PathBuf>>,
+    restart_wake: tokio::sync::Notify,
 }
 
 #[derive(Clone)]
@@ -72,6 +166,9 @@ impl Hub {
             mcp_url: Mutex::new(String::new()),
             generation: AtomicU64::new(0),
             summaries: Mutex::new((HashSet::new(), HashMap::new())),
+            terms: crate::term::Terms::default(),
+            restart: Mutex::new(None),
+            restart_wake: tokio::sync::Notify::new(),
         }))
     }
 
@@ -112,6 +209,10 @@ impl Hub {
         let mut v = serde_json::to_value(a).unwrap_or_default();
         v["activity"] = serde_json::to_value(ws.activity.get(&a.session).cloned().unwrap_or_else(Activity::idle)).unwrap_or_default();
         v["model"] = ws.sessions.get(&a.session).and_then(|s| s.get("model").cloned()).unwrap_or(Value::Null);
+        v["subagents"] = Value::Array(ws.subagents_of(&a.session));
+        let mut jobs: Vec<Value> = ws.jobs.values().filter(|j| j["root"] == json!(a.session)).cloned().collect();
+        jobs.sort_by(|x, y| x.pointer("/time/started").and_then(Value::as_f64).unwrap_or(0.0).total_cmp(&y.pointer("/time/started").and_then(Value::as_f64).unwrap_or(0.0)));
+        v["jobs"] = Value::Array(jobs);
         v
     }
 
@@ -153,6 +254,10 @@ impl Hub {
                     "id": m.get("modelID").or_else(|| m.get("id")), "providerID": m.get("providerID"), "name": m.get("name"),
                     "free": m.get("cost").and_then(Value::as_array).is_some_and(|c| c.iter().all(|t| t.get("input").and_then(Value::as_f64) == Some(0.0) && t.get("output").and_then(Value::as_f64) == Some(0.0))),
                     "context": m.pointer("/limit/context"),
+                    // whether it reads images, and its efforts (opencode's variants: low, high, max…)
+                    // null when the model does not say: nebula then lets the image go and opencode decides
+                    "image": m.pointer("/capabilities/input").and_then(Value::as_array).map(|i| i.iter().any(|x| x == "image")),
+                    "variants": m.get("variants").and_then(Value::as_array).map(|v| v.iter().filter_map(|x| x.get("id").cloned()).collect::<Vec<_>>()).unwrap_or_default(),
                 })).collect::<Vec<_>>(),
                 "defaultModel": ws.default_model,
             })
@@ -177,12 +282,149 @@ impl Hub {
             }
             // the folders of this machine, to choose a workspace on it
             "fs.list" => crate::fs::list(&s("dir"), p.get("hidden").and_then(Value::as_bool).unwrap_or(false)),
+            // the workspace's files (the Files tool): never outside the workspace
+            "files.entries" => crate::fs::entries(&self.ws_dir()?, &s("dir")),
+            "files.read" => crate::fs::read(&self.ws_dir()?, &s("path")),
+            "files.find" => crate::fs::find(&self.ws_dir()?, &s("query"), 50),
+            // terminals in the workspace
+            "term.open" => {
+                let dir = self.ws_dir()?;
+                let hub = self.clone();
+                let n = |k: &str, d: u16| p.get(k).and_then(Value::as_u64).map(|v| v as u16).unwrap_or(d);
+                let id = self.0.terms.open(&dir, n("cols", 100), n("rows", 30), Arc::new(move |id: &str, data: Option<&[u8]>| match data {
+                    Some(b) => hub.emit("term", json!({"id": id, "data": base64::engine::general_purpose::STANDARD.encode(b)})),
+                    None => hub.emit("term", json!({"id": id, "exit": true})),
+                }))?;
+                Ok(json!({"id": id}))
+            }
+            "term.write" => {
+                self.0.terms.write(&s("id"), s("data").as_bytes())?;
+                Ok(json!(true))
+            }
+            "term.resize" => {
+                let n = |k: &str| p.get(k).and_then(Value::as_u64).unwrap_or(0) as u16;
+                self.0.terms.resize(&s("id"), n("cols"), n("rows"))?;
+                Ok(json!(true))
+            }
+            "term.close" => {
+                self.0.terms.close(&s("id"));
+                Ok(json!(true))
+            }
+            "chat.open" => self.side_chat(&s("session")).await,
+            "automations.list" => {
+                let now = now_ms();
+                let all = crate::automations::load();
+                Ok(json!({"automations": all.iter().map(|a| {
+                    let mut v = serde_json::to_value(a).unwrap_or_default();
+                    v["nextRun"] = json!(a.next_run(now));
+                    v
+                }).collect::<Vec<_>>()}))
+            }
+            "automations.put" => {
+                let mut a: crate::automations::Automation = serde_json::from_value(p.get("automation").cloned().unwrap_or_default()).context("automation")?;
+                if a.id.is_empty() {
+                    a.id = format!("auto-{}", random_id());
+                    a.created = now_ms();
+                    a.by = "examiner".into();
+                }
+                if a.workspace.is_empty() {
+                    a.workspace = self.ws_dir()?.to_string_lossy().to_string();
+                }
+                a.check()?;
+                let mut all = crate::automations::load();
+                match all.iter_mut().find(|x| x.id == a.id) {
+                    Some(x) => {
+                        let runs = std::mem::take(&mut x.runs);
+                        *x = a.clone();
+                        x.runs = runs;
+                    }
+                    None => all.push(a.clone()),
+                }
+                crate::automations::save(&all)?;
+                self.emit("automations", json!({}));
+                Ok(json!({"id": a.id}))
+            }
+            "automations.remove" => {
+                let id = s("id");
+                let mut all = crate::automations::load();
+                all.retain(|a| a.id != id);
+                crate::automations::save(&all)?;
+                self.emit("automations", json!({}));
+                Ok(json!(true))
+            }
+            "automations.run" => {
+                let id = s("id");
+                let a = crate::automations::load().into_iter().find(|a| a.id == id).ok_or_else(|| anyhow!("no automation {id}"))?;
+                self.run_automation(&a).await
+            }
+            // the agents archived in this workspace, newest first, for Settings > Session history
+            "agents.archived" => self.with_ws(|ws| {
+                let mut v: Vec<&Agent> = ws.state.agents.iter().filter(|a| a.archived).collect();
+                v.sort_by(|a, b| b.created.total_cmp(&a.created));
+                Ok(json!({"agents": v.iter().map(|a| json!({"session": a.session, "letter": a.letter, "name": a.name, "goal": a.goal, "summary": a.summary, "created": a.created})).collect::<Vec<_>>()}))
+            }),
+            "prs.list" => self.pull_requests().await,
+            "prs.diff" => {
+                let dir = self.ws_dir().unwrap_or_else(|_| crate::fs::home());
+                let n = p.get("number").and_then(Value::as_u64).unwrap_or(0).to_string();
+                // a pull request of another repository (Code Review): -R owner/name
+                let repo = s("repo");
+                let out = if s("tool") == "glab" {
+                    crate::cli::run("glab", &["mr", "diff", &n], Some(&dir), 30).await?
+                } else if !repo.is_empty() {
+                    crate::cli::run("gh", &["pr", "diff", &n, "-R", &repo], None, 30).await?
+                } else {
+                    crate::cli::run("gh", &["pr", "diff", &n], Some(&dir), 30).await?
+                };
+                if !out.ok {
+                    bail!("{}", out.stderr.trim());
+                }
+                Ok(json!({"text": out.stdout}))
+            }
+            "review.requested" => self.review_requested().await,
+            "connectors.status" => Ok(self.connectors().await),
             "fs.mkdir" => Ok(json!({ "path": crate::fs::mkdir(&s("dir"), &s("name"))? })),
             "workspace.close" => {
                 self.close().await;
                 Ok(self.snapshot())
             }
             "agent.create" => self.create_agent(&p).await,
+            // a background job stopped: the command it runs is interrupted
+            "job.cancel" => self.stop_job(&s("id")).await,
+            // what a background shell command printed: from `cursor` on, or its last `tail` bytes
+            "job.output" => {
+                let dir = self.ws_dir()?;
+                let c = self.client()?;
+                let shell = s("shell");
+                let cursor = match p.get("cursor").and_then(Value::as_u64) {
+                    Some(at) => at,
+                    None => {
+                        let size = c.shell_output(&dir, &shell, 0, 1).await?.get("size").and_then(Value::as_u64).unwrap_or(0);
+                        size.saturating_sub(p.get("tail").and_then(Value::as_u64).unwrap_or(65_536))
+                    }
+                };
+                c.shell_output(&dir, &shell, cursor, 262_144).await
+            }
+            // opencode's commands for the workspace, for the composer's / menu
+            "commands.list" => {
+                let dir = self.ws_dir()?;
+                let list = self.client()?.commands(&dir).await?;
+                Ok(json!(list.iter().map(|c| json!({"name": c.get("name"), "description": c.get("description")})).collect::<Vec<_>>()))
+            }
+            // opencode's sessions that are not agents here yet, to resume one: this folder's, or all of them
+            "sessions.browse" => {
+                let flag = |k: &str| p.get(k).and_then(Value::as_bool).unwrap_or(false);
+                self.browse_sessions(flag("all"), &s("query"), flag("archived"), p.get("limit").and_then(Value::as_u64).unwrap_or(100) as usize).await
+            }
+            // a session archived in opencode (out of its lists), or brought back
+            "sessions.archive" => {
+                self.client()?.archive(&s("session"), p.get("archived").and_then(Value::as_bool).unwrap_or(true)).await?;
+                Ok(json!(true))
+            }
+            // an opencode session made an agent of this workspace (moved here first when it is in another folder)
+            "agent.adopt" => self.adopt_session(&s("session")).await,
+            // an agent taken to another folder, which becomes the workspace
+            "agent.move" => self.move_agent(&s("session"), &crate::fs::expand(&s("dir"))).await,
             "agent.update" => {
                 let session = s("session");
                 self.with_ws(|ws| {
@@ -421,6 +663,40 @@ impl Hub {
                 Err(_) => {}
             }
         }
+        // the subagents the agents launched before: opencode's child sessions in this folder, at any depth
+        let mut children: HashMap<String, Sub> = HashMap::new();
+        if let Ok(all) = client.sessions(&dir).await {
+            let parents: HashMap<String, String> = all
+                .iter()
+                .filter_map(|s| Some((s.get("id")?.as_str()?.to_string(), s.get("parentID")?.as_str()?.to_string())))
+                .collect();
+            let agents: std::collections::HashSet<String> = state.agents.iter().filter(|a| !a.archived).map(|a| a.session.clone()).collect();
+            for s in &all {
+                let (Some(id), Some(parent)) = (s.get("id").and_then(Value::as_str), s.get("parentID").and_then(Value::as_str)) else { continue };
+                let mut at = parent.to_string();
+                let mut ours = false;
+                for _ in 0..16 {
+                    if agents.contains(&at) {
+                        ours = true;
+                        break;
+                    }
+                    match parents.get(&at) {
+                        Some(p) => at = p.clone(),
+                        None => break,
+                    }
+                }
+                if ours {
+                    children.insert(id.to_string(), Sub::from_session(s, parent));
+                }
+            }
+        }
+        for a in state.agents.iter().filter(|a| !a.archived) {
+            if let Some(side) = &a.side {
+                let mut sub = Sub::from_session(&json!({"id": side, "title": "Side chat", "agent": "side"}), &a.session);
+                sub.side = true;
+                children.insert(side.clone(), sub);
+            }
+        }
         {
             let mut s = self.0.settings.lock();
             s.remember(&dir);
@@ -441,10 +717,14 @@ impl Hub {
             version: server.version.clone(),
             url,
             status: "running".into(),
+            children,
+            jobs: HashMap::new(),
         });
         *self.0.client.lock() = Some(client.clone());
         *self.0.server.lock().await = Some(server);
         self.refresh_lists().await;
+        // what the agents left running before, when the opencode is one that went on without nebula
+        self.sync_background().await;
         // opencode loads skills in the background: an empty first list is asked again
         if self.with_ws(|ws| Ok(ws.skills.is_empty())).unwrap_or(false) {
             let hub = self.clone();
@@ -474,6 +754,7 @@ impl Hub {
 
     pub async fn close(&self) {
         self.0.generation.fetch_add(1, Ordering::SeqCst);
+        self.0.terms.close_all();
         if let Some(ws) = self.0.ws.lock().take() {
             Self::save_state(&ws);
         }
@@ -531,10 +812,36 @@ impl Hub {
                     return;
                 }
                 self.on_event(&ev);
+                // what ended while nobody listened sent its event to nobody
+                if ev.get("type").and_then(Value::as_str) == Some("server.connected") {
+                    let hub = self.clone();
+                    tokio::spawn(async move { hub.sync_background().await });
+                }
                 backoff = Duration::from_millis(400);
             }
             let why = reader.await.ok().and_then(|r| r.err()).map(|e| format!("{e:#}"));
             if self.0.generation.load(Ordering::SeqCst) != generation {
+                return;
+            }
+            // the opencode nebula started has ended: it starts again, unless it ends as soon as it starts
+            let ended = {
+                let mut g = self.0.server.lock().await;
+                g.as_mut().and_then(|s| s.ended().map(|why| (why, s.uptime())))
+            };
+            if let Some((why, up)) = ended {
+                if self.0.generation.load(Ordering::SeqCst) != generation {
+                    return;
+                }
+                if up < Duration::from_secs(20) {
+                    self.set_status("failed", Some(format!("opencode ended: {why}")));
+                    return;
+                }
+                tracing::warn!("opencode ended ({why}); starting it again");
+                self.toast("warn", format!("opencode ended ({why}). Starting it again."));
+                let Ok(dir) = self.with_ws(|ws| Ok(ws.dir.clone())) else { return };
+                self.set_status("reconnecting", Some(format!("opencode ended: {why}")));
+                *self.0.restart.lock() = Some(dir);
+                self.0.restart_wake.notify_one();
                 return;
             }
             self.set_status("reconnecting", why);
@@ -559,6 +866,15 @@ impl Hub {
     /// One event from the opencode server
     pub fn on_event(&self, ev: &Value) {
         let ty = ev.get("type").and_then(Value::as_str).unwrap_or_default();
+        // subagents: a child session of an agent (or of one of its subagents) is followed like the agent itself
+        if ty == "session.created" || ty == "experimental.job.updated" {
+            if let Some(root) = self.track_subagent(ty, ev) {
+                self.emit_agent(&root);
+            }
+            if ty == "experimental.job.updated" {
+                return;
+            }
+        }
         let Some(session) = session_of(ev) else {
             if matches!(ty, "skill.updated" | "model.updated" | "provider.updated" | "config.updated") {
                 let hub = self.clone();
@@ -573,6 +889,20 @@ impl Hub {
             let mut g = self.0.ws.lock();
             let Some(ws) = g.as_mut() else { return };
             if ws.state.agent(&session).is_none() {
+                // a subagent: its timeline and state, shown under its agent
+                if ws.children.contains_key(&session) {
+                    ws.timelines.entry(session.clone()).or_default();
+                    let changes = ws.timelines.get_mut(&session).map(|t| t.apply(ev)).unwrap_or_default();
+                    let act = ws.activity.entry(session.clone()).or_insert_with(Activity::idle).apply(ev);
+                    let root = ws.root_of(&session);
+                    drop(g);
+                    if !changes.is_empty() {
+                        self.emit("timeline", json!({"session": session, "changes": changes}));
+                    }
+                    if let Some(root) = root.filter(|_| act) {
+                        self.emit_agent(&root);
+                    }
+                }
                 return;
             }
             let changes = ws.timelines.get_mut(&session).map(|t| t.apply(ev)).unwrap_or_default();
@@ -598,6 +928,381 @@ impl Hub {
             "session.step.ended" => self.schedule_summary(&session, 4000),
             _ => {}
         }
+    }
+
+    /// A subagent started (a child session) or changed state (opencode's job); the agent it belongs to
+    fn track_subagent(&self, ty: &str, ev: &Value) -> Option<String> {
+        let mut g = self.0.ws.lock();
+        let ws = g.as_mut()?;
+        if ty == "session.created" {
+            let d = ev.get("data")?;
+            let parent = d.get("parentID").and_then(Value::as_str)?;
+            let id = d.get("sessionID").and_then(Value::as_str)?;
+            ws.root_of(parent)?;
+            let mut sub = Sub::from_session(&json!({"id": id, "title": d.get("title"), "agent": d.get("agent")}), parent);
+            sub.status = "running".into();
+            sub.started = now_ms();
+            ws.children.entry(id.to_string()).or_insert(sub);
+            ws.timelines.entry(id.to_string()).or_default();
+            if let Some(m) = d.get("model") {
+                ws.sessions.insert(id.to_string(), json!({"model": m}));
+            }
+            return ws.root_of(id);
+        }
+        let info = ev.pointer("/data/info")?;
+        if info.get("kind").and_then(Value::as_str) != Some("subagent") {
+            return Self::track_job(ws, info);
+        }
+        let parent = info.get("sessionID").and_then(Value::as_str)?;
+        let id = info.get("childSessionID").or_else(|| info.get("id")).and_then(Value::as_str)?;
+        ws.root_of(parent)?;
+        let st = |k: &str| info.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+        let sub = ws.children.entry(id.to_string()).or_insert_with(|| Sub::from_session(&json!({"id": id}), parent));
+        sub.parent = parent.to_string();
+        for (field, key) in [(&mut sub.title, "title"), (&mut sub.agent, "agent"), (&mut sub.description, "description"), (&mut sub.status, "status")] {
+            let v = st(key);
+            if !v.is_empty() {
+                *field = v;
+            }
+        }
+        if let Some(t) = info.pointer("/time/started").and_then(Value::as_f64) {
+            sub.started = t;
+        }
+        sub.completed = info.pointer("/time/completed").and_then(Value::as_f64);
+        ws.timelines.entry(id.to_string()).or_default();
+        ws.root_of(id)
+    }
+
+    /// Opens again the workspaces whose opencode ended (the event loop asks; it cannot open one itself)
+    pub async fn restart_loop(&self) {
+        loop {
+            self.0.restart_wake.notified().await;
+            let Some(dir) = self.0.restart.lock().take() else { continue };
+            if self.with_ws(|ws| Ok(ws.dir == dir)).unwrap_or(false) {
+                if let Err(e) = self.open(&dir).await {
+                    self.toast("error", format!("opencode did not start again: {e:#}"));
+                }
+            }
+        }
+    }
+
+    /// A background job (a shell command, an image…) of one of the agents or of their subagents: kept under its agent
+    fn track_job(ws: &mut Ws, info: &Value) -> Option<String> {
+        let id = info.get("id").and_then(Value::as_str)?;
+        let owner = info.get("sessionID").and_then(Value::as_str)?;
+        let root = ws.root_of(owner)?;
+        let mut j = info.clone();
+        j["root"] = json!(root);
+        ws.jobs.insert(id.to_string(), j);
+        // finished ones are kept for a while, the newest twenty per agent
+        let mut done: Vec<(f64, String)> = ws
+            .jobs
+            .iter()
+            .filter(|(_, j)| j["root"] == json!(root) && j["status"] != "running")
+            .map(|(k, j)| (j.pointer("/time/started").and_then(Value::as_f64).unwrap_or(0.0), k.clone()))
+            .collect();
+        done.sort_by(|a, b| b.0.total_cmp(&a.0));
+        for (_, k) in done.into_iter().skip(20) {
+            ws.jobs.remove(&k);
+        }
+        Some(root)
+    }
+
+    /// Puts the background work nebula shows as running in step with opencode. Its end is told once, by an event, and is
+    /// missed when the connection is down at that moment; and opencode keeps on disk as "running", for ever, the
+    /// commands of an opencode that died. So what is shown as running is what is, not what was last heard.
+    pub async fn sync_background(&self) {
+        let Ok(c) = self.client() else { return };
+        let generation = self.0.generation.load(Ordering::SeqCst);
+        // what was running before asking: anything newer is not in the answers yet, and is left alone
+        let Ok((dir, shown, subs)) = self.with_ws(|ws| {
+            let shown: HashMap<String, Value> = ws.jobs.iter().filter(|(_, j)| j["status"] == "running").map(|(k, j)| (k.clone(), j.clone())).collect();
+            let subs: Vec<String> = ws.children.values().filter(|s| !s.side && s.status == "running").map(|s| s.session.clone()).collect();
+            Ok((ws.dir.clone(), shown, subs))
+        }) else {
+            return;
+        };
+        let mut found: Vec<Value> = vec![];
+        if let Ok(list) = c.jobs().await {
+            let listed: HashSet<&str> = list.iter().filter_map(|j| j.get("id").and_then(Value::as_str)).collect();
+            let gone = shown.iter().filter(|(id, _)| !listed.contains(id.as_str())).map(|(_, j)| j);
+            for j in list.iter().chain(gone) {
+                let st = |k: &str| j.get(k).and_then(Value::as_str).unwrap_or_default();
+                let owner = st("sessionID").to_string();
+                if st("kind") == "subagent" || !self.with_ws(|ws| Ok(ws.root_of(&owner).is_some())).unwrap_or(false) {
+                    continue;
+                }
+                let known = shown.contains_key(st("id"));
+                let is_listed = listed.contains(st("id"));
+                let mut j = j.clone();
+                if st("kind") == "shell" {
+                    let Ok(shell) = c.shell(&dir, st("shellID")).await else { continue };
+                    settle(&mut j, shell.as_ref(), is_listed && crate::orphan::find(&owner, st("command")).is_some());
+                } else if !is_listed {
+                    settle(&mut j, None, false);
+                }
+                // one that ended before nebula showed it is of no interest: opencode never forgets those
+                if known || j["status"] == "running" {
+                    found.push(j);
+                }
+            }
+        }
+        let mut ended: Vec<(String, Sub)> = vec![];
+        if !subs.is_empty() {
+            if let Ok(active) = c.active().await {
+                for id in subs.iter().filter(|s| !active.contains(*s)) {
+                    if let Ok(info) = c.session(id).await {
+                        ended.push((id.clone(), Sub::from_session(&info, "")));
+                    }
+                }
+            }
+        }
+        if self.0.generation.load(Ordering::SeqCst) != generation {
+            return;
+        }
+        let mut changed: HashSet<String> = HashSet::new();
+        let _ = self.with_ws(|ws| {
+            for j in &found {
+                let id = j["id"].as_str().unwrap_or_default();
+                let now = ws.jobs.get(id);
+                // an event that came meanwhile knows better
+                if now.is_some_and(|n| n["status"] != "running") || (now.is_none() && shown.contains_key(id)) {
+                    continue;
+                }
+                if now.is_none_or(|n| n["status"] != j["status"] || n["elsewhere"] != j["elsewhere"]) {
+                    changed.extend(Self::track_job(ws, j));
+                }
+            }
+            for (id, info) in ended {
+                let Some(sub) = ws.children.get_mut(&id).filter(|s| s.status == "running") else { continue };
+                // it has no outcome when its opencode died with it
+                sub.status = if info.status == "running" { "cancelled".into() } else { info.status };
+                sub.completed = info.completed.or(Some(sub.started));
+                changed.extend(ws.root_of(&id));
+            }
+            Ok(())
+        });
+        for root in changed {
+            self.emit_agent(&root);
+        }
+    }
+
+    /// Checks the background work now and then while there is some
+    pub async fn background_loop(&self) {
+        loop {
+            tokio::time::sleep(Duration::from_secs(15)).await;
+            let some = self.with_ws(|ws| Ok(ws.jobs.values().any(|j| j["status"] == "running") || ws.children.values().any(|s| !s.side && s.status == "running")));
+            if some.unwrap_or(false) {
+                self.sync_background().await;
+            }
+        }
+    }
+
+    /// Stops a background job, and answers how it ended: `{status}`, "ended" when there was nothing left to stop.
+    /// opencode answers a cancel the same whether it stopped something or not, so the job is looked at afterwards.
+    async fn stop_job(&self, id: &str) -> Result<Value> {
+        let c = self.client()?;
+        let status = || self.with_ws(|ws| Ok(ws.jobs.get(id).cloned())).ok().flatten();
+        // the state first: a job that already ended is not reported as stopped
+        self.sync_background().await;
+        let job = status().ok_or_else(|| anyhow!("no background job {id}"))?;
+        if job["status"] == "running" {
+            if job["elsewhere"] == true {
+                let st = |k: &str| job[k].as_str().unwrap_or_default().to_string();
+                if !crate::orphan::stop(&st("sessionID"), &st("command")).await {
+                    bail!("the command did not stop");
+                }
+                let mut j = job.clone();
+                j["status"] = json!("cancelled");
+                j["time"]["completed"] = json!(now_ms());
+                let root = self.with_ws(|ws| Ok(Self::track_job(ws, &j)))?;
+                if let Some(root) = root {
+                    self.emit_agent(&root);
+                }
+            } else {
+                c.cancel_job(id).await?;
+                for _ in 0..10 {
+                    if status().is_none_or(|j| j["status"] != "running") {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    self.sync_background().await;
+                }
+            }
+        }
+        match status() {
+            Some(j) if j["status"] == "running" => bail!("opencode did not stop it"),
+            Some(j) => Ok(json!({"status": j["status"]})),
+            None => Ok(json!({"status": "ended"})),
+        }
+    }
+
+    /// Runs the automations that are due, every half minute, for as long as the hub lives
+    pub async fn automation_loop(&self) {
+        loop {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            let now = now_ms();
+            let open = self.ws_dir().ok().and_then(|d| d.canonicalize().ok());
+            for a in crate::automations::load().into_iter().filter(|a| a.due(now)) {
+                // only in its own workspace, while it is the one open
+                if open.as_deref() != std::path::Path::new(&a.workspace).canonicalize().ok().as_deref() {
+                    continue;
+                }
+                if let Err(e) = self.run_automation(&a).await {
+                    tracing::warn!("automation {} failed: {e:#}", a.name);
+                }
+            }
+        }
+    }
+
+    /// One run: an agent opened in the automation's workspace with its task, recorded in its runs
+    async fn run_automation(&self, a: &crate::automations::Automation) -> Result<Value> {
+        let open = self.ws_dir()?.canonicalize().ok();
+        if open.as_deref() != std::path::Path::new(&a.workspace).canonicalize().ok().as_deref() {
+            bail!("{} runs in {}: open that workspace first", a.name, a.workspace);
+        }
+        let made = self.create_agent(&json!({"name": a.name, "goal": format!("Automation: {}", a.name), "prompt": a.prompt})).await;
+        let (agent, error) = match &made {
+            Ok(v) => (v.get("session").and_then(Value::as_str).and_then(|s| self.with_ws(|ws| Ok(ws.state.agent(s).map(|x| x.letter.clone()))).ok().flatten()).unwrap_or_default(), String::new()),
+            Err(e) => (String::new(), format!("{e:#}")),
+        };
+        let mut all = crate::automations::load();
+        if let Some(x) = all.iter_mut().find(|x| x.id == a.id) {
+            x.runs.push(crate::automations::Run { time: now_ms(), agent: agent.clone(), error: error.clone() });
+            let keep = x.runs.len().saturating_sub(20);
+            x.runs.drain(..keep);
+        }
+        crate::automations::save(&all)?;
+        self.emit("automations", json!({}));
+        if !error.is_empty() {
+            self.toast("error", format!("Automation {} could not run: {error}", a.name));
+            bail!("{error}");
+        }
+        self.toast("info", format!("Automation {} started agent {agent}", a.name));
+        made
+    }
+
+    fn ws_dir(&self) -> Result<PathBuf> {
+        self.with_ws(|ws| Ok(ws.dir.clone()))
+    }
+
+    /// The agent's side chat: an opencode session with the agent's context, for questions that leave the agent alone.
+    /// Made once per agent, kept with it.
+    async fn side_chat(&self, agent: &str) -> Result<Value> {
+        let (dir, existing, letter, name) = self.with_ws(|ws| {
+            let a = ws.state.agent(agent).ok_or_else(|| anyhow!("no agent {agent}"))?;
+            Ok((ws.dir.clone(), a.side.clone(), a.letter.clone(), a.name.clone()))
+        })?;
+        let c = self.client()?;
+        if let Some(side) = existing {
+            if c.session(&side).await.is_ok() {
+                self.register_side(agent, &side);
+                return Ok(json!({"session": side}));
+            }
+        }
+        let model = self.with_ws(|ws| Ok(ws.sessions.get(agent).and_then(|s| s.get("model")).cloned()))?;
+        let model = model.and_then(|m| serde_json::from_value::<ModelRef>(m).ok());
+        let info = c.create_session(&dir, model.as_ref(), json!({"nebula": {"side": agent}})).await?;
+        let side = info.get("id").and_then(Value::as_str).ok_or_else(|| anyhow!("opencode returned no session id"))?.to_string();
+        let _ = c.rename(&side, &format!("{letter} · side chat")).await;
+        let how = format!("You are a side chat about the work of agent {letter} ({name}) in this workspace. The examiner asks you about it; each question comes with that agent's current context. Answer from that context and the workspace's files; do not change files, run commands that change anything, or message the agent.");
+        if c.set_instruction(&side, "nebula-side", &how).await.is_err() {
+            let _ = c.synthetic(&side, &how, "nebula").await;
+        }
+        self.with_ws(|ws| {
+            if let Some(a) = ws.state.agent_mut(agent) {
+                a.side = Some(side.clone());
+            }
+            Self::save_state(ws);
+            Ok(())
+        })?;
+        self.register_side(agent, &side);
+        Ok(json!({"session": side}))
+    }
+
+    fn register_side(&self, agent: &str, side: &str) {
+        let _ = self.with_ws(|ws| {
+            ws.children.entry(side.to_string()).or_insert_with(|| Sub {
+                session: side.to_string(),
+                parent: agent.to_string(),
+                title: "Side chat".into(),
+                agent: "side".into(),
+                description: String::new(),
+                status: "completed".into(),
+                started: now_ms(),
+                completed: None,
+                side: true,
+            });
+            ws.activity.entry(side.to_string()).or_insert_with(Activity::idle);
+            Ok(())
+        });
+    }
+
+    /// The repository's open pull requests (gh) or merge requests (glab)
+    async fn pull_requests(&self) -> Result<Value> {
+        let dir = self.ws_dir()?;
+        let gh = crate::cli::run("gh", &["pr", "list", "--json", "number,title,author,headRefName,isDraft,updatedAt,url,reviewDecision,state", "--limit", "50"], Some(&dir), 20).await;
+        if let Ok(o) = &gh {
+            if o.ok {
+                let items: Value = serde_json::from_str(&o.stdout).unwrap_or(json!([]));
+                return Ok(json!({"tool": "gh", "items": items}));
+            }
+        }
+        let glab = crate::cli::run("glab", &["mr", "list", "--output", "json"], Some(&dir), 20).await;
+        if let Ok(o) = &glab {
+            if o.ok {
+                let raw: Value = serde_json::from_str(&o.stdout).unwrap_or(json!([]));
+                let items: Vec<Value> = raw
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|m| {
+                        json!({
+                            "number": m.get("iid"), "title": m.get("title"), "author": {"login": m.pointer("/author/username")},
+                            "headRefName": m.get("source_branch"), "isDraft": m.get("draft"), "updatedAt": m.get("updated_at"),
+                            "url": m.get("web_url"), "state": m.get("state"), "reviewDecision": Value::Null,
+                        })
+                    })
+                    .collect();
+                return Ok(json!({"tool": "glab", "items": items}));
+            }
+        }
+        let why = |r: &Result<crate::cli::Output>| match r {
+            Ok(o) => o.stderr.trim().lines().last().unwrap_or("failed").to_string(),
+            Err(e) => e.to_string(),
+        };
+        Ok(json!({"tool": Value::Null, "items": [], "error": format!("gh: {} · glab: {}", why(&gh), why(&glab))}))
+    }
+
+    /// Pull requests that wait for the examiner's review, across their repositories (gh)
+    async fn review_requested(&self) -> Result<Value> {
+        let out = crate::cli::run("gh", &["search", "prs", "--review-requested=@me", "--state=open", "--json", "number,title,repository,author,url,updatedAt,isDraft", "--limit", "50"], None, 25).await;
+        match out {
+            Ok(o) if o.ok => Ok(json!({"tool": "gh", "items": serde_json::from_str::<Value>(&o.stdout).unwrap_or(json!([]))})),
+            Ok(o) => Ok(json!({"tool": "gh", "items": [], "error": o.stderr.trim()})),
+            Err(e) => Ok(json!({"tool": Value::Null, "items": [], "error": e.to_string()})),
+        }
+    }
+
+    /// Which tools nebula can use here: opencode, gh and glab (and whether they are signed in), ssh
+    async fn connectors(&self) -> Value {
+        let status = |r: Result<crate::cli::Output>| match r {
+            Ok(o) => json!({"installed": true, "ok": o.ok, "detail": format!("{}{}", o.stdout, o.stderr).trim().lines().take(4).collect::<Vec<_>>().join("\n")}),
+            Err(e) => json!({"installed": false, "ok": false, "detail": e.to_string()}),
+        };
+        let (gh, glab, ssh) = tokio::join!(
+            crate::cli::run("gh", &["auth", "status"], None, 10),
+            crate::cli::run("glab", &["auth", "status"], None, 10),
+            crate::cli::run("ssh", &["-V"], None, 5),
+        );
+        let opencode = crate::opencode::resolve_program("opencode");
+        json!({
+            "gh": status(gh),
+            "glab": status(glab),
+            "ssh": status(ssh),
+            "opencode": {"installed": opencode.is_absolute() && opencode.is_file(), "ok": opencode.is_absolute(), "detail": opencode.to_string_lossy()},
+        })
     }
 
     /// The end of a turn: an agent that ends on a question waits for the examiner; one that was stopped says so; what
@@ -702,6 +1407,24 @@ impl Hub {
             Some(m) => Some(serde_json::from_value::<ModelRef>(m.clone()).context("model")?),
             None => parse_model(&self.0.settings.lock().default_model),
         };
+        // the default effort, when the examiner chose one (opencode's variant of the model): with opencode's default
+        // model, that model named
+        let model = model.or_else(|| {
+            if self.0.settings.lock().default_variant.is_empty() {
+                return None;
+            }
+            let d = self.with_ws(|ws| Ok(ws.default_model.clone())).ok()?;
+            let id = d.get("modelID").or_else(|| d.get("id")).and_then(Value::as_str)?;
+            Some(ModelRef { id: id.into(), provider_id: d.get("providerID").and_then(Value::as_str)?.into(), variant: None })
+        });
+        let model = match model {
+            Some(mut m) if m.variant.is_none() => {
+                let v = self.0.settings.lock().default_variant.clone();
+                m.variant = (!v.is_empty()).then_some(v);
+                Some(m)
+            }
+            m => m,
+        };
         let c = self.client()?;
         let info = c.create_session(&dir, model.as_ref(), json!({"nebula": {"letter": letter, "name": name}})).await?;
         let session = info.get("id").and_then(Value::as_str).ok_or_else(|| anyhow!("opencode returned no session id"))?.to_string();
@@ -739,6 +1462,136 @@ impl Hub {
         Ok(json!({"session": session}))
     }
 
+    async fn browse_sessions(&self, all: bool, query: &str, archived: bool, limit: usize) -> Result<Value> {
+        let c = self.client()?;
+        let dir = self.ws_dir()?;
+        let list = c.root_sessions((!all).then_some(dir.as_path()), query, archived, limit.clamp(1, 500)).await?;
+        let (agents, sides): (HashMap<String, (String, bool)>, std::collections::HashSet<String>) = self.with_ws(|ws| {
+            Ok((
+                ws.state.agents.iter().map(|a| (a.session.clone(), (a.letter.clone(), a.archived))).collect(),
+                ws.state.agents.iter().filter_map(|a| a.side.clone()).collect(),
+            ))
+        })?;
+        let here = dir.to_string_lossy().to_string();
+        let out: Vec<Value> = list
+            .iter()
+            .filter_map(|s| {
+                let id = s.get("id")?.as_str()?;
+                if sides.contains(id) {
+                    return None;
+                }
+                let directory = s.pointer("/location/directory").or_else(|| s.get("directory")).and_then(Value::as_str).unwrap_or_default();
+                let agent = agents.get(id);
+                Some(json!({
+                    "id": id,
+                    "title": s.get("title").and_then(Value::as_str).unwrap_or_default(),
+                    "directory": directory,
+                    "here": directory.is_empty() || directory == here,
+                    "updated": s.pointer("/time/updated").or_else(|| s.pointer("/time/created")).cloned().unwrap_or(Value::Null),
+                    "created": s.pointer("/time/created").cloned().unwrap_or(Value::Null),
+                    "agent": agent.map(|a| a.0.clone()),
+                    "archived": agent.map(|a| a.1).unwrap_or(false),
+                }))
+            })
+            .collect();
+        Ok(json!(out))
+    }
+
+    async fn adopt_session(&self, session: &str) -> Result<Value> {
+        if session.is_empty() {
+            bail!("which session?");
+        }
+        // already an agent here: an archived one comes back
+        let known = self.with_ws(|ws| Ok(ws.state.agent(session).map(|a| a.archived)))?;
+        if let Some(archived) = known {
+            if archived {
+                Box::pin(self.call("agent.archive", json!({"session": session, "archived": false}))).await?;
+            }
+            return Ok(json!({"session": session}));
+        }
+        let (dir, letter, color) = self.with_ws(|ws| {
+            if ws.state.open_agents() >= MAX_AGENTS {
+                bail!("{MAX_AGENTS} agents are open: archive one first");
+            }
+            Ok((ws.dir.clone(), ws.state.next_letter(), ws.state.next_color(PALETTE)))
+        })?;
+        let c = self.client()?;
+        let mut info = c.session(session).await?;
+        if info.get("parentID").and_then(Value::as_str).is_some_and(|p| !p.is_empty()) {
+            bail!("that is a subagent's session: resume the agent that launched it");
+        }
+        let there = info.pointer("/location/directory").and_then(Value::as_str).map(PathBuf::from);
+        if there.as_deref().is_some_and(|t| crate::opencode::workspace_dir(t) != dir) {
+            c.move_session(session, &dir).await.context("moving the session to this folder")?;
+            info = c.session(session).await.unwrap_or(info);
+        }
+        let title = info.get("title").and_then(Value::as_str).unwrap_or_default().trim().to_string();
+        // a title nebula gave it before ("C · Login") loses its old letter
+        let name = match title.split_once(" · ") {
+            Some((l, rest)) if l.len() == 1 && l.chars().all(|c| c.is_ascii_uppercase()) => rest.trim().to_string(),
+            _ => title.clone(),
+        };
+        let auto_name = name.is_empty();
+        let name = if auto_name { format!("Agent {letter}") } else { name.chars().take(60).collect() };
+        let _ = c.rename(session, &format!("{letter} · {name}")).await;
+        if c.set_instruction(session, "nebula", AGENT_INSTRUCTIONS).await.is_err() {
+            let _ = c.synthetic(session, AGENT_INSTRUCTIONS, "nebula").await;
+        }
+        let agent = Agent { session: session.to_string(), letter, name, color, auto_name, created: now_ms(), ..Default::default() };
+        self.with_ws(|ws| {
+            ws.state.agents.push(agent);
+            ws.sessions.insert(session.to_string(), info);
+            Self::save_state(ws);
+            Ok(())
+        })?;
+        self.ensure_timeline(session).await?;
+        self.emit_agent(session);
+        // what it has running in the background already, in the opencode it was used from
+        self.sync_background().await;
+        Ok(json!({"session": session}))
+    }
+
+    async fn move_agent(&self, session: &str, to: &Path) -> Result<Value> {
+        let to = crate::opencode::workspace_dir(to);
+        if !to.is_dir() {
+            bail!("{} is not a folder", to.display());
+        }
+        let (from, agent, working) = self.with_ws(|ws| {
+            let a = ws.state.agent(session).ok_or_else(|| anyhow!("no agent {session}"))?.clone();
+            let working = ws.activity.get(session).is_some_and(|a| a.state == "working");
+            if ws.jobs.values().any(|j| j["root"] == json!(session) && j["status"] == "running") {
+                bail!("{} has work running in the background, which ends when it moves: stop it first, or wait", a.name);
+            }
+            Ok((ws.dir.clone(), a, working))
+        })?;
+        if to == from {
+            bail!("{} is already in {}", agent.name, to.display());
+        }
+        // the folder's opencode stops when the other folder opens, and the agent with it
+        if working {
+            bail!("{} is working: move it when it stops, or stop it first", agent.name);
+        }
+        let c = self.client()?;
+        c.move_session(session, &to).await.context("moving the session")?;
+        // it leaves this workspace (its subagents and side chat stay here, in opencode) and joins the other one
+        self.with_ws(|ws| {
+            ws.state.agents.retain(|a| a.session != session);
+            ws.timelines.remove(session);
+            Self::save_state(ws);
+            Ok(())
+        })?;
+        let mut there = WorkspaceState::load(&to);
+        there.agents.retain(|a| a.session != session);
+        let letter = there.next_letter();
+        let color = there.next_color(PALETTE);
+        let name = agent.name.clone();
+        there.agents.push(Agent { letter: letter.clone(), color, side: None, archived: false, ..agent });
+        there.save(&to)?;
+        let _ = c.rename(session, &format!("{letter} · {name}")).await;
+        self.open(&to).await?;
+        Ok(json!({"session": session, "dir": to}))
+    }
+
     /// Context from another agent: its goal, what it is doing, its recent attempts and its last answer
     fn context_of(&self, from: &str) -> Result<(String, String)> {
         self.with_ws(|ws| {
@@ -762,17 +1615,29 @@ impl Hub {
     async fn prompt(&self, p: &Value) -> Result<Value> {
         let session = p.get("session").and_then(Value::as_str).unwrap_or_default().to_string();
         let text = p.get("text").and_then(Value::as_str).unwrap_or_default().to_string();
-        if text.trim().is_empty() {
+        // one of opencode's commands: `text` is what follows its name
+        let command = p.get("command").and_then(Value::as_str).map(|c| c.trim().trim_start_matches('/').to_string()).filter(|c| !c.is_empty());
+        let files = self.files_of(p)?;
+        if text.trim().is_empty() && command.is_none() && files.is_empty() {
             bail!("the message is empty");
         }
         let c = self.client()?;
+        let said = match &command {
+            Some(name) => format!("/{name} {text}").trim().to_string(),
+            None if text.trim().is_empty() => files.iter().filter_map(|f| f.get("name").and_then(Value::as_str)).collect::<Vec<_>>().join(", "),
+            None => text.clone(),
+        };
         // an agent opened without a goal takes its first task as one: the sidebar says what it is there for
         let goal_set = self.with_ws(|ws| {
+            // a subagent takes messages too, with no goal of its own
+            if ws.state.agent(&session).is_none() && ws.children.contains_key(&session) {
+                return Ok(false);
+            }
             let a = ws.state.agent_mut(&session).ok_or_else(|| anyhow!("no agent {session}"))?;
             if !a.goal.is_empty() {
                 return Ok(false);
             }
-            a.goal = goal_from(&text);
+            a.goal = goal_from(&said);
             Self::save_state(ws);
             Ok(true)
         })?;
@@ -793,7 +1658,12 @@ impl Hub {
             added.push(c.synthetic(&session, &format!("The case catalog, shared by the examiner:\n{cat}"), "the case catalog").await?);
         }
         let skills: Vec<String> = p.get("skills").and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
-        let r = c.prompt(&session, &text, &skills).await?;
+        if let Some(name) = &command {
+            // the conversation shows the message the command expands to, when the server stores it
+            c.command(&session, name, &text, &files).await?;
+            return Ok(json!({"command": name}));
+        }
+        let r = c.prompt(&session, &text, &skills, &files).await?;
         // shown at once, before the server's event for it arrives
         let mut items = vec![];
         for (i, x) in added.iter().chain(std::iter::once(&r)).enumerate() {
@@ -811,6 +1681,40 @@ impl Hub {
             self.on_event(&ev);
         }
         Ok(json!({"id": r.get("id")}))
+    }
+
+    /// The files a message carries, as opencode takes them: one of the workspace's by its path (a `file:` URL, never
+    /// outside the workspace), or an image or file from the examiner's machine as a `data:` URL
+    fn files_of(&self, p: &Value) -> Result<Vec<Value>> {
+        let list = p.get("files").and_then(Value::as_array).cloned().unwrap_or_default();
+        if list.is_empty() {
+            return Ok(vec![]);
+        }
+        let dir = self.ws_dir()?;
+        let mut out = vec![];
+        for f in &list {
+            let name = f.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
+            let uri = if let Some(data) = f.get("data").and_then(Value::as_str) {
+                if !data.starts_with("data:") {
+                    bail!("{name}: not a data: URL");
+                }
+                // opencode takes up to 20 MB; base64 makes it a third larger
+                if data.len() > 27_000_000 {
+                    bail!("{name} is larger than 20 MB");
+                }
+                data.to_string()
+            } else {
+                let path = f.get("path").and_then(Value::as_str).unwrap_or_default();
+                let abs = crate::fs::inside(&dir, path)?;
+                reqwest::Url::from_file_path(&abs).map_err(|_| anyhow!("{} cannot be sent", abs.display()))?.to_string()
+            };
+            let mut a = json!({ "uri": uri, "name": if name.is_empty() { "file".to_string() } else { name } });
+            if let Some(m) = f.get("mention").filter(|m| m.is_object()) {
+                a["mention"] = m.clone();
+            }
+            out.push(a);
+        }
+        Ok(out)
     }
 
     async fn start_playbook(&self, session: &str, id: &str) -> Result<Value> {
@@ -960,6 +1864,31 @@ impl crate::mcp::Host for Hub {
         Ok(format!("step {step} is {state}"))
     }
 
+    fn automation_put(&self, session: &str, name: &str, prompt: &str, schedule: &Value) -> Result<String, String> {
+        let (dir, by) = self
+            .with_ws(|ws| Ok((ws.dir.to_string_lossy().to_string(), ws.state.agent(session).map(|a| a.letter.clone()).unwrap_or_default())))
+            .map_err(|e| e.to_string())?;
+        let schedule: crate::automations::Schedule = serde_json::from_value(schedule.clone()).map_err(|e| format!("schedule: {e}"))?;
+        let a = crate::automations::Automation {
+            id: format!("auto-{}", random_id()),
+            name: name.trim().to_string(),
+            prompt: prompt.trim().to_string(),
+            schedule,
+            workspace: dir,
+            enabled: true,
+            created: now_ms(),
+            by,
+            runs: vec![],
+        };
+        a.check().map_err(|e| e.to_string())?;
+        let mut all = crate::automations::load();
+        all.push(a.clone());
+        crate::automations::save(&all).map_err(|e| e.to_string())?;
+        self.emit("automations", json!({}));
+        let next = a.next_run(now_ms()).map(|t| format!(", first run at {} (ms since the epoch)", t as i64)).unwrap_or_default();
+        Ok(format!("automation \"{}\" set up{next}; the examiner sees it on the Automations page, where they can change or stop it", a.name))
+    }
+
     fn agents_text(&self, session: &str) -> String {
         self.with_ws(|ws| {
             let others: Vec<String> = ws
@@ -1011,4 +1940,11 @@ mod tests {
         assert_eq!(patch_hash("a").len(), 16);
         assert_ne!(patch_hash("a"), patch_hash("b"));
     }
+}
+
+/// A short random id (an automation's)
+fn random_id() -> String {
+    use rand::Rng;
+    let mut r = rand::rng();
+    (0..10).map(|_| char::from(b"abcdefghijkmnpqrstuvwxyz23456789"[r.random_range(0..32)])).collect()
 }

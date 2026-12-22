@@ -101,7 +101,7 @@ async function main() {
   try {
     await until('the workspace and its opencode', async () => (await text('.server'))?.includes('opencode'));
     if (!(await js<boolean>(`return '__TAURI_INTERNALS__' in window`))) throw new Error('not running in Tauri');
-    await until('the empty agents screen', async () => (await text('h1, h2'))?.includes('Open your first agent'));
+    await until('the empty agents screen', async () => (await text('h1'))?.includes('What should we work on?'));
     await shot('empty');
 
     await key('N', { ctrlKey: true, shiftKey: true });
@@ -111,8 +111,8 @@ async function main() {
     await fill('#na-prompt', 'The scraper refresh fails with 401 after ten minutes. Find out why.');
     await click('button', 'Create agent');
     await until('the streamed answer', async () => (await js<string>(`return [...document.querySelectorAll('.text .md')].map((e) => e.textContent).join(' ')`)).includes('x-device-sig'));
-    await until('the summary in the sidebar', async () => (await text('.sidebar .card .doing'))?.includes('x-device-sig'));
-    await until('the agent asking you', async () => (await text('.sidebar .card .state'))?.includes('Asked you'));
+    await until('the summary in the sidebar', async () => (await js<string | null>(`return document.querySelector('.nav .agent')?.title ?? null`))?.includes('x-device-sig') ?? false);
+    await until('the agent asking you', async () => (await text('.nav .agent .needs'))?.includes('Asked you'));
     const title = await js<string>('return document.title');
     if (!/^\(1\) nebula — lume$/.test(title)) throw new Error(`window title: ${title}`);
     await shot('agents');

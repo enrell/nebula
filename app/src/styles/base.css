@@ -60,7 +60,7 @@ button {
 
 .mono {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--text-code);
   font-feature-settings: 'calt' 0;
 }
 
@@ -131,10 +131,36 @@ kbd,
   white-space: nowrap;
 }
 
+/* Appearance: motion left out on request, whatever the system says */
+:root[data-motion='reduce'] *,
+:root[data-motion='reduce'] *::before,
+:root[data-motion='reduce'] *::after {
+  animation-duration: 1ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 1ms !important;
+  scroll-behavior: auto !important;
+}
+
+/* Appearance: diffs everywhere (Review, pull requests, code review) wrap long lines, and mark changes by color, by
+   +/- or both */
+:root[data-diff-wrap] .diff,
+:root[data-diff-wrap] .diff-line {
+  white-space: pre-wrap !important;
+  overflow-wrap: anywhere;
+  min-width: 0 !important;
+}
+:root[data-diff-markers='color'] .diff-sign {
+  visibility: hidden;
+}
+:root[data-diff-markers='symbols'] .diff-add-bg,
+:root[data-diff-markers='symbols'] .diff-del-bg {
+  background: transparent !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
+  :root:not([data-motion='full']) *,
+  :root:not([data-motion='full']) *::before,
+  :root:not([data-motion='full']) *::after {
     animation-duration: 1ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 1ms !important;

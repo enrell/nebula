@@ -98,7 +98,7 @@
         {#if counts[k]}<button role="tab" aria-selected={filter === k} class:on={filter === k} onclick={() => (filter = k)}>{meta.label} <span class="n">{counts[k]}</span></button>{/if}
       {/each}
     </div>
-    {#if requests}<button class="to-req" onclick={() => (app.view = 'requests')}><Icon name="request" size={13} /> {requests} requests <Icon name="arrow" size={12} /></button>{/if}
+    {#if requests}<button class="to-req" onclick={() => app.openTool('requests')}><Icon name="request" size={13} /> {requests} requests <Icon name="arrow" size={12} /></button>{/if}
     <label class="search">
       <Icon name="search" size={14} />
       <span class="visually-hidden">Filter entries</span>

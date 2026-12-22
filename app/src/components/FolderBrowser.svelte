@@ -24,7 +24,7 @@
     more: boolean;
   }
 
-  let { onopen }: { onopen: (dir: string) => void } = $props();
+  let { onopen, action = 'Open this folder' }: { onopen: (dir: string) => void; action?: string } = $props();
   let listing = $state<Listing | null>(null);
   let filter = $state('');
   let index = $state(0);
@@ -166,7 +166,7 @@
 
   <div class="foot">
     <span class="mono faint ellipsis" title={listing?.dir}>{error || listing?.dir || 'Reading…'}</span>
-    <Button variant="primary" icon="folder" kbd="Ctrl ⏎" disabled={!listing} onclick={() => listing && onopen(listing.dir)}>Open this folder</Button>
+    <Button variant="primary" icon="folder" kbd="Ctrl ⏎" disabled={!listing} onclick={() => listing && onopen(listing.dir)}>{action}</Button>
   </div>
 </div>
 

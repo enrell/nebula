@@ -6,25 +6,92 @@ server and adds the parts it lacks: what each agent is doing, the case's source 
 playbooks, and a review of what changed. The forensic layer (`nebula-fx`, [forensics.md](forensics.md)) is still the
 C++ engine. `nebula mcp`, `nebula fx ...` and the other forensic subcommands run it from the app's binary.
 
-## Screens
+## The window
 
-| Screen | What it is for |
+Three columns: the navigation on the left, the agent in the middle, and a panel of tools on the right.
+
+- **Navigation**: search (`Ctrl+K`), **New agent**, **Automations**, **Code Review**, then the investigations: the
+  open one with its agents (each with its state on the right: *now*, how long ago, *Needs you*, *Asked you*; hover
+  for its summary, its playbook's progress and its `Alt` key), and the others you opened before. At the bottom, the
+  opencode server, settings and the palette.
+- **Home** (`Ctrl+N`): *What should we work on?* Type the task and an agent opens with it as its first message and
+  goal, with every skill at hand; its model names it. The machine (this one, or a host over SSH) and the folder are
+  picked under the box. `Ctrl+Shift+N` opens an agent with a name, goal, model and skills set up front.
+- **The agent**: the folder and the agent's name, its state, and a menu (goal, summarize, rename, reload, copy the
+  session ID, the working directory or the conversation as Markdown, archive, tokens and cost). The session streams
+  reasoning, tool calls and text. The composer names the agent the message goes to; `+` loads a skill or attaches
+  another agent's context or the Case, and the model is picked beside the send button.
+- **Resume a session**: opencode's sessions that are not agents yet, the ones started in opencode's own window or
+  terminal included, are listed under the task box on the home screen and in **Resume a session** (command palette):
+  this folder's, or every folder's, searched by title. Resumed, a session becomes an agent with its whole
+  conversation. One in another folder is moved here (**Move here**) or resumed in its own folder.
+- **Move to another folder** (the agent's menu): the agent's session moves to the folder you choose (opencode's
+  `move`), and that folder becomes the workspace, with the agent in it. From then on its files, tools and
+  `AGENTS.md` are that folder's; other folders it reaches through the shell. The conversation shows the move. An
+  agent that is working is moved once it stops; its subagents and side chat stay where they were.
+- **The composer**: `/` at the start of a message lists opencode's commands (its own, `~/.config/opencode` and the
+  folder's `.opencode/commands`) and runs the one picked; `@` lists the workspace's files and the other agents: a file
+  goes with the message as an attachment tied to the words that name it, an agent as its context. Images and files
+  from this machine are pasted (`Ctrl+V`), dropped on the box or attached from `+`, up to 20 MB each; an image sent to
+  a model that says it does not read images is stopped with a warning. Beside the model, the **effort** picks one of
+  that model's variants (low, high, max…), for models that have them.
+- **In the background**: what an agent left running (a shell command, mostly) shows above its composer with how long
+  it has run, its output as it comes and **Stop**; the finished ones stay folded below. The navigation marks an agent
+  with work running in the background. nebula checks with opencode every 15 seconds that it still runs, since opencode keeps a
+  command as running for ever when it ends with it: such a command reads "ended with its opencode". Stop says what
+  happened: stopped, or already ended. A command another opencode runs (yours, in a terminal, on a session you resumed
+  here) is marked "in another opencode"; on Linux, Stop ends it too. These commands end with their opencode, so an
+  agent that has one running cannot move to another folder until it ends.
+- **Subagents**: when an agent launches subagents, each shows in the session as a row with its state and how long it
+  took, and *Received result for …* when its answer comes back. A row opens the subagent's own conversation, with a
+  path back to its agent and a menu to copy its session ID, directory or conversation, reload or stop it.
+
+## Tools
+
+The panel opens beside the agent (`Ctrl+\`), in tabs; **Open a tool** lists them all with the files, links and pull
+requests the session touched. A tool can take the whole window and come back.
+
+| Tool | What it is for |
 |---|---|
-| **Agents** (`Ctrl+1`) | Up to eight agents at once. `Ctrl+N` opens one at once, with every skill at hand: its first message is its task and becomes its goal, and its model names it. `Ctrl+Shift+N` opens one with a name, goal, model and skills to load up front. The sidebar shows what each one is doing in a few lines, written by its own model after each step, with its state: *Working*, *Needs you* (a permission), *Asked you* (its answer ended on a question), *Done*, *Stopped*, *Error*. The session streams reasoning, tool calls and text. The composer always shows who the message goes to. |
-| **Live working** (right panel) | What the agent is trying, written by the agent itself (`nebula_live`) as it works: *trying*, *ok*, *failed*, *blocked*, *note*. Attempts still running when its turn ends show as *left open*. |
-| **Playbooks** (right panel) | Procedures you start with one click, step by step: *New investigation*, *Load test*, *Review*, *Deploy*. A playbook that changes production asks first. The agent marks each step done; you can mark one done or blocked yourself. |
+| **Live working** | What the agent is trying, written by the agent itself (`nebula_live`) as it works: *trying*, *ok*, *failed*, *blocked*, *note*, under its summary (rewritten by its own model after each step). Attempts still running when its turn ends show as *left open*. Below them, the **playbooks**: procedures started with one click and followed step by step (*New investigation*, *Load test*, *Review*, *Deploy*). A playbook that changes production asks first. |
 | **Case** (`Ctrl+2`) | The case's source of truth, written by the agents (`nebula_catalog_put`) and editable by you: credentials and session cookies, tokens (JWTs decoded, with their expiry), protections (anti-tamper, pinning, signing), cryptography, routes, hypotheses and measurements. Secrets are masked until you reveal them. Changes since you last looked are marked. |
 | **Requests** (`Ctrl+3`) | Every request the agents recorded, in order, with status, latency and where it came from. Filter to the ones not yet analyzed or to the errors. A request opens to its headers and body, and **Compare** puts it beside the same route from another source, with the headers only one side sends marked. |
 | **Tests** (`Ctrl+4`) | Hypotheses (open, confirmed, rejected: you decide) and the measurements, drawn as charts. |
 | **Review** (`Ctrl+5`) | What each agent changed in the folder, file by file. `J`/`K` move between files, `R` marks one reviewed, and **Ask** sends a question about a hunk to the agent that wrote it. |
+| **Subagents** | Every subagent the agent launched, running or done. |
+| **Files** (`Ctrl+P`) | The workspace's files: go to a file by typing part of its path, browse the tree, read one, and add it to the message. Only files inside the workspace are read. |
+| **Terminal** (`` Ctrl+` ``) | A shell in the workspace, on the machine nebula runs on. |
+| **Browser** (`Ctrl+Shift+B`) | A page beside the agent. |
+| **Side chat** (`Ctrl+Alt+S`) | Another opencode session that is given the agent's context, to ask about its work without adding to its conversation. |
+| **Pull requests** | The repository's open pull requests (`gh`) or merge requests (`glab`), with their diff. |
 
-Other keys: `Ctrl+K` opens the command palette, `Ctrl+N` a new agent (`Ctrl+Shift+N` with options), `Alt+1`…`Alt+8` jumps to an agent, `Ctrl+J`
-to the next agent waiting for you, `Ctrl+.` interrupts the current one, `Y`/`N` answers its permission.
+## Pages
 
-When an agent starts waiting for you and the window is not in front, nebula sends a system notification ("C wants to
-run git push"), flashes its taskbar entry and puts the count in the window title ("(2) nebula — lume"). An agent whose
-turn ended with attempts still open shows *Paused · N open*, not *Done*. Letters are never reused in a workspace, so
-the Case and the requests always point to the agent that wrote them; archiving an agent can be undone from its toast.
+- **Automations**: an agent that starts on a schedule (every N minutes, daily or on weekdays at a time) in an
+  investigation, with a prompt. Start from a template or write your own; run one now, pause, edit or remove it (with
+  undo). They run while nebula is open on that investigation, and each run opens an agent. Agents can create one
+  with the `nebula_automation` tool. Stored in `automations.json` beside the settings.
+- **Code Review**: whether `gh` and `glab` are signed in, the pull requests waiting for your review, their diff, and
+  **Review with an agent**, which opens an agent with the pull request as its task.
+- **Settings** (`Ctrl+,`):
+  - General: opencode (start one or attach to a server) and summaries.
+  - Appearance: the theme; tool calls detailed or compact (a run of calls folded into one row); accent, background,
+    text and message colors (dark theme); the UI, content and code fonts and their sizes, the terminal's size;
+    contrast; reduced motion; diffs unified or side by side, wrapped or not, marked by color, symbols or both; the
+    home screen's background (dots, grid, glow, none, or an image of yours).
+  - Defaults: the model and the effort a new agent starts with.
+  - Session history: opencode's sessions, this folder's or every folder's, searched by title; resume one as an
+    agent, open it in its own folder, archive it in opencode or bring it back.
+  - Connectors (opencode, GitHub, GitLab, OpenSSH: ready or what to run), machines, playbooks, skills, every key,
+    and the version.
+- **New investigation** (the `+` beside *Investigations*): a template (Web app and API, Android app, Blocked scraper,
+  Load test, Custom), then a name, a place on this machine or the one you are connected to, and what it is about.
+  nebula makes the folder, opens it and starts the template's agents with their tasks.
+
+Keys: `Ctrl+K` the command palette, `Ctrl+N` the home screen (`Ctrl+Shift+N` an agent with options), `Ctrl+,` settings,
+`Alt+1`…`Alt+8` an agent, `Ctrl+J` the next agent waiting for you, `Ctrl+.` interrupts the current one, `Y`/`N` answers
+its permission, `/` goes to the composer, `Ctrl +` and `Ctrl −` zoom the window (`Ctrl 0` back to 100%, kept
+for next time). They work from anywhere in the window, the terminal included.
 
 ## Sharing between agents
 
@@ -41,8 +108,11 @@ the Case and the requests always point to the agent that wrote them; archiving a
 - Settings: `~/.config/nebula/app.json`, `%APPDATA%\nebula\app.json` on Windows (`NEBULA_CONFIG_DIR` overrides).
   `opencode` is looked up on PATH, then where its installers put it: the OpenCode desktop app's `opencode-cli.exe` on
   Windows, `~/.opencode/bin` and `~/.bun/bin`. Holds which opencode to start (or a server
-  to attach to), the default model, the theme, and whether nebula asks each agent's model for its summary (one small
+  to attach to), the default model (also picked on the home screen, under the task), the theme, and whether nebula asks each agent's model for its summary (one small
   extra request after a step, at most every 50 seconds per agent).
+- An opencode nebula started that ends while the workspace is open is started again, with a toast saying how it
+  ended; one that ends within 20 seconds of starting is reported as failed instead. On Windows it runs without a
+  console window.
 - A workspace's state: `<folder>/.nebula/app/state.json` (agents, live entries, playbook runs, what was reviewed) and
   `<folder>/.nebula/app/catalog.json` (the Case).
 - Playbooks: built in, then `~/.config/nebula/playbooks/*.md` and `<folder>/.nebula/playbooks/*.md`. A playbook is
@@ -51,11 +121,12 @@ the Case and the requests always point to the agent that wrote them; archiving a
 
 ## A workspace on another machine
 
-The desktop app can open a workspace on a Linux machine you reach over SSH: on the welcome screen, **On another
-machine, over SSH** takes a host from your SSH config (or `user@host`). nebula then runs there, with opencode, the
+The desktop app can open a workspace on a Linux machine you reach over SSH: on the home screen, the machine picker
+under the task box takes a host from your SSH config (or `user@host`). nebula then runs there, with opencode, the
 agents, the Case and the workspace's files, and this window is its screen. Its folders are browsed from the window:
 type to filter, `Enter` goes in, `Backspace` goes up, a path typed in the filter (`~/cases`) goes there, `+` makes a
-folder, and folders that already are workspaces are marked and open with one click. The title bar names the host; the command
+folder, and folders that already are workspaces are marked and open with one click. The window title and the
+navigation name the host; the command
 palette has **Disconnect** and the hosts you used before.
 
 - The other machine needs `nebula-core` on its PATH or in `~/.local/bin` (`just app-remote-install HOST`) and
@@ -70,7 +141,10 @@ palette has **Disconnect** and the hosts you used before.
 
 The core listens on `127.0.0.1` only, on a random port, behind a random token: the agents' MCP endpoint is
 `/mcp/<token>`. Opencode's own server is started with a random password. In the desktop app, the UI talks to the
-core through Tauri's IPC, not the network. `nebula-core serve` (development and tests) also serves the UI and a
+core through Tauri's IPC, not the network. The Files tool reads only inside the workspace (no links out of it, at
+most 1 MiB a file). The Terminal runs your shell as you, in the workspace, on the machine nebula runs on. Code
+Review and Pull requests run `gh` and `glab` with your sign-in; nebula never signs in for you. The Browser shows a
+page in a sandboxed frame on its own origin, with no referrer. `nebula-core serve` (development and tests) also serves the UI and a
 WebSocket bridge on the same port and token.
 
 ## Development

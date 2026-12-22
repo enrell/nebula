@@ -3,7 +3,8 @@
   import type { Snippet } from 'svelte';
   import { fade, scale } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
-  let { open = $bindable(false), title, width = 520, children, footer }: { open?: boolean; title: string; width?: number; children: Snippet; footer?: Snippet } = $props();
+  // onclose: told when the dialog closes itself (Escape, the close button, the scrim)
+  let { open = $bindable(false), title, width = 520, children, footer, onclose }: { open?: boolean; title: string; width?: number; children: Snippet; footer?: Snippet; onclose?: () => void } = $props();
   let box: HTMLDivElement | undefined = $state();
   let before: Element | null = null;
 
@@ -15,8 +16,9 @@
         const pick = (sel: string) => box?.querySelector(sel) as HTMLElement | null;
         (pick('[autofocus]') ?? pick('.body input, .body textarea, .body select') ?? pick('.body button'))?.focus();
       });
-    } else if (before instanceof HTMLElement) {
-      before.focus();
+    } else {
+      if (before instanceof HTMLElement) before.focus();
+      onclose?.();
     }
   });
 

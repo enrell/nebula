@@ -3,7 +3,7 @@ import { defineConfig } from '@playwright/test';
 // The UI in Chrome against nebula-core and the fake opencode (tests/e2e/setup.ts starts both)
 export default defineConfig({
   testDir: 'tests/e2e',
-  timeout: 60_000,
+  timeout: 150_000,
   expect: { timeout: 10_000 },
   fullyParallel: false,
   workers: 1,

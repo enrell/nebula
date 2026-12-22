@@ -21,7 +21,7 @@ test('the desktop app runs an agent through Tauri', async () => {
   await dialog.getByRole('button', { name: 'Create agent' }).click();
   const session = page.getByRole('region', { name: 'A · Login and session' });
   await expect(session.locator('.text .md').last()).toContainText('x-device-sig', { timeout: 30_000 });
-  await expect(page.locator('.sidebar .card.on .doing')).toContainText('x-device-sig', { timeout: 30_000 });
+  await expect(page.locator('.nav .agent.on')).toHaveAttribute('title', /x-device-sig/, { timeout: 30_000 });
   await shot('agents');
 
   await page.keyboard.press('Control+2');

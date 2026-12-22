@@ -10,9 +10,10 @@
   import Icon from '../../components/Icon.svelte';
   import Button from '../../components/Button.svelte';
   import TimelineItem from './TimelineItem.svelte';
+  import { copy, timelineMarkdown } from '../../lib/export';
   import Permission from './Permission.svelte';
   import Composer from './Composer.svelte';
-  import ModelPicker from './ModelPicker.svelte';
+  import BackgroundJobs from './BackgroundJobs.svelte';
 
   let { agent }: { agent: Agent } = $props();
 
@@ -22,13 +23,26 @@
   let showAll = $state(false);
   const shown = $derived(showAll || items.length <= SHOW ? items : items.slice(-SHOW));
 
-  // the first of the agent's items after the examiner's message (or after context) opens its turn
-  const AGENT_KINDS = new Set(['text', 'reasoning', 'tool', 'shell', 'error']);
-  function turnStart(i: number) {
-    const it = shown[i];
-    if (!AGENT_KINDS.has(it.kind)) return false;
-    const prev = shown[i - 1];
-    return !prev || prev.kind === 'user' || prev.kind === 'context';
+  // what the conversation shows, item by item, or (Appearance > Tool calls: compact) with runs of tool calls folded
+  const FOLDABLE = (it: (typeof items)[number]) => (it.kind === 'tool' && it.name !== 'subagent' && it.name !== 'task') || it.kind === 'shell';
+  const blocks = $derived.by(() => {
+    const compact = app.look.density === 'compact';
+    const out: { key: string; items: typeof items; running: boolean; failed: number }[] = [];
+    for (const it of shown) {
+      const last = out[out.length - 1];
+      if (compact && FOLDABLE(it) && last && FOLDABLE(last.items[0])) last.items.push(it);
+      else out.push({ key: it.id, items: [it], running: false, failed: 0 });
+    }
+    for (const b of out) {
+      b.running = b.items.some((x) => x.status === 'running' || x.status === 'streaming');
+      b.failed = b.items.filter((x) => x.status === 'error').length;
+    }
+    return out;
+  });
+  let unfolded = $state<Record<string, boolean>>({});
+  function toolNames(list: typeof items) {
+    const names = [...new Set(list.map((x) => (x.kind === 'shell' ? 'shell' : (x.name ?? 'tool').replace(/^nebula_/, '').replace(/_/g, ' '))))];
+    return names.slice(0, 5).join(', ') + (names.length > 5 ? '…' : '');
   }
 
   let scroller: HTMLDivElement | undefined = $state();
@@ -89,52 +103,60 @@
     const t = setInterval(() => (elapsed = Date.now() - agent.activity.since), 500);
     return () => clearInterval(t);
   });
+  async function copyIt(what: string, value: string) {
+    menu = false;
+    const ok = await copy(value);
+    app.toast(ok ? 'ok' : 'error', ok ? `${what} copied` : `Could not copy the ${what.toLowerCase()}`);
+  }
 </script>
 
 <section class="session" style="--c: var(--agent-{agent.color % 8})" aria-label="{agent.letter} · {agent.name}">
   <header class="head">
-    <div class="row1">
-      <AgentBadge letter={agent.letter} color={agent.color} size={26} />
-      {#if editingName}
-        <!-- svelte-ignore a11y_autofocus -->
-        <input class="name-edit" bind:value={name} autofocus onblur={saveName} onkeydown={(e) => (e.key === 'Enter' ? saveName() : e.key === 'Escape' && (editingName = false))} aria-label="Agent name" />
-      {:else}
-        <h1 class="name" title="Double-click to rename">
-          <button class="plain" ondblclick={() => ((name = agent.name), (editingName = true))}>{agent.name}</button>
-        </h1>
-      {/if}
-      <StateLabel activity={agent.activity} />
-      {#if working && elapsed > 1500}<span class="faint mono elapsed" transition:fade={{ duration: 120 }}>{duration(elapsed)}</span>{/if}
-      <div class="spacer"></div>
-      <ModelPicker {agent} />
-      {#if agent.activity.tokens}
-        <span class="usage faint" title="{agent.activity.steps} steps{agent.activity.firstTokenMs ? `, first token in ${duration(agent.activity.firstTokenMs)}` : ''}">{tokens(agent.activity.tokens)} tok · {money(agent.activity.cost)}</span>
-      {/if}
-      {#if working}
-        <Button size="sm" icon="stop" onclick={() => app.run('agent.interrupt', { session: agent.session })} title="Stop the agent (Ctrl+.)">Stop</Button>
-      {/if}
-      <div class="more">
-        <button class="icon-btn" aria-label="More" aria-expanded={menu} onclick={() => (menu = !menu)}><Icon name="more" size={16} /></button>
-        {#if menu}
-          <div class="menu" role="menu" transition:fly={{ y: -4, duration: 130 }}>
-            <button role="menuitem" onclick={() => ((menu = false), app.run('agent.summarize', { session: agent.session }))}><Icon name="refresh" size={14} /> Summarize now</button>
-            <button role="menuitem" onclick={() => ((menu = false), (name = agent.name), (editingName = true))}><Icon name="pencil" size={14} /> Rename</button>
-            <button role="menuitem" onclick={() => ((menu = false), app.loadTimeline(agent.session, true))}><Icon name="refresh" size={14} /> Reload conversation</button>
-            <button role="menuitem" class="danger" onclick={() => ((menu = false), app.archive(agent.session))}><Icon name="archive" size={14} /> Archive agent</button>
-          </div>
-        {/if}
-      </div>
-    </div>
-    <div class="goal">
-      <span class="label">Goal</span>
-      {#if editingGoal}
-        <!-- svelte-ignore a11y_autofocus -->
-        <input bind:value={goal} autofocus onblur={saveGoal} onkeydown={(e) => (e.key === 'Enter' ? saveGoal() : e.key === 'Escape' && (editingGoal = false))} placeholder="What this agent is here to find out" aria-label="Goal" />
-      {:else}
-        <button class="goal-text plain" class:unset={!agent.goal} onclick={() => ((goal = agent.goal), (editingGoal = true))}>{agent.goal || 'Set a goal: what this agent is here to find out'}</button>
+    <button class="crumb-ws" onclick={() => app.showHome()} title="{app.ws?.dir ?? ''}: the start screen"><Icon name="folder" size={14} /> <span class="ellipsis">{app.ws?.name}</span></button>
+    <span class="slash" aria-hidden="true">/</span>
+    {#if editingName}
+      <!-- svelte-ignore a11y_autofocus -->
+      <input class="name-edit" bind:value={name} autofocus onblur={saveName} onkeydown={(e) => (e.key === 'Enter' ? saveName() : e.key === 'Escape' && (editingName = false))} aria-label="Agent name" />
+    {:else}
+      <h1 class="name" title="{agent.letter} · {agent.name}{agent.goal ? `\nGoal: ${agent.goal}` : ''}\nDouble-click to rename">
+        <button class="plain" ondblclick={() => ((name = agent.name), (editingName = true))}>{agent.name}</button>
+      </h1>
+    {/if}
+    <div class="more">
+      <button class="icon-btn" aria-label="More" aria-expanded={menu} onclick={() => (menu = !menu)}><Icon name="more" size={15} /></button>
+      {#if menu}
+        <div class="menu" role="menu" transition:fly={{ y: -4, duration: 130 }}>
+          <button role="menuitem" onclick={() => ((menu = false), (goal = agent.goal), (editingGoal = true))}><Icon name="target" size={14} /> {agent.goal ? 'Edit goal' : 'Set a goal'}</button>
+          <button role="menuitem" onclick={() => ((menu = false), app.run('agent.summarize', { session: agent.session }))}><Icon name="refresh" size={14} /> Summarize now</button>
+          <button role="menuitem" onclick={() => ((menu = false), (name = agent.name), (editingName = true))}><Icon name="pencil" size={14} /> Rename</button>
+          <button role="menuitem" onclick={() => ((menu = false), app.loadTimeline(agent.session, true))}><Icon name="refresh" size={14} /> Reload conversation</button>
+          <button role="menuitem" onclick={() => ((menu = false), (app.moving = agent.session))}><Icon name="folder" size={14} /> Move to another folder…</button>
+          <div class="sep" role="separator"></div>
+          <button role="menuitem" onclick={() => copyIt('Session ID', agent.session)}><Icon name="copy" size={14} /> Copy session ID</button>
+          <button role="menuitem" onclick={() => copyIt('Working directory', app.ws?.dir ?? '')}><Icon name="folder" size={14} /> Copy working directory</button>
+          <button role="menuitem" onclick={() => copyIt('Conversation', timelineMarkdown(`${agent.letter} · ${agent.name}`, items))}><Icon name="note" size={14} /> Copy as Markdown</button>
+          <div class="sep" role="separator"></div>
+          <button role="menuitem" class="danger" onclick={() => ((menu = false), app.archive(agent.session))}><Icon name="archive" size={14} /> Archive agent</button>
+          {#if agent.activity.tokens}
+            <div class="usage" title="{agent.activity.steps} steps{agent.activity.firstTokenMs ? `, first token in ${duration(agent.activity.firstTokenMs)}` : ''}">{tokens(agent.activity.tokens)} tokens · {money(agent.activity.cost)}</div>
+          {/if}
+        </div>
       {/if}
     </div>
+    <div class="spacer"></div>
+    {#if working && elapsed > 1500}<span class="faint mono elapsed" transition:fade={{ duration: 120 }}>{duration(elapsed)}</span>{/if}
+    <StateLabel activity={agent.activity} />
+    {#if working}
+      <Button size="sm" icon="stop" onclick={() => app.run('agent.interrupt', { session: agent.session })} title="Stop the agent (Ctrl+.)">Stop</Button>
+    {/if}
   </header>
+  {#if editingGoal}
+    <div class="goal" transition:fly={{ y: -4, duration: 130 }}>
+      <span class="label">Goal</span>
+      <!-- svelte-ignore a11y_autofocus -->
+      <input bind:value={goal} autofocus onblur={saveGoal} onkeydown={(e) => (e.key === 'Enter' ? saveGoal() : e.key === 'Escape' && (editingGoal = false))} placeholder="What this agent is here to find out" aria-label="Goal" />
+    </div>
+  {/if}
 
   <div class="timeline scroll selectable" bind:this={scroller} onscroll={onScroll}>
     <div class="inner">
@@ -152,11 +174,26 @@
         {#if items.length > shown.length}
           <button class="earlier" onclick={() => (showAll = true)}>Show {items.length - shown.length} earlier</button>
         {/if}
-        {#each shown as item, i (item.id)}
-          {#if turnStart(i)}
-            <div class="turn" aria-hidden="true"><AgentBadge letter={agent.letter} color={agent.color} size={18} /><span>{agent.name}</span></div>
+        {#each blocks as b (b.key)}
+          {#if b.items.length === 1}
+            <TimelineItem item={b.items[0]} color={agent.color} session={agent.session} />
+          {:else}
+            <!-- Appearance > Tool calls: compact folds a run of tool calls into one row -->
+            <div class="fold">
+              <button class="fold-row" onclick={() => (unfolded[b.key] = !unfolded[b.key])} aria-expanded={!!unfolded[b.key]}>
+                <Icon name="bolt" size={12} />
+                <span>{b.running ? 'Using' : 'Used'} {b.items.length} tools</span>
+                <span class="faint ellipsis">{toolNames(b.items)}</span>
+                {#if b.failed}<span class="fold-bad">{b.failed} failed</span>{/if}
+                <Icon name={unfolded[b.key] ? 'chevron-down' : 'chevron-right'} size={13} />
+              </button>
+              {#if unfolded[b.key]}
+                <div class="fold-items">
+                  {#each b.items as item (item.id)}<TimelineItem {item} color={agent.color} session={agent.session} />{/each}
+                </div>
+              {/if}
+            </div>
           {/if}
-          <TimelineItem {item} color={agent.color} session={agent.session} />
         {/each}
       {/if}
       {#if working && !items.some((i) => i.streaming || i.status === 'running')}
@@ -178,10 +215,11 @@
     <div class="error-bar" transition:fly={{ y: 6, duration: 160 }}><Icon name="alert" size={14} /> <span class="selectable">{agent.activity.error}</span></div>
   {/if}
 
+  {#if agent.jobs?.length}<div class="jobs"><BackgroundJobs {agent} /></div>{/if}
   <Composer {agent} />
 </section>
 
-<svelte:window onclick={(e) => menu && !(e.target as HTMLElement).closest('.more') && (menu = false)} onkeydown={(e) => (e.ctrlKey || e.metaKey) && e.key === '.' && working && app.run('agent.interrupt', { session: agent.session })} />
+<svelte:window onclick={(e) => menu && !e.composedPath().some((n) => n instanceof HTMLElement && n.classList.contains('more')) && (menu = false)} onkeydown={(e) => (e.ctrlKey || e.metaKey) && e.key === '.' && working && app.run('agent.interrupt', { session: agent.session })} />
 
 <style>
   .session {
@@ -193,23 +231,38 @@
     background: var(--bg-1);
   }
   .head {
-    padding: 12px 20px 10px;
-    border-bottom: 1px solid var(--line);
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    background: linear-gradient(color-mix(in srgb, var(--c) 5%, var(--bg-1)), var(--bg-1));
-  }
-  .row1 {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
+    height: 44px;
+    flex: none;
+    padding: 0 14px 0 22px;
     min-width: 0;
+  }
+  .crumb-ws {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    max-width: 200px;
+    height: 26px;
+    margin-left: -6px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-2);
+  }
+  .crumb-ws:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+  .slash {
+    color: var(--text-3);
   }
   .name {
     margin: 0;
-    font-size: var(--text-lg);
-    font-weight: 600;
+    font-size: var(--text-md);
+    font-weight: 500;
     letter-spacing: -0.01em;
     min-width: 0;
   }
@@ -235,8 +288,8 @@
     outline: none;
   }
   .name-edit {
-    font-size: var(--text-lg);
-    font-weight: 600;
+    font-size: var(--text-md);
+    font-weight: 500;
     width: 260px;
   }
   .elapsed {
@@ -246,30 +299,29 @@
     flex: 1;
   }
   .usage {
-    font-size: var(--text-sm);
-    white-space: nowrap;
+    padding: 6px 9px 3px;
+    border-top: 1px solid var(--line);
+    margin-top: 4px;
+    color: var(--text-3);
+    font-size: var(--text-xs);
+  }
+  .sep {
+    height: 1px;
+    margin: 4px 0;
+    background: var(--line);
   }
   .goal {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: 10px;
-    min-width: 0;
-    padding-left: 36px;
+    padding: 0 22px 8px;
+  }
+  .label {
+    color: var(--text-3);
+    font-size: var(--text-xs);
   }
   .goal input {
     flex: 1;
-  }
-  .goal-text {
-    color: var(--text-2);
-    white-space: normal;
-    line-height: 1.45;
-    cursor: text;
-  }
-  .goal-text:hover {
-    color: var(--text);
-  }
-  .goal-text.unset {
-    color: var(--text-3);
   }
   .more {
     position: relative;
@@ -290,7 +342,7 @@
   }
   .menu {
     position: absolute;
-    right: 0;
+    left: 0;
     top: 32px;
     z-index: 20;
     min-width: 200px;
@@ -320,23 +372,54 @@
   .timeline {
     flex: 1;
     min-height: 0;
+    overflow-x: hidden;
+  }
+  /* nothing in a turn widens the column: long lines wrap or end in an ellipsis */
+  .inner > :global(*) {
+    min-width: 0;
+    max-width: 100%;
   }
   .inner {
-    max-width: 848px;
+    max-width: 792px;
     margin: 0 auto;
     padding: 20px 24px 28px;
     display: flex;
     flex-direction: column;
     gap: 6px;
   }
-  .turn {
+  .jobs {
+    padding: 4px 24px 0;
+  }
+  .fold-row {
     display: flex;
     align-items: center;
     gap: 8px;
-    margin: 10px 0 2px;
-    font-size: var(--text-sm);
-    font-weight: 600;
+    width: 100%;
+    min-width: 0;
+    padding: 4px 6px;
+    margin: 2px -6px;
+    border: 0;
+    border-radius: var(--radius);
+    background: transparent;
     color: var(--text-2);
+    font-size: var(--text-sm);
+    text-align: left;
+    white-space: nowrap;
+  }
+  .fold-row:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+  .fold-bad {
+    color: var(--bad);
+  }
+  .fold-items {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 4px 0 4px 6px;
+    padding-left: 10px;
+    border-left: 1px solid var(--line-2);
   }
   .earlier {
     align-self: center;

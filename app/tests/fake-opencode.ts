@@ -3,6 +3,9 @@
 // diff of what an agent changed, skills, models, and generate. Like a real agent it calls nebula's MCP tools (the URL
 // nebula gives it) to post live entries and catalog entries.
 //   bun tests/fake-opencode.ts --port 4999 [--speed 1] [--password pw]
+import { readFileSync } from 'node:fs';
+
+import { fileURLToPath } from 'node:url';
 
 type Json = Record<string, any>;
 
@@ -33,9 +36,17 @@ interface Session {
   permission: { id: string; resolve: (d: string) => void } | null;
   diff: Json[];
   turns: number;
+  parentID?: string;
+  created?: number;
+  archived?: boolean;
 }
 
 const sessions = new Map<string, Session>();
+// opencode's commands: its own and one of the folder's
+const commands = [
+  { name: 'review', description: 'review changes [commit|branch|pr], defaults to uncommitted', template: 'Review the uncommitted changes. $ARGUMENTS' },
+  { name: 'nreview', description: 'Review a file the nebula way', template: 'Review $ARGUMENTS carefully, the way the case asks.' },
+];
 let mcpUrl = '';
 const streams = new Set<ReadableStreamDefaultController<Uint8Array>>();
 const enc = new TextEncoder();
@@ -52,8 +63,8 @@ function emit(type: string, data: Json) {
 }
 
 const models = [
-  { id: 'deepseek-v4.1-flash-free', modelID: 'deepseek-v4.1-flash-free', providerID: 'opencode', name: 'DeepSeek V4.1 Flash', enabled: true, cost: [{ input: 0, output: 0 }], limit: { context: 128000, output: 8192 } },
-  { id: 'big-pickle', modelID: 'big-pickle', providerID: 'opencode', name: 'Big Pickle', enabled: true, cost: [{ input: 0, output: 0 }], limit: { context: 200000, output: 16000 } },
+  { id: 'deepseek-v4.1-flash-free', modelID: 'deepseek-v4.1-flash-free', providerID: 'opencode', name: 'DeepSeek V4.1 Flash', enabled: true, cost: [{ input: 0, output: 0 }], limit: { context: 128000, output: 8192 }, capabilities: { tools: true, input: ['text', 'image'], output: ['text'] }, variants: [{ id: 'low', settings: {} }, { id: 'high', settings: {} }, { id: 'max', settings: {} }] },
+  { id: 'big-pickle', modelID: 'big-pickle', providerID: 'opencode', name: 'Big Pickle', enabled: true, cost: [{ input: 0, output: 0 }], limit: { context: 200000, output: 16000 }, capabilities: { tools: true, input: ['text'], output: ['text'] } },
   { id: 'claude-sonnet-5-5', modelID: 'claude-sonnet-5-5', providerID: 'anthropic', name: 'Claude Sonnet 5.5', enabled: true, cost: [{ input: 3, output: 15 }], limit: { context: 1000000, output: 64000 } },
   { id: 'qwen3.8-27b', modelID: 'qwen3.8-27b', providerID: 'lmstudio', name: 'Qwen3.8 27B (local)', enabled: true, cost: [{ input: 0, output: 0 }], limit: { context: 131072, output: 8192 } },
 ];
@@ -146,7 +157,122 @@ const SCRIPTS: Record<string, { live: [string, string][]; tool: [string, Json, s
   },
 };
 
+// Two subagents, as opencode 2.6 runs them: the parent calls the subagent tool twice, each call starts a child session
+// that works in the background, opencode's job events say when each one runs and ends, and each result comes back to
+// the parent as a background-result message, which starts its next turn.
+async function runSubagents(s: Session) {
+  s.running = true;
+  s.turns++;
+  const sid = s.id;
+  emit('session.execution.started', { sessionID: sid });
+  const msg = id('msg');
+  const started = now();
+  const content: Json[] = [];
+  emit('session.step.started', { sessionID: sid, assistantMessageID: msg, agent: 'build', model: s.model ?? models[0] });
+  const kids: [Session, string][] = [];
+  for (const description of ['Find the signing key', 'Capture the app refresh']) {
+    const call = id('call');
+    const input = { agent: 'general', description, prompt: `${description}, then report what you found in one line.` };
+    emit('session.tool.input.started', { sessionID: sid, assistantMessageID: msg, id: call, name: 'subagent' });
+    emit('session.tool.called', { sessionID: sid, assistantMessageID: msg, id: call, input, executed: false });
+    const kid: Session = { id: id('ses'), title: description, model: s.model, metadata: {}, directory: s.directory, messages: [], inbox: [], instructions: {}, running: true, interrupted: false, permission: null, diff: [], turns: 1, parentID: sid };
+    sessions.set(kid.id, kid);
+    emit('session.created', { sessionID: kid.id, parentID: sid, title: description, agent: 'general', model: s.model ?? { id: models[0].id, providerID: 'opencode' } });
+    const out = `The subagent is working in the background (sessionID: ${kid.id}). You will receive a <background-result kind="subagent"> message when it goes idle.`;
+    emit('session.tool.success', { sessionID: sid, assistantMessageID: msg, id: call, content: [{ type: 'text', text: out }] });
+    content.push({ type: 'tool', id: call, name: 'subagent', state: { status: 'completed', input, content: [{ type: 'text', text: out }] }, time: { created: now(), completed: now() } });
+    emit('experimental.job.updated', { info: { kind: 'subagent', id: kid.id, sessionID: sid, status: 'running', title: description, time: { started: now() }, childSessionID: kid.id, agent: 'General', description } });
+    kids.push([kid, description]);
+  }
+  const launched = 'I launched two subagents: one looks for the signing key, the other captures the app refresh. I will tell you what they find.';
+  emit('session.text.started', { sessionID: sid, assistantMessageID: msg, ordinal: 1 });
+  emit('session.text.ended', { sessionID: sid, assistantMessageID: msg, ordinal: 1, text: launched });
+  content.push({ type: 'text', text: launched });
+  finish(s, msg, content, started, false);
+
+  await Promise.all(
+    kids.map(async ([kid, description], i) => {
+      const prompt = `You are a subagent spawned by another session.\n${description}, then report what you found in one line.`;
+      const inbox = id('msg');
+      emit('session.inbox.enqueued', { sessionID: kid.id, inboxID: inbox, item: { type: 'user', payload: { text: prompt }, delivery: 'steer' } });
+      emit('session.inbox.delivered', { sessionID: kid.id, inboxID: inbox });
+      kid.messages.push({ id: inbox, type: 'user', time: { created: now() }, text: prompt });
+      emit('session.execution.started', { sessionID: kid.id });
+      const kmsg = id('msg');
+      const kstart = now();
+      emit('session.step.started', { sessionID: kid.id, assistantMessageID: kmsg, agent: 'general', model: s.model ?? models[0] });
+      await sleep(600 + i * 500);
+      const call = id('call');
+      const cmd = i === 0 ? 'rizin -qc "afl~sign" lib/arm64-v8a/libsession.so' : 'mitmdump -nr captures/refresh-app.flow';
+      emit('session.tool.input.started', { sessionID: kid.id, assistantMessageID: kmsg, id: call, name: 'bash' });
+      emit('session.tool.called', { sessionID: kid.id, assistantMessageID: kmsg, id: call, input: { command: cmd }, executed: true });
+      await sleep(400);
+      emit('session.tool.success', { sessionID: kid.id, assistantMessageID: kmsg, id: call, content: [{ type: 'text', text: 'ok' }] });
+      const answer = i === 0 ? 'The key is sha256(ANDROID_ID + a constant in .rodata).' : 'The app sends x-device-sig on every refresh.';
+      emit('session.text.started', { sessionID: kid.id, assistantMessageID: kmsg, ordinal: 1 });
+      emit('session.text.ended', { sessionID: kid.id, assistantMessageID: kmsg, ordinal: 1, text: answer });
+      const tokens = { input: 3000, output: 40, reasoning: 0, cache: { read: 0, write: 0 } };
+      emit('session.step.ended', { sessionID: kid.id, assistantMessageID: kmsg, finish: 'stop', cost: 0, tokens });
+      kid.messages.push({ id: kmsg, type: 'assistant', time: { created: kstart, completed: now() }, agent: 'general', content: [{ type: 'tool', id: call, name: 'bash', state: { status: 'completed', input: { command: cmd }, content: [{ type: 'text', text: 'ok' }] } }, { type: 'text', text: answer }], tokens });
+      emit('session.execution.succeeded', { sessionID: kid.id });
+      kid.running = false;
+      emit('experimental.job.updated', { info: { kind: 'subagent', id: kid.id, sessionID: sid, status: 'completed', title: description, time: { started: kstart, completed: now() }, childSessionID: kid.id, agent: 'General', description } });
+      const result = id('msg');
+      const text = `<background-result kind="subagent" sessionID="${kid.id}" state="completed" description="${description}">\n${answer}\n</background-result>`;
+      emit('session.inbox.enqueued', { sessionID: sid, inboxID: result, item: { type: 'synthetic', payload: { text, description, metadata: { source: 'subagent', childID: kid.id, agent: 'General', state: 'completed' } }, delivery: 'steer' } });
+      emit('session.inbox.delivered', { sessionID: sid, inboxID: result });
+      s.messages.push({ id: result, type: 'synthetic', time: { created: now() }, text, description, metadata: { source: 'subagent', childID: kid.id } });
+    }),
+  );
+  // a command it left running in the background comes back too: one long line, with no spaces to break it at
+  const cmd = `python3 -c "import json;print(json.dumps(['${'RECYCLE_SAME_DEVICE,FRESH_SENSOR_PER_AVAILABILITY,'.repeat(12)}']))"`;
+  const result = id('msg');
+  const text = `<background-result kind="shell" state="completed" description="${cmd.replace(/"/g, '&quot;')}">\n["RECYCLE_SAME_DEVICE", "..."]\n</background-result>`;
+  emit('session.inbox.enqueued', { sessionID: sid, inboxID: result, item: { type: 'synthetic', payload: { text, description: cmd, metadata: { source: 'shell' } }, delivery: 'steer' } });
+  emit('session.inbox.delivered', { sessionID: sid, inboxID: result });
+  s.messages.push({ id: result, type: 'synthetic', time: { created: now() }, text, description: cmd, metadata: { source: 'shell' } });
+}
+
+// background jobs: a shell command the agent leaves running, printing as it goes, until it ends or is cancelled
+type Job = { info: Json; shell: { id: string; output: string }; lost?: boolean; timer?: ReturnType<typeof setInterval> };
+const jobs = new Map<string, Job>();
+const shells = new Map<string, Job['shell']>();
+
+function runInBackground(s: Session, text: string) {
+  const script = /lost|missed/.test(text);
+  const job: Job = {
+    info: { kind: 'shell', id: id('job'), sessionID: s.id, status: 'running', title: 'load test ramp', time: { started: now() }, shellID: id('sh'), command: script ? "cat > /tmp/opencode/probe.py <<'PY'\n#!/usr/bin/env python3\nimport json, os\nprint(os.getcwd())\nPY\npython3 /tmp/opencode/probe.py" : "python3 /tmp/opencode/run_ramp.py --stages '200:180,500:180,1000:600' > /tmp/opencode/ramp.log 2>&1" },
+    shell: { id: '', output: '' },
+  };
+  job.shell.id = job.info.shellID;
+  jobs.set(job.info.id, job);
+  shells.set(job.shell.id, job.shell);
+  emit('experimental.job.updated', { info: job.info });
+  // a script written and run, that goes the way the message says: "lost", its opencode died and the job stays as
+  // running; "missed", it ends and the event of its end is never seen
+  if (/lost|missed/.test(text)) {
+    if (/missed/.test(text)) setTimeout(() => finishJob(job, 'completed', false), 1500);
+    else job.lost = true;
+    return;
+  }
+  let n = 0;
+  job.timer = setInterval(() => {
+    n++;
+    job.shell.output += `stage ${n <= 3 ? 200 : 500} rpm · minute ${n} · 200 OK ${(90 - n).toFixed(1)}%\n`;
+    if (n >= 120) finishJob(job, 'completed');
+  }, 400);
+}
+
+function finishJob(job: Job, status: string, told = true) {
+  clearInterval(job.timer);
+  if (job.info.status !== 'running') return;
+  job.info = { ...job.info, status, time: { ...job.info.time, completed: now() } };
+  if (told) emit('experimental.job.updated', { info: job.info });
+}
+
 async function run(s: Session, text: string) {
+  if (/subagents?/i.test(text) && !s.parentID) return runSubagents(s);
+  if (/in the background/i.test(text) && !s.parentID) runInBackground(s, text);
   s.running = true;
   s.interrupted = false;
   s.turns++;
@@ -235,9 +361,24 @@ function finish(s: Session, msg: string, content: Json[], started: number, inter
   if (next) void deliver(s, next);
 }
 
+// files as opencode stores them with the message: the content as base64, its type, where it came from
+function storedFiles(files?: Json[]) {
+  if (!files?.length) return undefined;
+  return files.map((f: Json) => {
+    const uri: string = f.uri;
+    const inline = uri.match(/^data:([^;,]+)(?:;base64)?,(.*)$/s);
+    if (inline) return { data: inline[2], mime: inline[1], source: { type: 'inline' }, name: f.name, ...(f.mention ? { mention: f.mention } : {}) };
+    let text = '';
+    try {
+      text = readFileSync(fileURLToPath(uri), 'utf8');
+    } catch {}
+    return { data: Buffer.from(text).toString('base64'), mime: 'text/plain', source: { type: 'uri', uri }, name: f.name, ...(f.mention ? { mention: f.mention } : {}) };
+  });
+}
+
 async function deliver(s: Session, item: Json) {
   emit('session.inbox.delivered', { sessionID: s.id, inboxID: item.id });
-  s.messages.push({ id: item.id, type: item.type, time: item.time, text: item.payload.text, description: item.payload.description, skills: item.payload.skills });
+  s.messages.push({ id: item.id, type: item.type, time: item.time, text: item.payload.text, description: item.payload.description, skills: item.payload.skills, files: item.payload.files });
   if (item.type === 'user') await run(s, item.payload.text);
 }
 
@@ -283,6 +424,48 @@ Bun.serve({
       });
       return new Response(stream, { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' } });
     }
+    if (p === '/api/session/active') return json({ data: Object.fromEntries([...sessions.values()].filter((x) => x.running).map((x) => [x.id, {}])) });
+    if (p === '/api/experimental/job') {
+      const st = url.searchParams.get('status');
+      // like opencode: what finished leaves the list, and one whose opencode died stays in it as running for ever
+      return json({ data: [...jobs.values()].map((j) => j.info).filter((i) => i.status === 'running' && (!st || i.status === st)) });
+    }
+    if ((m = p.match(/^\/api\/experimental\/job\/([^/]+)\/cancel$/)) && req.method === 'POST') {
+      const j = jobs.get(m[1]);
+      // the same answer whether there was something to stop or not
+      if (j?.lost) shells.delete(j.shell.id);
+      else if (j) finishJob(j, 'cancelled');
+      return new Response(null, { status: 204 });
+    }
+    if ((m = p.match(/^\/api\/shell\/([^/]+)$/))) {
+      const j = [...jobs.values()].find((x) => x.shell.id === m![1]);
+      if (!j || !shells.has(m[1])) return json({ _tag: 'ShellNotFoundError', message: `no shell ${m[1]}` }, 404);
+      const st = { running: 'running', completed: 'exited', cancelled: 'killed' }[j.info.status as string];
+      return json({ location: { directory: '/' }, data: { id: m[1], status: st, command: j.info.command, time: j.info.time } });
+    }
+    if ((m = p.match(/^\/api\/shell\/([^/]+)\/output$/))) {
+      const sh = shells.get(m[1]);
+      if (!sh) return json({ _tag: 'ShellNotFoundError', message: `no shell ${m[1]}` }, 404);
+      const bytes = Buffer.from(sh.output);
+      const cursor = Math.min(Number(url.searchParams.get('cursor') ?? '0'), bytes.length);
+      const limit = Number(url.searchParams.get('limit') ?? '65536');
+      const part = bytes.subarray(cursor, cursor + limit);
+      return json({ location: { directory: '/' }, data: { output: part.toString(), cursor: cursor + part.length, size: bytes.length, truncated: false } });
+    }
+    if (p === '/api/command') return json({ location: { directory: url.searchParams.get('directory') ?? '/' }, data: commands.map(({ name, description }) => ({ name, description })) });
+    if ((m = p.match(/^\/api\/session\/([^/]+)\/command$/)) && req.method === 'POST') {
+      const s = sessions.get(m[1]);
+      if (!s) return notFound(m[1]);
+      const c = commands.find((x) => x.name === body.name);
+      if (!c) return json({ _tag: 'CommandNotFoundError', message: `no command ${body.name}` }, 404);
+      // as opencode does: the message the command expands to, as the examiner's
+      const item = { id: id('msg'), sessionID: s.id, time: { created: now() }, type: 'user', payload: { text: c.template.replace('$ARGUMENTS', body.text ?? '').trim(), files: storedFiles(body.files) }, delivery: 'queue' };
+      const { id: _inbox, ...announced } = item;
+      emit('session.inbox.enqueued', { sessionID: s.id, inboxID: item.id, item: announced });
+      if (!s.running) void deliver(s, item);
+      else s.inbox.push(item);
+      return new Response(null, { status: 204 });
+    }
     if (p === '/api/skill') return json({ location: { directory: url.searchParams.get('directory') ?? '/' }, data: skills });
     if (p === '/api/model') return json({ location: { directory: '/' }, data: models });
     if (p === '/api/model/default') return json({ location: { directory: '/' }, data: models[0] });
@@ -291,17 +474,38 @@ Bun.serve({
       return json({ data: true });
     }
     if (p === '/api/session' && req.method === 'POST') {
-      const s: Session = { id: id('ses'), title: '', model: body.model ?? null, metadata: body.metadata ?? {}, directory: body.location?.directory ?? '/', messages: [], inbox: [], instructions: {}, running: false, interrupted: false, permission: null, diff: [], turns: 0 };
+      const s: Session = { id: id('ses'), title: body.title ?? '', created: now(), model: body.model ?? null, metadata: body.metadata ?? {}, directory: body.location?.directory ?? '/', messages: [], inbox: [], instructions: {}, running: false, interrupted: false, permission: null, diff: [], turns: 0 };
       sessions.set(s.id, s);
       emit('session.created', { sessionID: s.id });
       return json({ data: { id: s.id, model: s.model, metadata: s.metadata, time: { created: now() }, location: { directory: s.directory } } });
     }
-    if (p === '/api/session') return json({ data: [...sessions.values()].map((s) => ({ id: s.id, title: s.title })), cursor: {} });
+    if (p === '/api/session') {
+      // the filters nebula uses: root sessions only, one folder, a title search; newest first
+      const q = url.searchParams;
+      let list = [...sessions.values()];
+      if (q.get('parentID') === 'null') list = list.filter((s) => !s.parentID);
+      if (q.get('directory')) list = list.filter((s) => s.directory === q.get('directory'));
+      const search = q.get('search')?.toLowerCase();
+      if (search) list = list.filter((s) => s.title.toLowerCase().includes(search));
+      if (q.get('archived')) list = list.filter((s) => !!s.archived === (q.get('archived') === 'true'));
+      if (q.get('order') === 'desc') list.reverse();
+      return json({ data: list.map((s) => ({ id: s.id, title: s.title, parentID: s.parentID, location: { directory: s.directory }, time: { created: s.created, updated: s.created, ...(s.running ? {} : { idle: now() }) } })), cursor: {} });
+    }
+    if ((m = p.match(/^\/api\/session\/([^/]+)\/move$/)) && req.method === 'POST') {
+      const s = sessions.get(m[1]);
+      if (!s) return notFound(m[1]);
+      s.messages.push({ id: id('msg'), type: 'location-switched', time: { created: now() }, location: { directory: body.directory }, previous: { location: { directory: s.directory } } });
+      s.directory = body.directory;
+      return json({ data: true });
+    }
     if ((m = p.match(/^\/api\/session\/([^/]+)$/))) {
       const s = sessions.get(m[1]);
       if (!s) return notFound(m[1]);
-      if (req.method === 'PATCH') s.title = body.title ?? s.title;
-      return json({ data: { id: s.id, title: s.title, model: s.model, metadata: s.metadata, location: { directory: s.directory } } });
+      if (req.method === 'PATCH') {
+        s.title = body.title ?? s.title;
+        if (typeof body.archived === 'boolean') s.archived = body.archived;
+      }
+      return json({ data: { id: s.id, title: s.title, parentID: s.parentID, model: s.model, metadata: s.metadata, location: { directory: s.directory } } });
     }
     if ((m = p.match(/^\/api\/session\/([^/]+)\/(message|inbox|prompt|synthetic|interrupt|model|generate|diff)$/))) {
       const s = sessions.get(m[1]);
@@ -327,8 +531,10 @@ Bun.serve({
         case 'prompt':
         case 'synthetic': {
           const type = m[2] === 'prompt' ? 'user' : 'synthetic';
-          const item = { id: id('msg'), sessionID: s.id, time: { created: now() }, type, payload: { text: body.text, description: body.description, skills: body.skills }, delivery: body.delivery ?? 'queue' };
-          emit('session.inbox.enqueued', { sessionID: s.id, inboxID: item.id, item });
+          const item = { id: id('msg'), sessionID: s.id, time: { created: now() }, type, payload: { text: body.text, description: body.description, skills: body.skills, files: storedFiles(body.files) }, delivery: body.delivery ?? 'queue' };
+          // as opencode 2.6 does: the item's id only in inboxID
+          const { id: _inbox, ...announced } = item;
+          emit('session.inbox.enqueued', { sessionID: s.id, inboxID: item.id, item: announced });
           if (type === 'synthetic' || !s.running) void (type === 'synthetic' ? Promise.resolve().then(() => { emit('session.inbox.delivered', { sessionID: s.id, inboxID: item.id }); s.messages.push({ id: item.id, type, time: item.time, text: body.text, description: body.description }); }) : deliver(s, item));
           else s.inbox.push(item);
           return json({ data: item });

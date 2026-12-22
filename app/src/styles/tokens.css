@@ -2,6 +2,10 @@
 :root {
   --font-ui: 'Inter Variable', 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Consolas, monospace;
+  /* the agents' words (markdown, messages); the UI's font unless Appearance says otherwise */
+  --font-content: var(--font-ui);
+  /* code blocks, tool output, diffs */
+  --text-code: 12px;
 
   --text-xs: 11px;
   --text-sm: 12px;
@@ -19,10 +23,11 @@
   --space-6: 24px;
   --space-8: 32px;
 
-  --radius-sm: 5px;
-  --radius: 7px;
-  --radius-lg: 10px;
-  --radius-xl: 14px;
+  /* nearly square corners, as in a tool, not a toy */
+  --radius-sm: 2px;
+  --radius: 2px;
+  --radius-lg: 4px;
+  --radius-xl: 6px;
 
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ease-in: cubic-bezier(0.4, 0, 1, 1);
@@ -32,24 +37,31 @@
   --dur-3: 260ms;
 
   --titlebar: 44px;
+  --nav: 252px;
   --sidebar: 300px;
   --aside: 320px;
+  --panel: 560px;
 
-  /* dark */
-  --bg: #0b0c0e;
-  --bg-1: #0f1013;
-  --bg-2: #14161a;
-  --bg-3: #1a1d22;
-  --bg-4: #21252b;
-  --line: #1f2228;
-  --line-2: #2b2f37;
-  --line-3: #3a3f49;
-  --text: #e8e9ec;
-  --text-2: #b1b5be;
-  --text-3: #868b96;
-  --text-inverse: #0b0c0e;
-  --accent: #8aa9ff;
-  --accent-bg: rgba(138, 169, 255, 0.12);
+  /* dark: neutral black, no tint */
+  --bg: #0d0d0d;
+  --bg-1: #121212;
+  --bg-2: #171717;
+  --bg-3: #1d1d1d;
+  --bg-4: #262626;
+  --nav-bg: #171717;
+  --line: #2b2b2b;
+  --line-2: #303030;
+  --line-3: #3d3d3d;
+  --text: #ededed;
+  --text-2: #a8a8a8;
+  --text-3: #737373;
+  --text-inverse: #0d0d0d;
+  /* the accent: links, focus, what is selected */
+  --accent: #9db4ff;
+  --accent-bg: rgba(157, 180, 255, 0.12);
+  /* the one call to action on a screen */
+  --cta: #ff6a13;
+  --cta-text: #140800;
   --ok: #52c98f;
   --ok-bg: rgba(82, 201, 143, 0.12);
   --warn: #eab155;
@@ -60,16 +72,18 @@
   --diff-add-text: #a9e8c6;
   --diff-del: rgba(255, 133, 133, 0.085);
   --diff-del-text: #f3b9b9;
-  --shadow-pop: 0 12px 40px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--line-2);
+  --shadow-pop: 0 16px 48px rgba(0, 0, 0, 0.6), 0 0 0 1px var(--line-2);
   --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.03) inset;
   --scrim: rgba(5, 6, 8, 0.6);
   --focus: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
 
   /* surfaces drawn by fill, not by border: raised (a card, a message), hover, pressed */
-  --raised: #15171b;
-  --raised-2: #1a1d22;
-  --hover: rgba(255, 255, 255, 0.045);
-  --pressed: rgba(255, 255, 255, 0.07);
+  /* the examiner's own messages in a conversation */
+  --bubble: #202020;
+  --raised: #191919;
+  --raised-2: #202020;
+  --hover: rgba(255, 255, 255, 0.05);
+  --pressed: rgba(255, 255, 255, 0.08);
 
   /* charts: neutral ink, told apart by weight and dash; agent colors stay identity only */
   --chart-0: #e8e9ec;
@@ -78,8 +92,8 @@
   --chart-grid: rgba(255, 255, 255, 0.06);
 
   /* "needs you": amber, and no agent uses an amber or orange */
-  --needs: #f2b84b;
-  --needs-bg: rgba(242, 184, 75, 0.12);
+  --needs: #f5c451;
+  --needs-bg: rgba(245, 196, 81, 0.12);
 
   /* agent colors, fixed per agent for its life; all readable as text on --bg-1 */
   --agent-0: #8aa9ff;
@@ -93,6 +107,10 @@
 }
 
 :root[data-theme='light'] {
+  --bubble: #f1f1f4;
+  --nav-bg: #f3f3f3;
+  --cta: #f25c05;
+  --cta-text: #ffffff;
   --bg: #f6f6f7;
   --bg-1: #ffffff;
   --bg-2: #f4f4f6;

@@ -26,6 +26,14 @@ async fn main() -> anyhow::Result<()> {
                 settings.summaries = false;
             }
             let hub = Hub::new(settings);
+            {
+                let h = hub.clone();
+                tokio::spawn(async move { h.automation_loop().await });
+                let h = hub.clone();
+                tokio::spawn(async move { h.restart_loop().await });
+                let h = hub.clone();
+                tokio::spawn(async move { h.background_loop().await });
+            }
             let served = web::serve(hub.clone(), port, true, ui).await?;
             // the line a script waits for
             println!("nebula-core listening on http://127.0.0.1:{}/?token={}", served.port, served.token);
