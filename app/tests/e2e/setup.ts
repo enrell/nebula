@@ -3,7 +3,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createWriteStream, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '../..');
 
@@ -33,6 +33,10 @@ export default async function setup() {
   mkdirSync(join(ws, 'src/auth'), { recursive: true });
   writeFileSync(join(ws, 'src/auth/refresh.ts'), "export async function refresh(session: string) {\n  return fetch('/auth/refresh', { method: 'POST', headers: { 'x-device-sig': sign(session) } });\n}\n");
   writeFileSync(join(ws, 'README.md'), '# lume\n\nThe app under investigation.\n');
+  // OpenSSH, which the machine may not have: Settings only asks its version
+  const bin = join(tmp, 'bin');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'ssh'), '#!/bin/sh\necho "OpenSSH_10.0p1 (stand-in)" >&2\n', { mode: 0o755 });
   const port = 4900 + Math.floor(Math.random() * 90);
   const fake = spawn('bun', [join(root, 'tests/fake-opencode.ts'), '--port', String(port), '--speed', process.env.FAKE_SPEED ?? '3'], { stdio: ['ignore', 'pipe', 'pipe'] });
   console.log(`e2e logs in ${tmp}`);
@@ -42,7 +46,7 @@ export default async function setup() {
   const core = spawn(join(root, 'target/debug/nebula-core'), ['serve', '--ui', join(root, 'dist'), '--attach', `http://127.0.0.1:${port}`, '--workspace', ws, '--claude', join(root, 'tests/fake-claude.mjs'), '--antigravity', join(root, 'tests/fake-agy.mjs')], {
     stdio: ['ignore', 'pipe', 'pipe'],
     // a home of its own: the stand-in for Claude Code keeps its conversations there, and nobody's settings are read
-    env: { ...process.env, HOME: tmp, XDG_CONFIG_HOME: join(tmp, '.config'), CLAUDE_CONFIG_DIR: join(tmp, '.claude'), NEBULA_CONFIG_DIR: join(tmp, 'config'), NEBULA_LOG: process.env.NEBULA_LOG ?? 'nebula_core=debug' },
+    env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}`, HOME: tmp, XDG_CONFIG_HOME: join(tmp, '.config'), CLAUDE_CONFIG_DIR: join(tmp, '.claude'), NEBULA_CONFIG_DIR: join(tmp, 'config'), NEBULA_LOG: process.env.NEBULA_LOG ?? 'nebula_core=debug' },
   });
   core.stderr?.pipe(createWriteStream(join(tmp, 'core.log')));
   const url = await waitLine(core, /listening on (http\S+)/, 'nebula-core');
