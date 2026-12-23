@@ -52,8 +52,11 @@ for (const [name, model] of [['Backer', ''], ['Returner', 'claude/haiku']]) {
     const back = said.nth(1).getByRole('button', { name: 'Go back to before this message' });
     await page.mouse.move(5, 5);
     await expect(back).toHaveCSS('opacity', '0');
-    await said.nth(1).hover();
-    await expect(back).toHaveCSS('opacity', '1');
+    // the conversation may still be scrolling to its end, and the message leaves a pointer that stays where it was
+    await expect(async () => {
+      await said.nth(1).hover();
+      await expect(back).toHaveCSS('opacity', '1', { timeout: 1000 });
+    }).toPass({ timeout: 10_000 });
     await back.click();
     const dialog = page.getByRole('dialog', { name: 'Go back to before this message' });
     await expect(dialog.getByRole('listitem')).toHaveText([new RegExp(`${file}\\s*restored`)]);
