@@ -274,6 +274,7 @@ export class Translator {
 }
 
 /** What Claude Code writes into the conversation for itself, which nobody said */
+const NOTE = /^<context from="nebula">\n([\s\S]*)\n<\/context>$/;
 const INTERNAL = /^\s*<(local-command-|command-(name|message|args)>|system-reminder>|task-notification>|bash-(input|stdout|stderr)>)/;
 
 /** A session's stored messages in the shape of opencode's, for Timeline::from_messages */
@@ -294,10 +295,11 @@ export function stored(messages: SessionMessage[], session: string, subagent = f
         call.state = { ...call.state, status: c.is_error ? 'error' : 'completed', content, ...(c.is_error ? { error: { message: content.map((p) => p.text ?? '').join('\n') } } : {}) };
         if (created) call.time.completed = created;
       }
-      const text = parts
-        .filter((c) => c.type === 'text' && !INTERNAL.test(c.text ?? ''))
-        .map((c) => c.text)
-        .join('\n');
+      const words = parts.filter((c) => c.type === 'text' && !INTERNAL.test(c.text ?? '')).map((c) => String(c.text));
+      // what nebula put before the message is not what the person said
+      const notes = words.map((t) => NOTE.exec(t)?.[1]).filter((t) => t !== undefined);
+      const text = words.filter((t) => !NOTE.test(t)).join('\n');
+      if (!m.isMeta && notes.length) out.push({ id: `${m.uuid}-context`, type: 'synthetic', text: notes.join('\n\n'), time });
       const files = parts.filter((c) => c.type === 'image' && c.source?.type === 'base64').map((c) => ({ name: 'image', mime: c.source.media_type, data: c.source.data }));
       if (!m.isMeta && (text.trim() || files.length)) out.push({ id: m.uuid, type: 'user', text, files, time });
     } else if (m.type === 'assistant') {

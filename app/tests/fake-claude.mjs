@@ -6,10 +6,11 @@
 //   "subagent"          launches a subagent          "background" leaves a command running
 //   "two at once"       asks to run two commands together
 //   "think"             thinks before it answers, its words all at the end; "think quietly" without words
+//   "put X in FILE"    writes X in it, by a command
 //   "write it all"      takes a while to write a long command
 //   "slowly"            works until it is interrupted "fail"      ends in an error        "plan" presents a plan
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -43,12 +44,12 @@ const MODELS = [
 // --- the transcript, where Claude Code keeps it: what the SDK lists and reads back
 const project = join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), 'projects', process.cwd().replace(/[^a-zA-Z0-9]/g, '-'));
 const transcript = join(project, `${session}.jsonl`);
-let last = null;
-function keep(type, message) {
+// one that goes on begins where it was
+let last = existsSync(transcript) ? (readFileSync(transcript, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).findLast((l) => /^(user|assistant)$/.test(l.type) && !l.isSidechain)?.uuid ?? null) : null;
+function keep(type, message, uuid = randomUUID()) {
   if (args.includes('--no-session-persistence')) return;
   mkdirSync(project, { recursive: true });
   if (!existsSync(transcript)) writeFileSync(transcript, '');
-  const uuid = randomUUID();
   appendFileSync(transcript, JSON.stringify({ parentUuid: last, isSidechain: false, type, message, uuid, timestamp: new Date().toISOString(), sessionId: session, cwd: process.cwd(), version: '2.1.354', userType: 'external' }) + '\n');
   last = uuid;
 }
@@ -217,6 +218,12 @@ async function turn(content) {
     say({ type: 'system', subtype: 'task_started', task_id, description: 'npm run dev', task_type: 'local_bash', is_backgrounded: true });
     running.add(task_id);
     await text('The server is up.');
+  } else if (/put \S+ in \S+/.test(said)) {
+    const [, what, where] = /put (\S+) in (\S+)/.exec(said);
+    writeFileSync(join(process.cwd(), where), `${what}\n`);
+    await tool('Bash', { command: `echo ${what} > ${where}` }, '', {});
+    if (/slowly/.test(said)) for (let i = 0; i < 600 && !stop; i++) await sleep(50);
+    if (!stop) await text('Put.');
   } else if (/slowly/.test(said)) {
     for (let i = 0; i < 600 && !stop; i++) await sleep(50);
     if (!stop) await text('Done, slowly.');
@@ -296,7 +303,7 @@ createInterface({ input: process.stdin })
       asked.get(m.response.request_id)?.(m.response.response);
       asked.delete(m.response.request_id);
     } else if (m.type === 'user') {
-      keep('user', m.message);
+      keep('user', m.message, m.uuid);
       queue.push(m.message.content);
       void pump();
     }

@@ -30,7 +30,7 @@ app-build: claude-bridge
 app-test: claude-bridge
     cd app && bun install --frozen-lockfile && cargo test -p nebula-core && bun run test && bun run check
     cd app/claude && bun run check && bun test
-    cd app && bun run build && cargo build -p nebula-core && bun test tests/claude.test.ts tests/board.test.ts tests/antigravity.test.ts --timeout 20000 && bunx playwright test app
+    cd app && bun run build && cargo build -p nebula-core && bun test tests/claude.test.ts tests/board.test.ts tests/antigravity.test.ts tests/rewind.test.ts --timeout 20000 && bunx playwright test app
 
 # The Linux desktop app itself (WebKitGTK) end to end, on a headless sway: nothing opens on your screen
 app-desktop-test: claude-bridge

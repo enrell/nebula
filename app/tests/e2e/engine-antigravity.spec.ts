@@ -72,7 +72,7 @@ test('an agent on Antigravity', async ({ page }) => {
   // nothing of it goes to the background, and it does not move to another folder
   await say('slow and steady');
   await expect(session.getByRole('button', { name: 'Stop' }).first()).toBeVisible();
-  await expect(page.getByRole('button', { name: /background/i })).toHaveCount(0);
+  await expect(session.getByRole('button', { name: /background/i })).toHaveCount(0);
   await expect(session.locator('.timeline')).toContainText('You said: slow and steady');
   await session.getByRole('button', { name: 'More', exact: true }).click();
   await expect(session.getByRole('menuitem', { name: 'Rename' })).toBeVisible();

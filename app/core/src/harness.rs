@@ -7,6 +7,7 @@ mod engines;
 mod hub;
 mod modes;
 mod providers;
+mod rewind;
 mod tasks;
 pub use providers::Connector;
 use modes::{instructions_in, max_agents};
@@ -200,6 +201,10 @@ struct Inner {
     steps: Mutex<HashMap<u32, (u64, watch::Sender<bool>)>>,
     /// what the person is running to see it (a task's number, 0 the project itself), and how to end it
     playing: Mutex<HashMap<u32, watch::Sender<bool>>>,
+    /// how many times each agent began to work: the end of a turn is told apart from the start of the next
+    turns: Mutex<HashMap<String, u64>>,
+    /// what the agents' messages made of the files, by folder
+    histories: Mutex<HashMap<PathBuf, Arc<crate::history::History>>>,
 }
 
 /// Where and as what an agent of the board works
@@ -240,6 +245,8 @@ impl Project {
             board: Mutex::new(Board::default()),
             steps: Mutex::new(HashMap::new()),
             playing: Mutex::new(HashMap::new()),
+            turns: Mutex::new(HashMap::new()),
+            histories: Mutex::new(HashMap::new()),
         }))
     }
 
@@ -634,6 +641,8 @@ impl Project {
                 self.with_ws(|ws| Ok(json!({"items": ws.timelines.get(&session).map(|t| t.items.clone()).unwrap_or_default()})))
             }
             "agent.prompt" => self.prompt(&p).await,
+            "agent.rewind" => self.rewind(&p).await,
+            "agent.unrewind" => self.unrewind(&s("session")).await,
             "agent.interrupt" => {
                 self.client()?.interrupt(&s("session")).await?;
                 Ok(json!(true))
@@ -930,6 +939,7 @@ impl Project {
             let hub = self.clone();
             tokio::spawn(async move { hub.sync_connectors().await });
         }
+        self.files_watched();
         self.refresh_lists().await;
         // what the agents left running before, when the opencode is one that went on without nebula
         self.sync_background().await;
@@ -1051,7 +1061,12 @@ impl Project {
         let c = self.client()?;
         // asked first: a session that stops meanwhile stored how its calls ended
         let working = c.active().await.map_or(true, |a| a.contains(session));
-        let msgs = c.messages(session).await?;
+        let mut msgs = c.messages(session).await?;
+        // it went back to before one of them, and no message was sent since: they are there until then
+        let revert = c.session(session).await.ok().and_then(|i| i.pointer("/revert/messageID").and_then(Value::as_str).map(str::to_string));
+        if let Some(at) = revert.and_then(|id| msgs.iter().position(|m| m["id"] == json!(id))) {
+            msgs.truncate(at);
+        }
         let mut t = Timeline::from_messages(&msgs);
         t.settle_stored(&msgs, working);
         // what is still waiting in the session's inbox shows too, marked as queued
@@ -1222,7 +1237,10 @@ impl Project {
         }
         if matches!(ty, "session.execution.succeeded" | "session.execution.interrupted" | "session.execution.failed") {
             self.end_turn(&session, ty);
+            self.files_after(&session);
             self.task_turn(&session, ty);
+        } else if ty == "session.execution.started" {
+            self.files_again(&session);
         }
         if activity_changed || ty == "session.model.selected" {
             self.emit_agent(&session);
@@ -1938,7 +1956,7 @@ impl Project {
         let title = format!("{letter} · {}", agent.name);
         self.with_ws(|ws| {
             ws.state.agents.retain(|a| a.session != session);
-            ws.state.agents.push(Agent { letter, color, side: None, archived: false, ..agent });
+            ws.state.agents.push(Agent { letter, color, side: None, archived: false, rewound: None, ..agent });
             ws.sessions.insert(session.clone(), info);
             Self::save_state(ws);
             Ok(())
@@ -1979,7 +1997,19 @@ impl Project {
         })
     }
 
+    /// Sends a message, with the folder as it was before it kept to go back to
     async fn prompt(&self, p: &Value) -> Result<Value> {
+        let st = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or_default().trim();
+        let (session, command) = (st("session"), st("command").trim_start_matches('/'));
+        let text = if command.is_empty() { st("text").to_string() } else { format!("/{command} {}", st("text")) };
+        let before = self.files_before(session, &text).await;
+        let r = self.send(p).await;
+        let id = r.as_ref().ok().map(|r| r["id"].as_str().unwrap_or_default().to_string());
+        self.files_named(session, before, id).await;
+        r
+    }
+
+    async fn send(&self, p: &Value) -> Result<Value> {
         let session = p.get("session").and_then(Value::as_str).unwrap_or_default().to_string();
         let text = p.get("text").and_then(Value::as_str).unwrap_or_default().to_string();
         // one of opencode's commands: `text` is what follows its name
@@ -2014,6 +2044,20 @@ impl Project {
             Ok(true)
         })?;
         if goal_set {
+            self.emit_agent(&session);
+        }
+        // it went back before: from here on that is how the conversation is
+        let rewound = self.with_ws(|ws| {
+            let was = ws.state.agent_mut(&session).and_then(|a| a.rewound.take());
+            if was.is_some() {
+                Self::save_state(ws);
+            }
+            Ok(was.is_some())
+        })?;
+        if rewound {
+            if !bridged {
+                self.client()?.revert_commit(&session).await?;
+            }
             self.emit_agent(&session);
         }
         // the goal and the name are what the person wrote; the comments on its images go to the agent after it

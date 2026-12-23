@@ -222,6 +222,33 @@ test('a session is read back and resumed by another process', async () => {
   expect(log().filter((l) => l.start?.session === uuid(1)).at(-1)!.start.resumed).toBe(true);
 });
 
+test('going back to before a message is a copy of what came before it, and the first message leaves a new one', async () => {
+  const at = async (id: string) => (await call('session.messages', { session: 'x', uuid: id, dir })).messages.filter((m: Json) => m.type === 'user').map((m: Json) => [m.id, m.text]);
+  await opened(9);
+  for (const [i, text] of ['one', 'two', 'three'].entries()) {
+    const from = events.length;
+    await call('session.prompt', { session: 'cc9', text, id: `10000000-0000-4000-8000-00000000000${i}` });
+    await until('session.execution.succeeded', 'cc9', from);
+  }
+  const all = await at(uuid(9));
+  expect(all.map((m: string[]) => m[1])).toEqual(['one', 'two', 'three']);
+  // the id nebula gave it is the one it is kept with
+  expect(all[1][0]).toBe('10000000-0000-4000-8000-000000000001');
+  const copy = (await call('session.rewind', { uuid: uuid(9), dir, message: all[1][0] })).uuid;
+  expect(copy).not.toBe(uuid(9));
+  expect((await at(copy)).map((m: string[]) => m[1])).toEqual(['one']);
+  expect(await at(uuid(9))).toEqual(all);
+  const fresh = (await call('session.rewind', { uuid: uuid(9), dir, message: all[0][0] })).uuid;
+  expect(fresh).not.toBe(uuid(9));
+  expect(call('session.rewind', { uuid: uuid(9), dir, message: uuid(8) })).rejects.toThrow('no way back');
+});
+
+test('what nebula told it with a message is not read back as the person’s words', () => {
+  const content = [{ type: 'text', text: '<context from="nebula">\nthe board changed\n</context>' }, { type: 'text', text: 'go on' }];
+  const back = stored([{ type: 'user', uuid: 'u1', session_id: 's', parent_tool_use_id: null, message: { role: 'user', content } }] as any, 's');
+  expect(back.map((m) => [m.id, m.type, m.text])).toEqual([['u1-context', 'synthetic', 'the board changed'], ['u1', 'user', 'go on']]);
+});
+
 test('the environment: nothing that changes who pays, nothing of a Claude that started nebula', () => {
   const e = cleanEnv({ PATH: '/bin', ANTHROPIC_API_KEY: 'k', ANTHROPIC_AUTH_TOKEN: 't', ANTHROPIC_BASE_URL: 'u', CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 's', CLAUDE_CONFIG_DIR: '/c', NEBULA_VERSION: '1.0' });
   expect(e).toEqual({ PATH: '/bin', CLAUDE_CONFIG_DIR: '/c', CLAUDE_AGENT_SDK_CLIENT_APP: 'nebula/1.0' });

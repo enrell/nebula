@@ -46,6 +46,8 @@ interface Session {
   parentID?: string;
   created?: number;
   archived?: boolean;
+  /** the message it goes back to before, at the next prompt */
+  revert?: { messageID: string };
 }
 
 const sessions = new Map<string, Session>();
@@ -505,7 +507,9 @@ async function run(s: Session, text: string) {
   content.push({ type: 'reasoning', text: thought });
 
   // a tool call
-  const [tname, tinput, tout] = sc.tool;
+  const put = /put (\S+) in (\S+)/i.exec(text);
+  const [tname, tinput, tout] = put ? ['bash', { command: `echo ${put[1]} > ${put[2]}` }, ''] : sc.tool;
+  if (put) writeFileSync(join(s.directory, put[2]), `${put[1]}\n`);
   const call = id('call');
   emit('session.tool.input.started', { sessionID: sid, assistantMessageID: msg, id: call, name: tname });
   await sleep(150);
@@ -599,7 +603,14 @@ function storedFiles(files?: Json[]) {
   });
 }
 
+function commitRevert(s: Session) {
+  const at = s.messages.findIndex((x) => x.id === s.revert?.messageID);
+  if (at >= 0) s.messages.splice(at);
+  s.revert = undefined;
+}
+
 async function deliver(s: Session, item: Json) {
+  if (item.type === 'user') commitRevert(s);
   emit('session.inbox.delivered', { sessionID: s.id, inboxID: item.id });
   s.messages.push({ id: item.id, type: item.type, time: item.time, text: item.payload.text, description: item.payload.description, skills: item.payload.skills, files: item.payload.files });
   if (item.type === 'user') await run(s, item.payload.text);
@@ -761,7 +772,21 @@ Bun.serve({
         s.title = body.title ?? s.title;
         if (typeof body.archived === 'boolean') s.archived = body.archived;
       }
-      return json({ data: { id: s.id, title: s.title, parentID: s.parentID, model: s.model, metadata: s.metadata, permissions: s.rules, instructions: s.instructions, location: { directory: s.directory } } });
+      return json({ data: { id: s.id, title: s.title, parentID: s.parentID, model: s.model, metadata: s.metadata, permissions: s.rules, instructions: s.instructions, revert: s.revert, location: { directory: s.directory } } });
+    }
+    // as opencode 2.6 does: the messages stay listed until it is committed, which a prompt does too
+    if ((m = p.match(/^\/api\/session\/([^/]+)\/revert(\/stage|\/commit)?$/))) {
+      const s = sessions.get(m[1]);
+      if (!s) return notFound(m[1]);
+      if (s.running) return json({ _tag: 'SessionBusyError', message: 'the session is busy' }, 409);
+      if (m[2] === '/stage') {
+        if (!s.messages.some((x) => x.id === body.messageID)) return json({ _tag: 'MessageNotFoundError', message: 'no message' }, 404);
+        s.revert = { messageID: body.messageID };
+        return json({ data: { messageID: body.messageID, files: [] } });
+      }
+      if (m[2] === '/commit') commitRevert(s);
+      s.revert = undefined;
+      return new Response(null, { status: 204 });
     }
     if ((m = p.match(/^\/api\/session\/([^/]+)\/(message|inbox|prompt|synthetic|interrupt|model|diff)$/))) {
       const s = sessions.get(m[1]);

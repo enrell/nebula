@@ -125,6 +125,26 @@ export interface Agent {
   role?: string;
   /** the worktree it works in, when it is not the workspace */
   dir?: string;
+  /** it went back to before a message, and none was sent since: that can be undone */
+  rewound?: object | null;
+}
+
+/** a file that goes back with a conversation; `other`: somebody else may have changed it too */
+export interface BackFile {
+  path: string;
+  how: 'restore' | 'remove' | 'bring back';
+  other: boolean;
+}
+
+/** what going back to before a message does to the files */
+export interface BackPlan {
+  /** false when the folder was not looked at when the message was sent */
+  known: boolean;
+  why: string | null;
+  late: boolean;
+  files: BackFile[];
+  /** changed, and not kept */
+  aside: string[];
 }
 
 export type Stage = 'draft' | 'ready' | 'implementing' | 'checks' | 'review' | 'yours' | 'done' | 'blocked';

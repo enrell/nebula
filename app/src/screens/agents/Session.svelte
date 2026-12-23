@@ -244,6 +244,7 @@
   {/if}
 
   {#if agent.jobs?.length}<div class="jobs" data-act><BackgroundJobs {agent} /></div>{/if}
+  {#if agent.rewound && !working}<div class="went-back faint" transition:fade={{ duration: 120 }}>Went back to here <button onclick={() => app.undoRewind(agent.session)}>Undo</button></div>{/if}
   <Composer {agent} onsend={() => follow.end()} />
 </section>
 
@@ -448,6 +449,25 @@
   }
   .jobs {
     padding: 4px 12px 0;
+  }
+  .went-back {
+    width: 100%;
+    max-width: 792px;
+    margin: 0 auto;
+    padding: 4px 16px 0;
+    font-size: var(--text-xs);
+  }
+  .went-back button {
+    padding: 2px 4px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-2);
+    font-size: inherit;
+  }
+  .went-back button:hover {
+    color: var(--text);
+    background: var(--hover);
   }
   .fold-row {
     display: flex;

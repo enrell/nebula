@@ -84,6 +84,23 @@ pub struct Agent {
     /// a planner that wrote its card already: another title is another card
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wrote: bool,
+    /// the conversations another engine has of it: going back to before a message begins one. The last is the one it is
+    /// in; none: the one its session is named after.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trail: Vec<String>,
+    /// it went back to before a message and none was sent since: what it was, to undo that
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rewound: Option<Rewound>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Rewound {
+    pub goal: String,
+    pub name: String,
+    pub auto_name: bool,
+    pub summary: String,
+    pub told: String,
 }
 
 fn none(n: &u32) -> bool {

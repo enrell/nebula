@@ -110,6 +110,11 @@ async function act(s, text) {
     if (!(await tool(s, 'mcp_paid-art_make', { prompt: 'a tree', toolSummary: 'Make art' }, { permission: true, run: printed('made') }))) return;
     return say(s, 'Made.');
   }
+  const put = /put (\S+) in (\S+)/.exec(text);
+  if (put) {
+    await command(`echo ${put[1]} > ${put[2]}`, { run: () => (writeFileSync(join(s.cwd, put[2]), `${put[1]}\n`), printed('')()) });
+    return say(s, 'Put.');
+  }
   if (/write it/.test(text)) {
     const path = join(s.cwd, 'out.txt');
     await tool(s, 'write_file', { Path: path, Content: 'hi\n' }, { run: () => (writeFileSync(path, 'hi\n'), { rawOutput: {}, content: [{ type: 'diff', path, newText: 'hi\n' }] }) });

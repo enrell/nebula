@@ -7,7 +7,8 @@ import { api, inTauri, useRemote } from './api';
 import { notify, notifyWaiting, setTitle } from './attention';
 import { applyLook, lookOf, type Look } from './look';
 import { MODE_INFO, modeInfo, type ModeInfo } from './modes';
-import type { SentFile, Agent, Attachment, Change, Command, CoreEvent, DiffFile, Entry, Item, Settings, Snapshot, Sub, Workspace, Project, WorkMode, MediaFile } from './types';
+import { draftOf } from './rewind';
+import type { SentFile, Agent, Attachment, BackPlan, Change, Command, CoreEvent, DiffFile, Entry, Item, Settings, Snapshot, Sub, Workspace, Project, WorkMode, MediaFile } from './types';
 import type { Place } from './media';
 
 /** what the middle of the window shows */
@@ -243,6 +244,10 @@ class AppState {
   /** the Resume a session dialog, and the agent being moved to another folder */
   resumeOpen = $state(false);
   moving = $state<string | null>(null);
+  /** a message about to be gone back to, and the files that go with it */
+  rewinding = $state<{ session: string; item: Item; plan: BackPlan } | null>(null);
+  /** the text a way back put in each draft, to take out if it is undone */
+  private broughtBack: Record<string, string> = {};
 
   /** an opencode session made an agent here; `inFolder` opens that folder first and resumes it there */
   async resume(id: string, inFolder?: string) {
@@ -935,6 +940,40 @@ class AppState {
     c.files = [];
     const r = await this.run('agent.prompt', params);
     if (r === null) Object.assign(c, sent);
+  }
+
+  /** the person wants to go back to before a message: done at once when no file is touched, else it is asked first */
+  async goBack(session: string, item: Item) {
+    const plan = await this.run<BackPlan>('agent.rewind', { session, message: item.id, dry: true });
+    if (!plan) return;
+    if (plan.files.length || plan.aside.length) this.rewinding = { session, item, plan };
+    else if ((await this.rewind(session, item, true, false)) && !plan.known) this.toast('info', plan.why ? `Files are not kept: ${plan.why}` : 'What this message did to the files was not kept');
+  }
+
+  async rewind(session: string, item: Item, files: boolean, others: boolean): Promise<boolean> {
+    const r = await this.run<{ failed: string[] }>('agent.rewind', { session, message: item.id, files, others });
+    if (!r) return false;
+    this.notPutBack(r.failed);
+    const draft = draftOf(item, this.agentBy(session)?.dir || (this.ws?.dir ?? ''));
+    this.ensureComposer(session);
+    const c = this.composers[session];
+    this.broughtBack[session] = draft.text;
+    c.text = [draft.text, c.text.trim()].filter(Boolean).join('\n\n');
+    c.files = [...draft.files, ...c.files];
+    this.focusComposer = session;
+    return true;
+  }
+
+  async undoRewind(session: string) {
+    const r = await this.run<{ failed: string[] }>('agent.unrewind', { session });
+    if (!r) return;
+    this.notPutBack(r.failed);
+    const c = this.composers[session];
+    if (c && c.text === this.broughtBack[session]) [c.text, c.files] = ['', []];
+  }
+
+  private notPutBack(failed: string[]) {
+    if (failed.length) this.toast('warn', `Left as ${failed.length === 1 ? 'it is' : 'they are'}: ${failed.slice(0, 3).join('; ')}${failed.length > 3 ? ` and ${failed.length - 3} more` : ''}`);
   }
 
   /** text composed elsewhere (a hunk, a request, another agent's answer) added to an agent's draft. The examiner stays

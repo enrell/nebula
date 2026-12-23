@@ -49,6 +49,17 @@ or a key: `Ctrl+Shift+\` the navigation, `Ctrl+\` the tools. The window remember
   Beside the model, the **effort** picks one of
   that model's variants (low, high, max…), for models that have them. `↑` in an empty box brings back what you sent
   before.
+- **Go back to before a message**: point at a message you sent and press the arrow at its corner. The conversation goes
+  back to what it was before it, the files that conversation changed since go back too, and your words return to the box
+  to be said another way: the agent no longer knows what was undone. When files change, a box lists them first and
+  offers **Conversation only**. A file somebody else may have changed too (you, another agent, a program) is listed
+  apart and stays unless you tick it. An agent at work stops first. **Undo**, above the box, brings everything back
+  until the next message.
+  - What does not go back: files git ignores, dependencies and build folders, commits, what a command did outside the
+    folder, and the Case. A file too large to keep is named and left as it is.
+  - It works on the three engines. In Claude Code the conversation goes on in a copy and the first one is left as it
+    was; Antigravity has no way back of its own, so a new conversation of it starts, told what was said until there.
+  - The agents of the board go back through their task instead.
 - **Images of a message** show as small squares, in the box and in the conversation. A click opens one over the window.
   One not sent yet can be marked there (`A` arrow, `B` box, `D` draw, `T` text, in four colors), have a part hidden
   (`H`: painted over in what is sent, not blurred), be cropped (`C`) and have a **comment** of its own, which the agent
@@ -326,6 +337,9 @@ An MCP server set up once reaches the agents of every engine, in the modes it is
   Markdown with a front matter (`name`, `description`, `danger: true` for those that change production) and one
   numbered step per line.
 - The checks you confirmed for each project's board: `boards.json`, beside `app.json`.
+- What messages did to the files, to go back to before one: `history/`, beside `app.json`, on the machine the workspace
+  is on. It keeps what git does not ignore, once per content and compressed, up to 50,000 files and 300 MB a folder
+  (20 MB a file, less in a large folder), and is forgotten after 60 days without use. The repository is not touched.
 - The board's worktrees: `~/.local/share/nebula/worktrees`, `%LOCALAPPDATA%\nebula\worktrees` on Windows. Finishing or
   discarding a task removes its own.
 

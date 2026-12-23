@@ -66,6 +66,15 @@
   }
   const input = $derived(item.input && typeof item.input === 'object' ? JSON.stringify(item.input, null, 2) : String(item.input ?? ''));
   const pictures = $derived((item.files ?? []).filter((f) => f.image));
+  // the board's agents go back through their task, and a subagent with the agent that launched it
+  const agent = $derived(app.agentBy(session));
+  const back = $derived(item.kind === 'user' && item.status !== 'queued' && !!agent && !agent.task);
+  let going = $state(false);
+  async function goBack() {
+    going = true;
+    await app.goBack(session, item);
+    going = false;
+  }
   const took = $derived(item.ended && item.time ? duration(item.ended - item.time) : '');
 </script>
 
@@ -87,6 +96,7 @@
         {/each}
       </div>
     {/if}
+    {#if back}<button class="act back" aria-label="Go back to before this message" title="Go back to before this message" disabled={going} onclick={goBack}><Icon name="undo" size={13} /></button>{/if}
   </div>
 {:else if item.kind === 'text'}
   <div class="text" style="--c: var(--agent-{color % 8})">
@@ -222,6 +232,7 @@
 
 <style>
   .user {
+    position: relative;
     margin: 16px -12px 4px;
     padding: 10px 12px;
     border: 1px solid var(--line-2);
@@ -401,6 +412,20 @@
     border-radius: var(--radius);
     background: transparent;
     color: var(--text-3);
+  }
+  /* over the corner, on the message's own fill: the text under it is read when the pointer is elsewhere */
+  .back {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    margin: 0;
+    background: var(--bubble);
+    opacity: 0;
+    transition: opacity var(--dur-1) var(--ease);
+  }
+  .user:hover .back,
+  .back:focus-visible {
+    opacity: 1;
   }
   .act:hover {
     background: var(--hover);
