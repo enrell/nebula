@@ -310,7 +310,8 @@ test('once it may do everything, what it was asking goes on; what the person has
   await call('session.prompt', { session: 'cc8', text: 'hello' });
   await until('session.execution.succeeded', 'cc8', from);
   const args = (n: number) => log().findLast((l) => l.start?.session === uuid(n))!.start.args as string[];
-  expect(args(7)).toContain(flag);
+  // Claude Code refuses it to root
+  expect(args(7).includes(flag)).toBe(process.getuid?.() !== 0);
   expect(args(8)).not.toContain(flag);
   expect(args(7).join(' ')).toMatch(/--thinking-display[= ]summarized/);
 });
