@@ -190,6 +190,22 @@ test('every screen holds together', async ({ page }) => {
   await page.locator('.bg .job').first().getByRole('button', { name: 'Output' }).click({ timeout: 20_000 });
   await page.waitForTimeout(1200);
   await see('background');
+  // going back to before a message: the button on it, the files that go with it, and what is said once it is done
+  await box.fill('put one in going-back-to-a-file-with-a-long-name.txt');
+  await box.press('Enter');
+  const last = page.locator('.session .user').last();
+  await expect(last).toContainText('put one in');
+  await page.waitForTimeout(3000);
+  await expect(page.getByRole('button', { name: 'Stop the agent' })).toHaveCount(0, { timeout: 20_000 });
+  await last.hover();
+  await see('rewind-button');
+  await last.getByRole('button', { name: 'Go back to before this message' }).click();
+  await page.getByRole('dialog', { name: 'Go back to before this message' }).waitFor();
+  await see('rewind');
+  await page.getByRole('dialog').getByRole('button', { name: 'Go back', exact: true }).click();
+  await page.getByRole('button', { name: 'Undo', exact: true }).waitFor();
+  await see('rewound');
+  await box.fill('');
 
   // every tool, beside the agent and in the whole window
   await page.getByRole('button', { name: 'Open a tool' }).click();

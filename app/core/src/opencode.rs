@@ -456,6 +456,27 @@ impl Client {
         Ok(())
     }
 
+    /// Marks a message to go back to before it. It and what follows are dropped at the next prompt; the files are not
+    /// opencode's to put back here.
+    pub async fn revert(&self, id: &str, message: &str) -> Result<()> {
+        for wait in [200, 500, 1000, 0] {
+            match self.post(&format!("/api/session/{id}/revert/stage"), &json!({ "messageID": message, "files": false })).await {
+                // it is still closing the turn that was interrupted
+                Err(e) if wait > 0 && format!("{e:#}").contains("409") => tokio::time::sleep(Duration::from_millis(wait)).await,
+                r => return r.map(|_| ()),
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn unrevert(&self, id: &str) -> Result<()> {
+        self.delete(&format!("/api/session/{id}/revert")).await.map(|_| ())
+    }
+
+    pub async fn revert_commit(&self, id: &str) -> Result<()> {
+        self.post(&format!("/api/session/{id}/revert/commit"), &json!({})).await.map(|_| ())
+    }
+
     pub async fn rename(&self, id: &str, title: &str) -> Result<()> {
         self.patch(&format!("/api/session/{id}"), &json!({ "title": title })).await?;
         Ok(())

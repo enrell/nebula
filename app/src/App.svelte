@@ -16,6 +16,7 @@
   import NewInvestigation from './components/NewInvestigation.svelte';
   import ResumeDialog from './components/ResumeDialog.svelte';
   import MoveAgentDialog from './components/MoveAgentDialog.svelte';
+  import RewindDialog from './components/RewindDialog.svelte';
   import Home from './screens/Home.svelte';
   import Agents from './screens/Agents.svelte';
   import Automations from './screens/Automations.svelte';
@@ -198,6 +199,7 @@
 <NewInvestigation />
 <ResumeDialog />
 <MoveAgentDialog />
+<RewindDialog />
 <EnvRequest />
 <Viewer />
 <Picture />

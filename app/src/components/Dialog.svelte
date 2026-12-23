@@ -11,10 +11,11 @@
   $effect(() => {
     if (open) {
       before = document.activeElement;
-      // the field marked autofocus, else the first field, else the first button (never the close button first)
+      // the field marked autofocus, else the first field, else the first button (never the close button first), else the
+      // dialog itself, so that the keys are its own
       queueMicrotask(() => {
         const pick = (sel: string) => box?.querySelector(sel) as HTMLElement | null;
-        (pick('[autofocus]') ?? pick('.body input, .body textarea, .body select') ?? pick('.body button'))?.focus();
+        (pick('[autofocus]') ?? pick('.body input, .body textarea, .body select') ?? pick('.body button') ?? box)?.focus();
       });
     } else {
       if (before instanceof HTMLElement) before.focus();
@@ -32,7 +33,7 @@
       const f = [...box.querySelectorAll<HTMLElement>('button, input, textarea, select, [tabindex]:not([tabindex="-1"])')].filter((x) => !x.hasAttribute('disabled'));
       if (!f.length) return;
       const first = f[0], last = f[f.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
+      if (e.shiftKey && (document.activeElement === first || document.activeElement === box)) {
         e.preventDefault();
         last.focus();
       } else if (!e.shiftKey && document.activeElement === last) {

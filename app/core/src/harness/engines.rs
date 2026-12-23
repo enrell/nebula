@@ -181,6 +181,45 @@ impl Project {
         self.emit("lists", json!({"snapshot": self.snapshot()}));
     }
 
+    /// The conversations its engine has of an agent, the one it is in first (a subagent's: its agent's)
+    fn conversations(ws: &Ws, session: &str) -> Vec<String> {
+        let own = engine::parts(session).0;
+        let agent = Engine::of(session).and_then(|e| ws.state.agent(&e.session_from(own)));
+        agent.iter().flat_map(|a| a.trail.iter().rev().cloned()).chain([own.to_string()]).collect()
+    }
+
+    fn conversation(&self, session: &str) -> String {
+        self.with_ws(|ws| Ok(Self::conversations(ws, session).swap_remove(0))).unwrap_or_else(|_| engine::parts(session).0.to_string())
+    }
+
+    /// The agent goes on in a conversation that ends before a message
+    pub(super) async fn engine_rewind(&self, session: &str, at: &crate::history::At) -> Result<()> {
+        self.engine_close(session).await;
+        let b = self.bridge_of(session).await?;
+        let (was, dir) = (self.conversation(session), self.dir_of(session)?);
+        let title = self.with_ws(|ws| Ok(ws.state.agent(session).map(|a| format!("{} · {}", a.letter, a.name))))?;
+        let r = b.call("session.rewind", json!({"uuid": was, "dir": dir, "message": at.message, "mark": at.mark, "after": at.after, "title": title})).await?;
+        let new = r["uuid"].as_str().ok_or_else(|| anyhow!("no conversation came back"))?.to_string();
+        self.with_ws(|ws| {
+            ws.state.agent_mut(session).ok_or_else(|| anyhow!("no agent {session}"))?.trail.push(new);
+            Ok(())
+        })?;
+        // out of its program's own list, not gone
+        let _ = b.call("session.archive", json!({"uuid": was, "archived": true})).await;
+        Ok(())
+    }
+
+    pub(super) async fn engine_unrewind(&self, session: &str) -> Result<()> {
+        self.engine_close(session).await;
+        let dropped = self.with_ws(|ws| Ok(ws.state.agent_mut(session).and_then(|a| a.trail.pop())))?;
+        let b = self.bridge_of(session).await?;
+        if let Some(id) = dropped {
+            let _ = b.call("session.archive", json!({"uuid": id, "archived": true})).await;
+        }
+        let _ = b.call("session.archive", json!({"uuid": self.conversation(session), "archived": false})).await;
+        Ok(())
+    }
+
     /// The bridge with this session told to it: its folder, model, mode and instructions
     async fn engine_session(&self, session: &str) -> Result<Arc<Bridge>> {
         if engine::parts(session).1.is_some() {
@@ -216,7 +255,7 @@ impl Project {
             }
             Ok((
                 json!({
-                    "session": session, "uuid": engine::parts(session).0, "dir": ws.dir_of(session),
+                    "session": session, "uuid": Self::conversations(ws, session)[0], "dir": ws.dir_of(session),
                     "model": model_id(model), "effort": effort(model),
                     "mode": if side.is_some() { SIDE_MODE } else { a.mode.as_str() },
                     // the address tells nebula which agent calls its tools
@@ -274,7 +313,7 @@ impl Project {
 
     pub(super) async fn engine_rename(&self, session: &str, title: &str) -> Result<()> {
         let dir = self.dir_of(session)?;
-        self.bridge_of(session).await?.call("session.rename", json!({"uuid": engine::parts(session).0, "dir": dir, "title": title})).await?;
+        self.bridge_of(session).await?.call("session.rename", json!({"uuid": self.conversation(session), "dir": dir, "title": title})).await?;
         Ok(())
     }
 
@@ -328,7 +367,7 @@ impl Project {
             "agent.adopt" => self.engine_adopt(&session).await,
             "sessions.archive" => {
                 let archived = p.get("archived").and_then(Value::as_bool).unwrap_or(true);
-                async { self.bridge_of(&session).await?.call("session.archive", json!({"uuid": engine::parts(&session).0, "archived": archived})).await }.await
+                async { self.bridge_of(&session).await?.call("session.archive", json!({"uuid": self.conversation(&session), "archived": archived})).await }.await
             }
             "commands.list" => Ok(json!(self.0.sh.slot(Engine::of(&session)?).state.lock().commands.get(&self.0.dir).cloned().unwrap_or_default())),
             _ => return None,
@@ -407,10 +446,11 @@ impl Project {
     /// Sends a message. `shown` is what the conversation shows for it.
     pub(super) async fn engine_send(&self, session: &str, text: &str, files: &[Value], shown: &str) -> Result<Value> {
         let b = self.engine_session(session).await?;
-        let id = format!("cc-user-{}", random_id());
+        // Claude Code keeps it by this id, for the way back to it
+        let id = engine::parts(&Engine::Claude.new_session()).0.to_string();
         // shown first, so nothing the agent says comes before the message it answers
         self.on_event(&json!({"type": "session.inbox.enqueued", "data": {"sessionID": session, "item": {"id": id, "type": "user", "payload": {"text": shown, "files": files}}}}));
-        match b.call("session.prompt", json!({"session": session, "text": text, "files": files})).await {
+        match b.call("session.prompt", json!({"session": session, "id": id, "text": text, "files": files})).await {
             Ok(r) => {
                 if r["state"] == "waiting" {
                     let change = self.with_ws(|ws| {
@@ -455,9 +495,11 @@ impl Project {
 
     /// A conversation read back from what its program stored
     pub(super) async fn engine_timeline(&self, session: &str) -> Result<()> {
-        let (uuid, tool) = engine::parts(session);
+        let tool = engine::parts(session).1;
         let dir = self.dir_of(session)?;
-        let r = self.bridge_of(session).await?.call("session.messages", json!({"session": session, "uuid": uuid, "dir": dir, "tool": tool})).await?;
+        // what a subagent said stays with the conversation that launched it
+        let all = self.with_ws(|ws| Ok(Self::conversations(ws, session)))?;
+        let r = self.bridge_of(session).await?.call("session.messages", json!({"session": session, "uuid": all[0], "before": all[1..], "dir": dir, "tool": tool})).await?;
         let t = Timeline::from_messages(r["messages"].as_array().map(Vec::as_slice).unwrap_or_default());
         self.with_ws(|ws| {
             // the subagents it launched before
@@ -563,13 +605,18 @@ impl Project {
         let list = self.0.sh.bridge(e).await?.call("sessions.list", json!({"dir": if all { Value::Null } else { json!(dir) }, "limit": if query.is_empty() { limit } else { 500 }})).await?;
         let query = query.to_lowercase();
         self.with_ws(|ws| {
+            // an agent that went back has several: it is listed once, as itself
+            let trails: HashMap<String, Option<&str>> = ws.state.agents.iter().filter(|a| !a.trail.is_empty() && Engine::of(&a.session) == Some(e)).flat_map(|a| Self::conversations(ws, &a.session).into_iter().enumerate().map(|(n, id)| (id, (n == 0).then_some(a.session.as_str())))).collect();
             let sides: HashSet<&str> = ws.state.agents.iter().filter_map(|a| a.side.as_deref()).collect();
             Ok(list
                 .as_array()
                 .into_iter()
                 .flatten()
                 .filter_map(|s| {
-                    let id = e.session_from(s["sessionId"].as_str()?);
+                    let id = match trails.get(s["sessionId"].as_str()?) {
+                        Some(agent) => agent.as_ref()?.to_string(),
+                        None => e.session_from(s["sessionId"].as_str()?),
+                    };
                     let title = s["customTitle"].as_str().or_else(|| s["summary"].as_str()).or_else(|| s["firstPrompt"].as_str()).unwrap_or_default().to_string();
                     if sides.contains(id.as_str()) || s["archived"].as_bool().unwrap_or(false) != archived || !title.to_lowercase().contains(&query) {
                         return None;
@@ -668,7 +715,7 @@ pub(super) fn short_name(text: &str) -> String {
 }
 
 /// The first paragraph of an answer that says something, without its Markdown, at most 280 characters
-fn opening(text: &str) -> String {
+pub(super) fn opening(text: &str) -> String {
     let line = text.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with("```") && !l.starts_with('#') && !l.starts_with('|')).unwrap_or_default();
     let line = line.trim_start_matches(['-', '*', '>', ' ']).replace("**", "").replace('`', "");
     if line.chars().count() > 280 {

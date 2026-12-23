@@ -207,6 +207,10 @@ fn choose(options: &Value, kind: &str) -> Value {
 
 struct Session {
     setup: Setup,
+    /// the conversation as nebula numbers it
+    key: String,
+    /// what was said before it began, for its first message to tell
+    past: Option<String>,
     /// the conversation as Antigravity numbers it, once it has one
     sid: Option<String>,
     /// the server has it open, with this setup
@@ -235,9 +239,11 @@ struct Session {
 }
 
 impl Session {
-    fn new(id: &str, setup: Setup, sid: Option<String>) -> Session {
+    fn new(id: &str, key: &str, setup: Setup, sid: Option<String>) -> Session {
         Session {
             setup,
+            key: key.to_string(),
+            past: None,
             sid,
             loaded: false,
             renew: false,
@@ -305,6 +311,44 @@ impl Ids {
             tracing::warn!("cannot keep Antigravity's session ids: {e:#}");
         }
     }
+}
+
+/// What was said before a conversation nebula began in the middle of another (Antigravity has no way back to a message):
+/// in the shape `stored` gives
+fn past_path(key: &str) -> PathBuf {
+    let key: String = key.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
+    crate::state::config_dir().join("engines").join("antigravity").join(format!("{key}.json"))
+}
+
+fn past_of(key: &str) -> Vec<Value> {
+    std::fs::read(past_path(key)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+/// The same, for the model: the newest of it when it is long
+fn told(past: &[Value]) -> Option<String> {
+    const MOST: usize = 60_000;
+    let mut out: Vec<String> = vec![];
+    let mut size = 0;
+    for m in past.iter().rev() {
+        let line = if m["type"] == "user" {
+            format!("User: {}{}", m["text"].as_str().unwrap_or_default(), if m["files"].as_array().is_some_and(|f| !f.is_empty()) { " [with images]" } else { "" })
+        } else {
+            let c = &m["content"][0];
+            match c["type"].as_str() {
+                Some("text") => format!("You: {}", c["text"].as_str().unwrap_or_default()),
+                Some("tool") => format!("(You used {} {})", c["name"].as_str().unwrap_or("a tool"), crate::timeline::tool_title(c["name"].as_str().unwrap_or_default(), &c["state"]["input"])),
+                _ => continue,
+            }
+        };
+        size += line.len();
+        if size > MOST {
+            out.push("(what was said before this is left out)".into());
+            break;
+        }
+        out.push(line);
+    }
+    out.reverse();
+    (!out.is_empty()).then(|| format!("This conversation began before. This is what was said in it: go on from there.\n\n{}", out.join("\n\n")))
 }
 
 struct Inner {
@@ -394,8 +438,8 @@ impl Bridge {
             }
             "session.open" => {
                 let setup = Setup { dir: s("dir"), model: s("model"), effort: s("effort"), mode: s("mode"), mcp: s("mcp"), connectors: p["connectors"].clone(), role: s("role") };
-                let sid = i.ids.lock().sessions.get(parts(&s("session")).0).cloned();
-                i.st.lock().sessions.entry(s("session")).or_insert_with(|| Session::new(&s("session"), setup, sid));
+                let sid = i.ids.lock().sessions.get(&s("uuid")).cloned();
+                i.st.lock().sessions.entry(s("session")).or_insert_with(|| Session::new(&s("session"), &s("uuid"), setup, sid));
                 Ok(json!(true))
             }
             "session.configure" => i.configure(&s("session"), &p).await,
@@ -425,7 +469,8 @@ impl Bridge {
                 i.close(&s("session"));
                 Ok(json!(true))
             }
-            "session.messages" => i.messages(&s("session"), &s("dir")).await,
+            "session.messages" => i.messages(&s("uuid"), &s("dir")).await,
+            "session.rewind" => i.rewind(&s("uuid"), &s("dir"), &s("mark"), p["after"].as_u64().unwrap_or(0) as usize).await,
             "session.info" => {
                 let id = s("uuid");
                 let found = i.list(None).await?.into_iter().find(|x| x["sessionId"] == json!(id));
@@ -793,8 +838,8 @@ impl Inner {
     /// The conversation open in the program, as this session is set up now
     async fn ready(self: &Arc<Self>, session: &str) -> Result<()> {
         let server = self.server().await?;
-        let look = |st: &mut State| st.sessions.get(session).map(|x| (x.setup.clone(), x.sid.clone(), x.loaded, x.renew, x.instructions.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>().join("\n\n"))).ok_or_else(|| anyhow!("the agent was closed"));
-        let (setup, sid, loaded, renew, instructions) = look(&mut self.st.lock())?;
+        let look = |st: &mut State| st.sessions.get(session).map(|x| (x.setup.clone(), x.sid.clone(), x.loaded, x.renew, x.instructions.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>().join("\n\n"), x.key.clone())).ok_or_else(|| anyhow!("the agent was closed"));
+        let (setup, sid, loaded, renew, instructions, key) = look(&mut self.st.lock())?;
         if loaded && !renew {
             return Ok(());
         }
@@ -823,10 +868,11 @@ impl Inner {
             let new = config["sessionId"].as_str().ok_or_else(|| anyhow!("Antigravity gave the conversation no id"))?.to_string();
             {
                 let mut ids = self.ids.lock();
-                ids.sessions.insert(parts(session).0.to_string(), new.clone());
+                ids.sessions.insert(key.clone(), new.clone());
                 ids.save();
             }
-            self.with(session, |x| x.sid = Some(new))?;
+            let past = told(&past_of(&key));
+            self.with(session, |x| (x.sid, x.past) = (Some(new), past))?;
         }
         let sid = look(&mut self.st.lock())?.1.unwrap_or_default();
         self.apply(&server, &sid, &setup, &config).await?;
@@ -869,7 +915,11 @@ impl Inner {
                 true
             } else {
                 let sid = x.sid.clone().unwrap_or_default();
-                for prompt in x.held.drain(..) {
+                for mut prompt in x.held.drain(..) {
+                    let command = prompt.len() == 1 && prompt[0]["text"].as_str().is_some_and(|t| t.starts_with('/'));
+                    if let Some(past) = x.past.take_if(|_| !command) {
+                        prompt.insert(0, json!({"type": "text", "text": format!("<context from=\"nebula\">\n{}\n</context>\n", past.replace("</context>", ""))}));
+                    }
                     x.turns += 1;
                     let rx = server.request("session/prompt", json!({"sessionId": sid, "prompt": prompt}));
                     let (me, server, session) = (self.clone(), server.clone(), session.to_string());
@@ -1017,9 +1067,10 @@ impl Inner {
     // what it keeps and offers
 
     /// A conversation read back
-    async fn messages(self: &Arc<Self>, session: &str, dir: &str) -> Result<Value> {
-        let Some(sid) = self.ids.lock().sessions.get(parts(session).0).cloned() else {
-            return Ok(json!({"messages": [], "used": 0}));
+    async fn messages(self: &Arc<Self>, key: &str, dir: &str) -> Result<Value> {
+        let mut all = past_of(key);
+        let Some(sid) = self.ids.lock().sessions.get(key).cloned() else {
+            return Ok(json!({"messages": all, "used": 0}));
         };
         let server = self.server().await?;
         let open = {
@@ -1042,7 +1093,25 @@ impl Inner {
             Err(f) => return Err(f.say()),
         }
         let used = past.iter().rev().find(|u| u["sessionUpdate"] == "usage_update").and_then(|u| u["used"].as_u64()).unwrap_or(0);
-        Ok(json!({"messages": stored(&past), "used": used}))
+        all.extend(stored(&past));
+        Ok(json!({"messages": all, "used": used}))
+    }
+
+    /// Another conversation, which begins with what this one said before a message: the one with this text that has
+    /// `after` more like it after it (Antigravity gives its messages no ids)
+    async fn rewind(self: &Arc<Self>, key: &str, dir: &str, mark: &str, after: usize) -> Result<Value> {
+        let mut all = self.messages(key, dir).await?["messages"].take();
+        let all = all.as_array_mut().ok_or_else(|| anyhow!("no messages"))?;
+        let at = all.iter().enumerate().filter(|(_, m)| m["type"] == "user" && crate::history::mark(m["text"].as_str().unwrap_or_default()) == mark).map(|(n, _)| n).rev().nth(after);
+        all.truncate(at.ok_or_else(|| anyhow!("Antigravity did not keep that message: choose another one"))?);
+        let new = parts(&crate::engine::Engine::Antigravity.new_session()).0.to_string();
+        for (n, m) in all.iter_mut().enumerate() {
+            m["id"] = json!(format!("{}-{n}", &new[..8]));
+        }
+        if !all.is_empty() {
+            crate::catalog::write_private(&past_path(&new), &serde_json::to_vec(all)?)?;
+        }
+        Ok(json!({"uuid": new}))
     }
 
     /// Its conversations, newest first, by the ids nebula knows them by

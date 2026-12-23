@@ -15,6 +15,7 @@ pub mod fs;
 pub mod gates;
 pub mod git;
 pub mod harness;
+pub mod history;
 pub mod mcp;
 pub mod media;
 pub mod opencode;

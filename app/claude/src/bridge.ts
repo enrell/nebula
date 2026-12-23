@@ -6,6 +6,7 @@
 // credential, and tells Claude Code which app it is.
 import {
   archiveSession,
+  forkSession,
   getSessionInfo,
   getSessionMessages,
   getSubagentMessages,
@@ -23,6 +24,7 @@ import {
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { open, readFile } from 'node:fs/promises';
 import { extname } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -275,12 +277,13 @@ class Session {
     if (this.q) this.note(text);
   }
 
-  prompt(content: Json[]) {
+  /** `uuid`: how Claude Code keeps the message, to go back to it later */
+  prompt(content: Json[], uuid?: string) {
     const only = content.length === 1 && content[0].type === 'text' ? (content[0].text as string) : null;
     // a command is one only when it is all the message says: what nebula has to add waits for the next one
     const command = only?.startsWith('/');
     const notes = command ? [] : this.notes.splice(0).map((text) => ({ type: 'text', text: `<context from="nebula">\n${text}\n</context>` }));
-    this.held.push({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content: (command ? only : [...notes, ...content]) as any } });
+    this.held.push({ type: 'user', ...(uuid ? { uuid: uuid as SDKUserMessage['uuid'] } : {}), parent_tool_use_id: null, message: { role: 'user', content: (command ? only : [...notes, ...content]) as any } });
     if (working.has(this)) {
       // Claude Code takes a message in the middle of its work
       if (this.input) for (const m of this.held.splice(0)) this.input.push(m);
@@ -544,7 +547,7 @@ const methods: Record<string, (p: Json) => unknown> = {
   'session.note': (p) => (session(p).note(p.text), true),
   'session.prompt': async (p) => {
     const s = session(p);
-    return { state: s.prompt(await contentOf(p.text ?? '', p.files ?? [])) };
+    return { state: s.prompt(await contentOf(p.text ?? '', p.files ?? []), p.id) };
   },
   'session.interrupt': async (p) => (await session(p).interrupt(), true),
   'session.background': (p) => session(p).background(),
@@ -560,7 +563,21 @@ const methods: Record<string, (p: Json) => unknown> = {
     const all = await getSessionMessages(p.uuid, { dir: p.dir });
     if (!p.tool) return { messages: stored(all, p.session), used: contextUsed(all) };
     const agent = agentIdOf(all, p.tool);
-    return { messages: agent ? stored(await getSubagentMessages(p.uuid, agent, { dir: p.dir }), p.session, true) : [], used: 0 };
+    // a copy of a conversation does not have what its subagents said: the one that launched it does
+    for (const uuid of agent ? [p.uuid, ...(p.before ?? [])] : []) {
+      const said = await getSubagentMessages(uuid, agent!, { dir: p.dir }).catch(() => []);
+      if (said.length) return { messages: stored(said, p.session, true), used: 0 };
+    }
+    return { messages: [], used: 0 };
+  },
+  // the conversation up to before a message, as another one: the one it was stays as it is
+  'session.rewind': async (p) => {
+    const all = await getSessionMessages(p.uuid, { dir: p.dir });
+    const at = all.findIndex((m) => m.uuid === p.message);
+    if (at < 0) throw new Error('Claude Code has no way back to that message: it read it in the middle of its work, or made the conversation shorter since. Choose another one');
+    if (at === 0) return { uuid: randomUUID() };
+    const { sessionId } = await forkSession(p.uuid, { dir: p.dir, upToMessageId: all[at - 1].uuid, ...(p.title ? { title: p.title } : {}) });
+    return { uuid: sessionId };
   },
   'session.info': async (p) => (await getSessionInfo(p.uuid)) ?? null,
   'session.rename': async (p) => (await renameSession(p.uuid, p.title, { dir: p.dir }), true),
