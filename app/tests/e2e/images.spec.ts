@@ -172,3 +172,38 @@ test('the images of a message', async ({ page }) => {
   await expect(page.locator('.nav .agent', { hasText: 'Look at the pictures' })).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test('a message sent right after picking a model goes to it', async ({ page }) => {
+  // the core takes its time to change it, as it does on a machine at work
+  await page.routeWebSocket(/\/ui\?/, (ws) => {
+    const core = ws.connectToServer();
+    ws.onMessage((m) => void (String(m).includes('"agent.model"') ? setTimeout(() => core.send(m), 1000) : core.send(m)));
+  });
+  await page.goto(process.env.NEBULA_E2E_URL!);
+  const session = page.locator('.session');
+  await expect(page.getByRole('heading', { name: 'What should we work on?' }).or(session)).toBeVisible();
+  await page.keyboard.press('Control+n');
+  await page.locator('.home textarea, main textarea').first().fill('Pick and send');
+  await page.keyboard.press('Enter');
+  await expect(session).toBeVisible();
+  const trigger = session.locator('.composer .picker .trigger');
+  const pick = async (name: string) => {
+    await trigger.click();
+    await session.locator('.composer .picker .pop button', { hasText: name }).first().click();
+  };
+  await pick('Big Pickle');
+  await expect(trigger).toContainText('Big Pickle');
+  await session.locator('input[type=file]').setInputFiles([{ name: 'sign-in.png', mimeType: 'image/png', buffer: Buffer.from(await picture(page, 300, 200), 'base64') }]);
+  await expect(session.locator('.composer .thumb')).toHaveCount(1);
+  // one that reads images, and the message at once
+  await pick('DeepSeek V4.1 Flash');
+  await session.locator('textarea[data-composer]').fill('Look at this');
+  await page.keyboard.press('Enter');
+  await expect(session.locator('.user').last().locator('.shot img')).toHaveCount(1);
+  await expect(page.locator('.toast', { hasText: 'does not read images' })).toHaveCount(0);
+  await expect(session.locator('.composer .thumb')).toHaveCount(0);
+  // the other specs find the window without it
+  await session.getByRole('button', { name: 'More', exact: true }).click();
+  await session.getByRole('menuitem', { name: 'Archive agent' }).click();
+  await expect(page.locator('.nav .agent', { hasText: 'Pick and send' })).toHaveCount(0);
+});

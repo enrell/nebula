@@ -14,7 +14,7 @@
   async function pick(v: string) {
     open = false;
     if (!model) return;
-    await app.run('agent.model', { session: agent.session, model: { id: model.id, providerID: model.providerID, ...(v ? { variant: v } : {}) } });
+    await app.setModel(agent.session, { id: model.id, providerID: model.providerID, ...(v ? { variant: v } : {}) });
   }
 </script>
 
