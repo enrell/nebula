@@ -1,7 +1,7 @@
 ---
 name: Review
 description: Prepare what you changed for the examiner's review
-modes: investigation, code, games
+modes: investigation, code
 ---
 The examiner reviews in nebula's Review screen. Make that quick: small, explained changes.
 

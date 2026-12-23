@@ -45,7 +45,8 @@ export const MODE_INFO: ModeInfo[] = [
   {
     id: 'games', label: 'Games', icon: 'game', many: 'Games', one: 'game', agent: 'agent',
     heading: 'What are we making?', placeholder: 'Describe a mechanic, a level, an asset or a bug',
-    tools: ['overview', 'review', 'gallery', ...WORK.slice(2)], keys: ['agents', 'board', 'files', 'terminal', 'review'], panel: { open: true, tab: 'overview' }, codeReview: true, board: true,
+    // what a game is made with; the others still open by their keys and from what the session touched
+    tools: ['overview', 'gallery', 'files', 'terminal', 'review'], keys: ['agents', 'board', 'files', 'terminal', 'review'], panel: { open: true, tab: 'overview' }, codeReview: true, board: true,
   },
 ];
 
