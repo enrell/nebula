@@ -62,6 +62,8 @@ async function call(method: string, params: Json = {}): Promise<any> {
   if (m.error) throw new Error(m.error);
   return m.result;
 }
+/** why a call was refused. Not expect().rejects: bun runs the event loop inside it, which closes the socket the answers come by */
+const refused = (c: Promise<unknown>): Promise<string> => c.then(() => '', (e: Error) => e.message);
 
 const agent = async (session: string) => (await call('app.snapshot')).workspace.agents.find((a: Json) => a.session === session);
 const items = async (session: string): Promise<Json[]> => (await call('agent.timeline', { session })).items;
@@ -165,7 +167,7 @@ test('permissions, questions and plans wait for the examiner', async () => {
   expect((await items(a)).at(-1)!.text).toBe('Both are done.');
   await call('agent.mode', { session: a, mode: 'bypassPermissions' });
   await call('agent.mode', { session: a, mode: 'plan' });
-  expect(call('agent.mode', { session: a, mode: 'whatever' })).rejects.toThrow('unknown mode');
+  expect(await refused(call('agent.mode', { session: a, mode: 'whatever' }))).toContain('unknown mode');
   // one made from a template has a role too, and is still the person's own
   const study = await call('agent.create', { template: 'study', model: { id: 'haiku', providerID: 'claude' }, mode: 'bypassPermissions' });
   await call('agent.mode', { session: study.session, mode: 'default' });
@@ -183,7 +185,7 @@ test('images, a command, another model; an agent keeps its engine', async () => 
   await call('agent.prompt', { session: a, command: 'review-pr', text: '12' });
   await settled(a);
   expect(log().filter((l) => l.prompt).at(-1)!.prompt).toMatchObject({ said: '/review-pr 12', model: 'haiku' });
-  expect(call('agent.model', { session: a, model: { id: 'x', providerID: 'openai' } })).rejects.toThrow('runs on Claude Code');
+  expect(await refused(call('agent.model', { session: a, model: { id: 'x', providerID: 'openai' } }))).toContain('runs on Claude Code');
   expect((await call('commands.list', { session: a })).map((c: Json) => c.name)).toContain('review-pr');
 });
 
@@ -294,7 +296,7 @@ test('without opencode, a workspace opens for Claude agents, and says why', asyn
   const { session } = await call('agent.create', { prompt: 'hello' });
   expect(session.startsWith('cc_')).toBe(true);
   await settled(session);
-  await expect(call('server.restart')).rejects.toThrow('no opencode server');
+  expect(await refused(call('server.restart'))).toContain('no opencode server');
 });
 
 // ---- opencode's providers, the person's variables and connectors (the engine's own home is a throw-away one)
@@ -308,7 +310,7 @@ test('providers: a key, a sign-in, a custom one seen before it is written', asyn
   expect((await list()).find((p) => p.id === 'deepseek')).toMatchObject({ name: 'DeepSeek', active: false, connections: [] });
   const model = async (id: string) => (await call('app.snapshot')).workspace.models.find((m: Json) => m.providerID === id);
   expect(await model('deepseek')).toBeUndefined();
-  await expect(call('providers.key', { id: 'deepseek', key: 'bad' })).rejects.toThrow('this key was refused');
+  expect(await refused(call('providers.key', { id: 'deepseek', key: 'bad' }))).toContain('this key was refused');
   await call('providers.key', { id: 'deepseek', key: 'sk-secret-key' });
   expect(await model('deepseek')).toMatchObject({ id: 'deepseek-flash', context: 1048576, output: 393216, image: true, cost: { input: 0.15, output: 0.6 } });
   const on = (await list()).find((p) => p.id === 'deepseek')!;
@@ -326,7 +328,7 @@ test('providers: a key, a sign-in, a custom one seen before it is written', asyn
   const seen = await call('providers.custom', { provider });
   expect(seen.before).toBe('');
   expect(seen.after).toContain('"studio"');
-  await expect(call('providers.custom', { provider, save: true, before: 'something else' })).rejects.toThrow('changed meanwhile');
+  expect(await refused(call('providers.custom', { provider, save: true, before: 'something else' }))).toContain('changed meanwhile');
   await call('providers.custom', { provider, save: true, before: seen.before });
   expect(readFileSync(seen.file, 'utf8')).toBe(seen.after);
   expect(await model('studio')).toMatchObject({ id: 'qwen', context: 32000 });
@@ -365,7 +367,7 @@ test('an agent asks for a key: saved, it is told so and never the value', async 
   await call('agent.prompt', { session, text: 'this needs the key LD_PRELOAD' });
   await until('refused', async () => (await items(session)).some((i) => i.text?.includes('so nebula does not set it')));
   expect((await call('app.snapshot')).envRequests).toEqual([]);
-  await expect(call('env.set', { name: 'ANTHROPIC_API_KEY', value: 'x' })).rejects.toThrow('bill an API account');
+  expect(await refused(call('env.set', { name: 'ANTHROPIC_API_KEY', value: 'x' }))).toContain('bill an API account');
   await call('env.remove', { name: 'LUME_API_KEY' });
   expect(await call('env.list')).toEqual([]);
 });
@@ -373,7 +375,7 @@ test('an agent asks for a key: saved, it is told so and never the value', async 
 test('connectors: both engines get them, in the modes they are on for', async () => {
   const s = await call('app.snapshot');
   const higgsfield = { id: 'higgsfield', name: 'Higgsfield', url: 'https://mcp.higgsfield.ai/mcp', modes: ['investigation'], ask: true };
-  await expect(call('settings.set', { settings: { ...s.settings, connectors: [{ ...higgsfield, url: 'http://elsewhere.com' }] } })).rejects.toThrow('https://');
+  expect(await refused(call('settings.set', { settings: { ...s.settings, connectors: [{ ...higgsfield, url: 'http://elsewhere.com' }] } }))).toContain('https://');
   await call('settings.set', { settings: { ...s.settings, connectors: [higgsfield] } });
   const st = await until('opencode has it', async () => (await call('mcp.status')).opencode.higgsfield);
   expect(st).toMatchObject({ status: 'needs_auth', integration: 'mcp_higgsfield' });

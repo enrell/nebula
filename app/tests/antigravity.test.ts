@@ -37,6 +37,8 @@ async function call(method: string, params: Json = {}): Promise<any> {
   if (m.error) throw new Error(m.error);
   return m.result;
 }
+/** why a call was refused. Not expect().rejects: bun runs the event loop inside it, which closes the socket the answers come by */
+const refused = (c: Promise<unknown>): Promise<string> => c.then(() => '', (e: Error) => e.message);
 async function start(status = 'ready') {
   core = spawn(join(root, 'target/debug/nebula-core'), ['serve', '--attach', port, '--workspace', dir, '--no-claude', '--antigravity', join(root, 'tests/fake-agy.mjs')], {
     stdio: ['ignore', 'pipe', process.env.NEBULA_LOG ? 'inherit' : 'ignore'],
@@ -113,7 +115,7 @@ test('an agent: message, reasoning, tool, context, name, and what it is told', a
   const v = await settled(a);
   expect(v).toMatchObject({ engine: 'antigravity', name: 'think about the parser', mode: 'acceptEdits', model: { id: 'gemini-4-hydrogen', variant: 'low' } });
   // its maker leaves working without questions to its own terminal
-  expect(call('agent.mode', { session: a, mode: 'bypassPermissions' })).rejects.toThrow('unknown mode');
+  expect(await refused(call('agent.mode', { session: a, mode: 'bypassPermissions' }))).toContain('unknown mode');
   const t = await items(a);
   expect(t.map((i) => i.kind)).toEqual(['user', 'reasoning', 'tool', 'text']);
   expect(t[2]).toMatchObject({ name: 'Bash', status: 'completed', output: 'README.md\n', input: { command: 'ls' } });
@@ -229,7 +231,7 @@ test('what it cannot do is said: no background, no review, side chats on opencod
   expect(await call('agent.background', { session: a })).toBe(false);
   const side = await call('chat.open', { session: a });
   expect(side.session).toStartWith('ses');
-  await expect(call('agent.move', { session: a, dir: tmp })).rejects.toThrow('Antigravity keeps its conversations by folder');
+  expect(await refused(call('agent.move', { session: a, dir: tmp }))).toContain('Antigravity keeps its conversations by folder');
 });
 
 test('nebula starts again: the conversation is read back, listed, and goes on', async () => {
@@ -267,6 +269,6 @@ test('signed out, it says how to sign in; missing, that it is not there', async 
   rmSync(join(tmp, '.fake-agy/signed-out'));
   await call('settings.set', { settings: { ...s.settings, antigravity: { ...s.settings.antigravity, command: 'no-such-agy' } } });
   await until('it is missing', async () => (await call('app.snapshot')).antigravity.status === 'failed');
-  await expect(make('hello')).rejects.toThrow('not installed');
+  expect(await refused(make('hello'))).toContain('not installed');
   expect(existsSync(join(tmp, 'config/engines/antigravity-sessions.json'))).toBe(true);
 });
