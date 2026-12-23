@@ -43,6 +43,8 @@ async function call(method: string, params: Json = {}): Promise<any> {
   if (m.error) throw new Error(m.error);
   return m.result;
 }
+/** why a call was refused. Not expect().rejects: bun runs the event loop inside it, which closes the socket the answers come by */
+const refused = (c: Promise<unknown>): Promise<string> => c.then(() => '', (e: Error) => e.message);
 async function start() {
   core = spawn(join(root, 'target/debug/nebula-core'), ['serve', '--attach', port, '--workspace', dir, '--claude', join(root, 'tests/fake-claude.mjs'), '--no-antigravity'], {
     stdio: ['ignore', 'pipe', process.env.NEBULA_LOG ? 'inherit' : 'ignore'],
@@ -108,10 +110,10 @@ test('nothing starts in a folder that is no repository, or before the checks wer
   expect((await call('board.info')).repo).toBeNull();
   const { number } = await call('board.create', { text: 'Do a thing. Then more.' });
   expect((await task(number)).title).toBe('Do a thing.');
-  await expect(call('board.approve', { number })).rejects.toThrow(/checks first/);
+  expect(await refused(call('board.approve', { number }))).toMatch(/checks first/);
   await call('board.config', { config: { gates: [{ name: '', command: 'sh check.sh' }, { name: 'x', command: ' ' }], setup: 'touch prepared && echo ready', copy: ['.env'], base: '' } });
   expect((await board()).config).toMatchObject({ confirmed: true, gates: [{ name: 'Check 1', command: 'sh check.sh' }] });
-  await expect(call('board.approve', { number })).rejects.toThrow(/git repository/);
+  expect(await refused(call('board.approve', { number }))).toMatch(/git repository/);
   git('init', '-q', '-b', 'main');
   git('config', 'user.name', 't');
   git('config', 'user.email', 't@t');
@@ -263,7 +265,7 @@ test('opencode implements and Claude reviews, in the same worktree and unable to
   expect(of('--allowedTools')).toContain('mcp__nebula');
   expect(of('--allowedTools')).not.toContain('Bash');
   expect(args.join(' ')).not.toMatch(/bypass|dangerously/);
-  expect(call('agent.mode', { session: t.reviewer, mode: 'bypassPermissions' })).rejects.toThrow('an agent of the board');
+  expect(await refused(call('agent.mode', { session: t.reviewer, mode: 'bypassPermissions' }))).toContain('an agent of the board');
   await call('settings.set', { settings: { ...(await call('app.snapshot')).settings, claude: s.claude } });
   // nobody has to look at the task's agents to see it: they are not among the ones the person started
   expect(await call('board.agent', { number: n, role: 'review' })).toEqual({ session: t.reviewer });
@@ -282,7 +284,7 @@ test('what is merged is what was reviewed, and what runs is what the person conf
   expect(said).toHaveLength(2);
   expect(said[1]).toContain('without a report');
   // a message now would have its work thrown away
-  await expect(call('agent.prompt', { session: busy.implementer, text: 'one more thing' })).rejects.toThrow(/would be lost/);
+  expect(await refused(call('agent.prompt', { session: busy.implementer, text: 'one more thing' }))).toMatch(/would be lost/);
   const t = await until(n, 'yours', at('yours'));
 
   // something asked in its conversation, not on the task's page: checked and reviewed as well
@@ -295,7 +297,7 @@ test('what is merged is what was reviewed, and what runs is what the person conf
   spawnSync('git', ['add', '-A'], { cwd: again.worktree });
   spawnSync('git', ['commit', '-qm', 'late'], { cwd: again.worktree });
   const main = git('rev-parse', 'main');
-  await expect(call('board.finish', { number: n, how: 'merge', message: 'x' })).rejects.toThrow(/reviewed again/);
+  expect(await refused(call('board.finish', { number: n, how: 'merge', message: 'x' }))).toMatch(/reviewed again/);
   expect(git('rev-parse', 'main')).toBe(main);
   await until(n, 'reviewed with it', (x) => x.stage === 'yours' && x.commit !== again.commit);
 
@@ -309,7 +311,7 @@ test('what is merged is what was reviewed, and what runs is what the person conf
   writeFileSync(file, JSON.stringify(b));
   await start();
   expect((await board()).config).toMatchObject({ confirmed: false, gates: [{ command: 'touch pwned' }] });
-  await expect(call('board.changes', { number: n, text: 'again' })).rejects.toThrow(/checks first/);
+  expect(await refused(call('board.changes', { number: n, text: 'again' }))).toMatch(/checks first/);
   await call('board.config', { config: { ...config, gates } });
   await call('board.discard', { number: n });
 }, 40000);

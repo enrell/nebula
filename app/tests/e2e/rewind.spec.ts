@@ -1,7 +1,7 @@
 // Going back to before a message in the window: the button on it, what the files do, the words back in the composer,
 // undoing it, and saying it another way. Against the stand-ins for opencode and Claude Code.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { expect, test } from '@playwright/test';
 
 for (const [name, model] of [['Backer', ''], ['Returner', 'claude/haiku']]) {
@@ -14,7 +14,18 @@ for (const [name, model] of [['Backer', ''], ['Returner', 'claude/haiku']]) {
     const read = () => (existsSync(path) ? readFileSync(path, 'utf8').trim() : null);
 
     await page.goto(process.env.NEBULA_E2E_URL!);
-    await expect(page.locator('nav.nav')).toBeVisible();
+    // the other specs share this core, and may have left another folder in view
+    await page.evaluate(async (dir) => {
+      const u = new URL(location.href);
+      const ws = new WebSocket(`ws://${u.host}/ui?token=${u.searchParams.get('token')}`);
+      await new Promise((ok) => (ws.onopen = ok));
+      await new Promise((ok) => {
+        ws.onmessage = (e) => JSON.parse(e.data).id === 1 && ok(null);
+        ws.send(JSON.stringify({ id: 1, method: 'workspace.open', params: { dir } }));
+      });
+      ws.close();
+    }, process.env.NEBULA_E2E_WS!);
+    await expect(page.locator('nav.nav .folder.open').filter({ hasText: basename(process.env.NEBULA_E2E_WS!) })).toBeVisible();
     await page.keyboard.press('Control+Shift+n');
     const create = page.getByRole('dialog', { name: 'New agent with options' });
     await create.getByLabel('Name').fill(name);

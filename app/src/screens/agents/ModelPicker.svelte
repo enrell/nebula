@@ -40,7 +40,7 @@
   async function pick(m: Model) {
     open = false;
     q = '';
-    if (agent) await app.run('agent.model', { session: agent.session, model: { id: m.id, providerID: m.providerID } });
+    if (agent) await app.setModel(agent.session, { id: m.id, providerID: m.providerID });
     else if (app.settings) await app.saveSettings({ ...$state.snapshot(app.settings), modes: { ...$state.snapshot(app.settings).modes, [app.mode]: { model: `${m.providerID}/${m.id}`, variant: '' } } });
   }
 </script>

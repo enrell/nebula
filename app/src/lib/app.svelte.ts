@@ -8,7 +8,7 @@ import { notify, notifyWaiting, setTitle } from './attention';
 import { applyLook, lookOf, type Look } from './look';
 import { MODE_INFO, modeInfo, type ModeInfo } from './modes';
 import { draftOf } from './rewind';
-import type { SentFile, Agent, Attachment, BackPlan, Change, Command, CoreEvent, DiffFile, Entry, Item, Settings, Snapshot, Sub, Workspace, Project, WorkMode, MediaFile } from './types';
+import type { SentFile, Agent, Attachment, BackPlan, Change, Command, CoreEvent, DiffFile, Entry, Item, ModelRef, Settings, Snapshot, Sub, Workspace, Project, WorkMode, MediaFile } from './types';
 import type { Place } from './media';
 
 /** what the middle of the window shows */
@@ -912,7 +912,25 @@ class AppState {
     return m ? (this.ws?.models.find((x) => x.id === m.id && x.providerID === m.providerID) ?? null) : null;
   }
 
+  /** the changes of model on their way, by session: a message sent right after one waits for it */
+  private picking = new Map<string, Promise<boolean>>();
+
+  /** another model, or another effort of it, for an agent */
+  async setModel(session: string, model: ModelRef) {
+    const change = this.run('agent.model', { session, model }).then((r) => {
+      const a = this.agentBy(session);
+      // the answer may come before the agent's own news of it
+      if (r !== null && a) a.model = model;
+      return r !== null;
+    });
+    this.picking.set(session, change);
+    await change;
+    if (this.picking.get(session) === change) this.picking.delete(session);
+  }
+
   async send(session: string) {
+    // it goes to the model the person just picked; when that failed, it stays in the box
+    if ((await this.picking.get(session)) === false) return;
     this.ensureComposer(session);
     const c = this.composers[session];
     const text = c.text.trim();

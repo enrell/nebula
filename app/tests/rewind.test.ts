@@ -36,6 +36,8 @@ async function call(method: string, params: Json = {}): Promise<any> {
   if (m.error) throw new Error(m.error);
   return m.result;
 }
+/** why a call was refused. Not expect().rejects: bun runs the event loop inside it, which closes the socket the answers come by */
+const refused = (c: Promise<unknown>): Promise<string> => c.then(() => '', (e: Error) => e.message);
 async function until<T>(what: string, f: () => Promise<T | undefined | false>): Promise<T> {
   for (let i = 0; i < 250; i++) {
     const v = await f();
@@ -130,7 +132,7 @@ describe.each(ENGINES)('%s', (engine, model) => {
     expect([read(f), read(`new-${f}`)]).toEqual(['two', 'new']);
     expect((await items(a)).map((i) => [i.kind, i.text])).toEqual(all);
     expect((await agent(a)).rewound).toBeUndefined();
-    expect(call('agent.unrewind', { session: a })).rejects.toThrow('nothing to undo');
+    expect(await refused(call('agent.unrewind', { session: a }))).toContain('nothing to undo');
   });
 
   test('it goes on from there, and what was gone back over is gone', async () => {
