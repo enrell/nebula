@@ -101,12 +101,12 @@ for you.
 | **Code** | Projects | Follow the project's own instructions and run its checks before saying something works | Overview, Review, Files, Terminal, Browser, Subagents, Side chat, Pull requests |
 | **Investigation** | Investigations | Keep the Case: credentials, protections, routes, requests, hypotheses, measurements | Those, and Case, Requests, Tests |
 | **General** | Conversations | Study, research with sources, write and make things; no folder to choose: they share one of nebula's own (`~/.local/share/nebula/general`, `%LOCALAPPDATA%\nebula\general` on Windows) | Gallery, Files, Browser, Side chat, Subagents, Terminal |
-| **Games** | Games | Keep the game running at every step, and ask before generating anything paid | Code's |
+| **Games** | Games | Keep the game running at every step, and ask before generating anything paid | Overview, Gallery, Files, Terminal, Review |
 
 A folder takes the kind it is first opened in. One opened before there were kinds, or that keeps a Case, is an
 investigation. **Use it for something else** (`…` beside its name, or `Ctrl+K`) moves it with its agents, who are told.
 The default model of each kind is in Settings > Models, and a connector says which kinds it is on for. A playbook with
-`modes: code, games` in its front matter shows only there.
+`modes: code, games` in its front matter shows only there; Games has none of its own, so Overview leaves them out until you add one.
 
 In General, **Study**, **Research**, **Write** and **Make an image** under the task box tell the agent how to work before it
 starts: small steps with questions, sources beside each claim, a file you can edit, or a generator among its connectors.

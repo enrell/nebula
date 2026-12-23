@@ -69,6 +69,17 @@ test('kinds of work', async ({ page }) => {
   await expect(mode('Games')).toHaveAttribute('aria-checked', 'true');
   await expect(list).toHaveText(['parser']);
   await expect(nav.locator('.agent')).toHaveCount(1);
+
+  // Games: only what a game is made with, and no playbook of another kind of work; the rest is a key away
+  await nav.locator('.agent').first().click();
+  await expect(page.locator('.overview')).toContainText('What you asked');
+  await expect(page.locator('.overview .playbook')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Open a tool' }).click();
+  await expect(page.locator('.launcher .card .ellipsis')).toHaveText(['Overview', 'Review', 'Gallery', 'Files', 'Terminal']);
+  await shot('games-tools');
+  await page.keyboard.press('Control+Alt+s');
+  await expect(page.getByRole('tab', { name: 'Side chat' })).toBeVisible();
+  await page.getByRole('button', { name: 'Close Side chat' }).click();
   await mode('Code').click();
   await expect(nav.getByText('No project open.')).toBeVisible();
 

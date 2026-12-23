@@ -97,7 +97,7 @@
     </ul>
   </section>
 
-  {#if app.mode !== 'general'}
+  {#if app.mode !== 'general' && (run || app.ws?.playbooks.length)}
   <section class="playbook">
     <header>
       <h3>Playbook</h3>
